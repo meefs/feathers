@@ -146,11 +146,38 @@ TEST_CASE("Pinwheel's laws: a rotor balances where freeSpeedOf says, a full wind
 		CHECK(pw::petalOutlineOf(1.0, e) == doctest::Approx(1.0).epsilon(1e-12));
 	}
 	CHECK(pw::petalOutlineOf(0.5, 0.0f) == doctest::Approx(0.5).epsilon(1e-12));
-	CHECK(pw::petalOutlineOf(pw::kLotusSide, 1.0f) == doctest::Approx((1.0 - pw::kLotusTip) + pw::kLotusTip * pw::kLotusSide).epsilon(1e-12));
-	CHECK(pw::petalOutlineOf(0.5 * pw::kLotusSide, 1.0f) == doctest::Approx(0.5 * (1.0 - pw::kLotusTip) + pw::kLotusTip * 0.5 * pw::kLotusSide).epsilon(1e-12));
-	// THE LOTUS's TIP IS POINTED: its slope there is kLotusTip; the round one's is flat.
-	CHECK((1.0 - pw::petalOutlineOf(0.99, 1.0f)) / 0.01 == doctest::Approx(pw::kLotusTip).epsilon(1e-9));
-	CHECK((1.0 - pw::petalOutlineOf(0.999, 0.0f)) / 0.001 < 0.01);
+	// THE LOTUS, restated: the bow to kLotusBow of the height by kLotusBowWidth, then the spire to the point.
+	{
+		const auto lotus = [](double u) {
+			const double t = 1.0 - std::min(1.0, u / pw::kLotusBowWidth);
+			const double bow = 1.0 - t * t * t;
+			const double tau = pw::kLotusTipRound;
+			const double spire = 1.0 - (std::pow(1.0 - u + tau, pw::kLotusSpire) - std::pow(tau, pw::kLotusSpire))
+			                               / (std::pow(1.0 + tau, pw::kLotusSpire) - std::pow(tau, pw::kLotusSpire));
+			return pw::kLotusBow * bow + (1.0 - pw::kLotusBow) * spire;
+		};
+		for (const double u : { 0.05, 0.25, 0.5, 0.8, 0.99 }) {
+			CAPTURE(u);
+			CHECK(pw::petalOutlineOf(u, 1.0f) == doctest::Approx(lotus(u)).epsilon(1e-12));
+		}
+		// AN OGEE: the sides bow out low (concave down), then curve in to the tip (concave up).
+		const auto bend = [](double u) {
+			const double h = 1.0e-3;
+			return pw::petalOutlineOf(u + h, 1.0f) - 2.0 * pw::petalOutlineOf(u, 1.0f) + pw::petalOutlineOf(u - h, 1.0f);
+		};
+		CHECK(bend(0.1) < 0.0);
+		CHECK(bend(0.9) > 0.0);
+		// POINTED: steep into the tip, far steeper than the round petal's flat top; and still finite there.
+		const double tipSlope = (1.0 - pw::petalOutlineOf(0.999, 1.0f)) / 0.001;
+		CHECK(tipSlope > 1.0);
+		CHECK((1.0 - pw::petalOutlineOf(0.999, 0.0f)) / 0.001 < 0.01);
+		const double atTip = (1.0 - pw::petalOutlineOf(1.0 - 1.0e-7, 1.0f)) / 1.0e-7;
+		CHECK(std::isfinite(atTip));
+		CHECK(atTip < 1.0e3);
+		// THE FLOOR: at a pass fast enough, both steep parts widen to it, so the tip blunts in the sound, never steps.
+		CHECK(pw::lotusBowOf(0.3, 0.4) < pw::lotusBowOf(0.3));
+		CHECK((1.0 - pw::petalOutlineOf(1.0 - 1.0e-7, 1.0f, 0.05)) / 1.0e-7 < atTip);
+	}
 	// THE WINDOW IS THE OUTLINE across the petal; the S-side never shorter than kMinEdgeSeconds.
 	CHECK(pw::petalShapeOf(0.5, 0.5, 1.0f, 1.0) == doctest::Approx(1.0));
 	CHECK(pw::petalShapeOf(0.0, 0.5, 1.0f, 1.0) == 0.0);
@@ -561,7 +588,7 @@ TEST_CASE("Pinwheel's Crush: where the petal is whole the sound is held on a 3-b
 		}
 		at += kTick;
 	}
-	CHECK(whole > 1000);
+	CHECK(whole > 200); // the ogee's tip is pointed: few samples sit at its top
 	CHECK(onGrid == whole);
 	CHECK(absent > 1000);
 	CHECK(exact == absent);
@@ -850,14 +877,18 @@ TEST_CASE("Pinwheel's Edge is the petal's outline: every sample's window is peta
 			e->processStereo(&l, &r, 1);
 			const double phase = e->lastPhaseForTest(0);
 			const double u = pw::acrossOf(phase, pw::petalWidthOf(0.7f));
-			// RESTATED: the outline's own formula, its S-side floored for the pass rate.
+			// RESTATED: the outline's own formula, its steep parts floored for the pass rate.
 			double want = 0.0;
 			if (u >= 0.0) {
 				const double x = u;
 				const double round = std::pow(std::sin(0.5 * kPi * x), 2.0);
-				const double side = std::min(1.0, std::max(pw::kLotusSide, pw::kMinEdgeSeconds * e->lastPassHzForTest(0) / (0.5 * pw::petalWidthOf(0.7f))));
-				const double t = std::clamp(x / side, 0.0, 1.0);
-				const double lotus = (1.0 - pw::kLotusTip) * t * t * (3.0 - 2.0 * t) + pw::kLotusTip * x;
+				const double floorU = pw::kMinEdgeSeconds * e->lastPassHzForTest(0) / (0.5 * pw::petalWidthOf(0.7f));
+				const double bw = std::min(1.0, std::max(pw::kLotusBowWidth, floorU));
+				const double t = 1.0 - std::min(1.0, x / bw);
+				const double tau = std::max(pw::kLotusTipRound, floorU);
+				const double spire = 1.0 - (std::pow(1.0 - x + tau, pw::kLotusSpire) - std::pow(tau, pw::kLotusSpire))
+				                               / (std::pow(1.0 + tau, pw::kLotusSpire) - std::pow(tau, pw::kLotusSpire));
+				const double lotus = pw::kLotusBow * (1.0 - t * t * t) + (1.0 - pw::kLotusBow) * spire;
 				want = round + edge * (lotus - round);
 				++inside;
 			}
@@ -916,7 +947,7 @@ TEST_CASE("Pinwheel's shared EFFECTS: Gate's floor, Pan's spread, Crush's bits a
 			worst = std::max(worst, std::fabs(t.left[i] - 0.5 * (1.0 - t.window[i] * 0.75)));
 		}
 		CHECK(worst < 1e-6);
-		CHECK(*std::min_element(t.left.begin(), t.left.end()) == doctest::Approx(0.125f));
+		CHECK(*std::min_element(t.left.begin(), t.left.end()) == doctest::Approx(0.125f).epsilon(1e-3)); // the tip, sampled near its point
 	}
 	SUBCASE("pan spread") {
 		pw::Settings s = base();

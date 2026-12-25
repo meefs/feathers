@@ -293,23 +293,36 @@ inline constexpr double kWidthMin = 0.05;
 /// reaches (0 at the ring's inner edge, 1 at its outer) at u across it, from 0 at its side to 1 at its centre line. The
 /// picture draws exactly that radially; the sound is cut by exactly that over each pass (`petalShapeOf`).
 ///   ROUND (Edge 0): sin^2(pi u / 2) — a round petal, a smooth swell, a round tip.
-///   LOTUS (Edge 1): an S-curve (smoothstep) rising off the side over kLotusSide of the way in, then a straight taper to a
-///   pointed tip, kLotusTip of the height: steep S-sides, so a hard chop.
+///   LOTUS (Edge 1): an ogee. Its sides bow out low on the petal — the BOW, 1 - (1 - u / kLotusBowWidth)^3, kLotusBow of
+///   the height, rising steeply off the side (the hard chop) — then curve in to meet at a sharp point — the SPIRE, a
+///   1/x-like approach 1 - (1 - u)^kLotusSpire normalised, its cusp softened over tau (kLotusTipRound) so its slope at
+///   the tip is finite.
 ///   Between, the two blended by Edge.
-/// The S-side is never shorter than kMinEdgeSeconds at the pass rate, so even the hardest stab has no step.
-inline constexpr double kLotusSide = 0.05;
-inline constexpr double kLotusTip = 0.15;
+/// Both the bow's rise and the spire's tau are never shorter than kMinEdgeSeconds at the pass rate (`sideMin`, in u), so
+/// even the hardest stab and the sharpest tip have no step.
+inline constexpr double kLotusBow = 0.7;
+inline constexpr double kLotusBowWidth = 0.25;
+inline constexpr double kLotusSpire = 0.35;
+inline constexpr double kLotusTipRound = 0.003;
 inline constexpr double kMinEdgeSeconds = 0.0003;
+[[nodiscard]] inline double lotusBowOf(double u, double sideMin = 0.0) noexcept {
+	const double width = std::min(1.0, std::max(kLotusBowWidth, sideMin));
+	const double t = 1.0 - std::clamp(u / width, 0.0, 1.0);
+	return 1.0 - t * t * t;
+}
+[[nodiscard]] inline double lotusSpireOf(double u, double sideMin = 0.0) noexcept {
+	const double tau = std::max(kLotusTipRound, sideMin);
+	const double top = std::pow(1.0 + tau, kLotusSpire) - std::pow(tau, kLotusSpire);
+	return 1.0 - (std::pow(1.0 - std::clamp(u, 0.0, 1.0) + tau, kLotusSpire) - std::pow(tau, kLotusSpire)) / top;
+}
 [[nodiscard]] inline double petalOutlineOf(double u, float edge, double sideMin = 0.0) noexcept {
 	const double x = std::clamp(u, 0.0, 1.0);
 	const double round = std::sin(0.5 * std::numbers::pi * x) * std::sin(0.5 * std::numbers::pi * x);
-	const double side = std::min(1.0, std::max(kLotusSide, sideMin));
-	const double t = std::clamp(x / side, 0.0, 1.0);
-	const double s = t * t * (3.0 - 2.0 * t);
-	const double lotus = (1.0 - kLotusTip) * s + kLotusTip * x;
+	const double lotus = kLotusBow * lotusBowOf(x, sideMin) + (1.0 - kLotusBow) * lotusSpireOf(x, sideMin);
 	return round + std::clamp(static_cast<double>(edge), 0.0, 1.0) * (lotus - round);
 }
-/// THE S-SIDE's FLOOR in u, so that it lasts at least kMinEdgeSeconds at `passHz` passes a second over a petal of width w.
+/// THE STEEP PARTS' FLOOR in u, so that each lasts at least kMinEdgeSeconds at `passHz` passes a second over a petal of
+/// width w.
 [[nodiscard]] inline double sideFloorOf(double width, double passHz) noexcept {
 	const double half = 0.5 * width;
 	return half > 0.0 ? kMinEdgeSeconds * passHz / half : 1.0;

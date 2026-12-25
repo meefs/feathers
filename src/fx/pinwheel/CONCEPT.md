@@ -58,8 +58,9 @@ spin. Every spinner starts with four petals and Top at 1/4, so out of the box th
   - Width: how much of each petal's share of the ring it covers. A handle on the picture: the ring, dragged outward
     for wider.
   - Edge: the petal's outline, and the chop is its shape — the picture draws it and the sound is cut by it, one
-    function. At the bottom a round petal, a smooth swell; at the top a lotus, S-curved sides narrowing to a pointed
-    tip. Its steep S-sides are a hard chop (never shorter than ~0.3 ms), so stabs stay stabs.
+    function. At the bottom a round petal, a smooth swell; at the top a lotus, an ogee: sides that bow out low on the
+    petal, then curve in to meet at a sharp point. The bow rises steeply off the side, a hard chop, so stabs stay stabs;
+    every steep part is at least ~0.3 ms, so the point never clicks.
   - Does: what a petal does as it passes, and Depth how much:
     - Gate: the sound's level dips by Depth, down to the shared Floor.
     - Filter: a resonant lowpass closes by Depth, as far as the shared Cutoff says, at the shared Reso; an open petal
@@ -137,8 +138,9 @@ routable).
   12 is whole), so it is continuous and exactly on the spin's grid. A Free ring's is frac(Petals x its own
   theta).
 - **A petal's shape** over its pass is its outline across it: u = 1 - |phase - 1/2| / (Width / 2), and
-  petalOutlineOf(u) = sin^2(pi u / 2) blended by Edge into the lotus, (1 - kLotusTip) smoothstep(u / kLotusSide) +
-  kLotusTip u, its S-side floored at ~0.3 ms. Each Does is its own small processor fed the shape, Depth and its shared
+  petalOutlineOf(u) = sin^2(pi u / 2) blended by Edge into the lotus, kLotusBow x (1 - (1 - u / kLotusBowWidth)^3) — the
+  bow — plus the rest x a spire, 1 - (1 - u)^kLotusSpire (a 1/x-like approach to the point, its cusp softened over a
+  tiny tau so its slope is finite), both steep parts floored at ~0.3 ms. Each Does is its own small processor fed the shape, Depth and its shared
   EFFECTS setting, inert at Depth 0 and at shape 0.
 - **Top** is log2 turns a beat: the whole numbers -2 .. 3 are the grid (the value rounded onto them up to 1/32), and
   past it continuous, to 512 turns a beat.
