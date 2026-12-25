@@ -165,6 +165,7 @@ public:
 	[[nodiscard]] double lastCrownForTest() const noexcept { return lastCrown_; }
 	[[nodiscard]] double lastCrownAngleForTest() const noexcept { return lastCrownAngle_; }
 	[[nodiscard]] double lastCrownConfidenceForTest() const noexcept { return lastCrownConfidence_; }
+	[[nodiscard]] double lastCrownGainForTest() const noexcept { return lastCrownGain_; }
 	/// HOW MANY RETRIGGERS HAVE LANDED, and each rotor's effective angle (0..1) on the sample the last one did.
 	[[nodiscard]] uint32_t retrigsForTest() const noexcept { return retrigs_; }
 	[[nodiscard]] double retrigAngleForTest(int k) const noexcept { return retrigAngles_[static_cast<size_t>(k)]; }
@@ -243,6 +244,7 @@ private:
 	double lastCrown_ = 0.0;
 	double lastCrownAngle_ = 0.0;
 	double lastCrownConfidence_ = 0.0;
+	double lastCrownGain_ = 1.0;
 	[[nodiscard]] bool earNeeded() const noexcept;
 	// RETRIG: a note's reset, waiting for the rotors' next sample; the crossfade from the old pattern.
 	bool pendingRetrig_ = false;

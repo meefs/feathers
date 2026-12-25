@@ -95,6 +95,7 @@
 #include "plugin/ui/pinwheel_card.h"
 #include "plugin/ui/pinwheel_expanded.h"
 #include "plugin/ui/source_arm.h"
+#include "fx/pinwheel/pinwheel.h"
 #include "fx/pinwheel/pinwheel_types.h"
 #include "feathers/tokens.h"
 #include "rack/rack_bridge.h"
@@ -10249,22 +10250,26 @@ TEST_CASE("Pinwheel's effects greys each effect's knobs while no rotor routed to
 			CAPTURE(d.name);
 			const visage::Frame* w = window->widgetForTest(static_cast<pw::Param>(sp));
 			REQUIRE(w != nullptr);
-			CHECK(w->y() >= row.y());
-			CHECK(w->y() + w->height() <= row.y() + row.height() + 0.01f);
-			CHECK(w->x() + w->width() <= window->windFaderForTest()->x());
+			// A PILL OF THE THREE-PILL CELL IS PLACED BY ITS CELL: the cell's bounds are the ones in the row.
+			const visage::Frame* placed = dynamic_cast<const ui::PillStack*>(w->parent()) != nullptr ? w->parent() : w;
+			CHECK(placed->y() >= row.y());
+			CHECK(placed->y() + placed->height() <= row.y() + row.height() + 0.01f);
+			CHECK(placed->x() + placed->width() <= window->windFaderForTest()->x());
 			const bool offOn = d.unit == fx::ParamUnit::Choice && d.names.size() == 2;
 			if (offOn) {
 				CHECK(dynamic_cast<const ui::SwitchChip*>(w) != nullptr);
 			}
-			else if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 4) {
-				CHECK(dynamic_cast<const ui::SegmentedControl*>(w) != nullptr);
-			}
 			else if (d.stepped) {
-				CHECK(dynamic_cast<const ui::ValueBox*>(w) != nullptr);
+				CHECK(dynamic_cast<const ui::ValueBox*>(w) != nullptr); // a dropdown where its choices do not fit the face
+			}
+			else if (const auto* k = dynamic_cast<const ui::Knob*>(w)) {
+				CHECK(k->faceDiameter() == ui::PinwheelExpanded::kSmallKnob);
+			}
+			else if (dynamic_cast<const ui::FaderPill*>(w) != nullptr) {
+				CHECK(dynamic_cast<const ui::PillStack*>(w->parent()) != nullptr); // a pill of the three-pill cell
 			}
 			else {
-				REQUIRE(dynamic_cast<const ui::Knob*>(w) != nullptr);
-				CHECK(dynamic_cast<const ui::Knob*>(w)->faceDiameter() == ui::PinwheelExpanded::kSmallKnob);
+				CHECK(dynamic_cast<const ui::ValueBox*>(w) != nullptr); // stacked in a shared cell
 			}
 		}
 	}
@@ -10325,10 +10330,10 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(retrigW->y() > breezeW->y());
 	CHECK(retrigW->y() + retrigW->height() < breezeW->y() + breezeW->height());
 	CHECK(cutoff.textAt(pw::kFilterHzLog2Max) == "18.0 kHz");
-	// THE FILTER's TYPE IS A SEGMENTED CHOICE IN ITS ROW, LP to start, its labels fitting.
-	auto* type = dynamic_cast<ui::SegmentedControl*>(window->widgetForTest(pw::Param::FilterType));
+	// THE FILTER's TYPE IS A DROPDOWN IN ITS ROW: a box offering its four choices from its menu.
+	auto* type = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::FilterType));
 	REQUIRE(type != nullptr);
-	CHECK(type->labelsFit());
+	CHECK(type->choiceMenuAvailable());
 	CHECK(window->widgetForTest(pw::Param::FilterType)->y() >= window->effectRowForTest(pw::Effect::Filter).y());
 	CHECK(window->widgetForTest(pw::Param::FilterType)->y() + window->widgetForTest(pw::Param::FilterType)->height()
 	      <= window->effectRowForTest(pw::Effect::Filter).y() + window->effectRowForTest(pw::Effect::Filter).height());
@@ -10363,7 +10368,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(edge->readout() == "20%");
 }
 
-TEST_CASE("Pinwheel's window is 886 x 585: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
+TEST_CASE("Pinwheel's window is 844 x 585: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -10371,7 +10376,7 @@ TEST_CASE("Pinwheel's window is 886 x 585: under 600 tall and 1000 wide, as aske
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
 	const visage::Point size = window->minimumSize();
-	CHECK(size.x == 886.0f);
+	CHECK(size.x == 844.0f); // narrower than the 886 the Filter row's width once drove
 	CHECK(size.y == 585.0f);
 	CHECK(size.y >= 560.0f);
 	CHECK(size.y <= 600.0f);
@@ -10847,38 +10852,113 @@ TEST_CASE("Pinwheel's crown is violet, the mock's --spin-crown: its fringe, its 
 	CHECK(arm.hue() == feathers::tokens::kSpinCrown);
 }
 
-TEST_CASE("Pinwheel's crown fringe: as dense as the pitch is high, as bright as it is clear, between the gauge and rotor 1; none while off or unheard") {
+TEST_CASE("Pinwheel's crown fringe: drawn whenever the crown is on, faint till something is heard, as bright as it is clear, as dense as the pitch is high; hidden only when off") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
 	REQUIRE(id != kNoInstance);
 	PinwheelPicture pic(f, id);
 	ui::PinwheelView& view = *pic.view;
-	pic.host.set(pw::Reading::PitchHz, 440.0f);
-	pic.host.set(pw::Reading::PitchConfidence, 0.7f);
-	pic.host.set(pw::Reading::CrownAngle, 0.3f);
 	(void)view.refresh();
-	CHECK_FALSE(view.crownDrawn()); // the crown is off
+	CHECK_FALSE(view.crownDrawn()); // off
 	CHECK(view.crownBrightness() == 0.0f);
 	pinwheelSet(f, id, pw::Param::CrownOn, 1.0f);
 	(void)view.refresh();
+	// ON, NOTHING HEARD YET: a faint ring at the floor, at the fewest petals.
 	REQUIRE(view.crownDrawn());
-	CHECK(view.crownPetals() == 44); // 440 Hz / 10
-	CHECK(view.crownBrightness() == doctest::Approx(0.7f));
-	CHECK(view.crownInner() > view.gaugeRadius());
-	CHECK(view.crownOuter() <= view.ringInner(0));
-	CHECK(view.crownOuter() > view.crownInner());
-	pic.host.set(pw::Reading::PitchHz, 80.0f);
-	pic.host.set(pw::Reading::PitchConfidence, 0.2f);
+	CHECK(view.crownBrightness() == doctest::Approx(ui::PinwheelView::kCrownMinBrightness));
+	CHECK(view.crownPetals() == ui::PinwheelView::kCrownPetalsMin);
+	pic.host.set(pw::Reading::PitchHz, 440.0f);
+	pic.host.set(pw::Reading::PitchConfidence, 0.7f);
 	(void)view.refresh();
-	CHECK(view.crownPetals() == ui::PinwheelView::kCrownPetalsMin); // 8 clamped up
-	CHECK(view.crownBrightness() == doctest::Approx(0.2f));
+	CHECK(view.crownPetals() == 44); // 440 Hz / 10
+	CHECK(view.crownBrightness() == doctest::Approx(0.2f + 0.8f * 0.7f));
+	pic.host.set(pw::Reading::PitchHz, 80.0f);
+	pic.host.set(pw::Reading::PitchConfidence, 0.0f);
+	(void)view.refresh();
+	CHECK(view.crownPetals() == ui::PinwheelView::kCrownPetalsMin);
+	CHECK(view.crownBrightness() == doctest::Approx(ui::PinwheelView::kCrownMinBrightness)); // still there
 	pic.host.set(pw::Reading::PitchHz, 3000.0f);
 	(void)view.refresh();
 	CHECK(view.crownPetals() == ui::PinwheelView::kCrownPetalsMax);
-	pic.host.set(pw::Reading::PitchConfidence, 0.0f);
+	pinwheelSet(f, id, pw::Param::CrownOn, 0.0f);
 	(void)view.refresh();
-	CHECK_FALSE(view.crownDrawn()); // nothing clear: faded out
+	CHECK_FALSE(view.crownDrawn());
+}
+
+TEST_CASE("Pinwheel's crown fringe has a band of its own, outside the gauge and inside rotor 1's ring, at the card's flower and the window's") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::PinwheelCard* card = pinwheelCardIn(f, id);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	for (const ui::PinwheelView* view : { card->viewForTest(), window->viewForTest() }) {
+		CAPTURE(view->width());
+		CHECK(view->crownInner() > view->gaugeRadius()); // the gauge's arc does not cover it
+		CHECK(view->crownOuter() < view->ringInner(0));  // nor do rotor 1's petals
+		CHECK(view->crownOuter() - view->crownInner() >= ui::PinwheelView::kCrownBandMin - 0.01f);
+	}
+	CHECK(card->viewForTest()->width() == doctest::Approx(124.0f));
+	CHECK(window->viewForTest()->width() == doctest::Approx(320.0f));
+}
+
+TEST_CASE("Pinwheel's crown, end to end: the engine's own readings on a 220 Hz saw, through the sink, draw the fringe at the pitch heard") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	pinwheelSet(f, id, pw::Param::CrownOn, 1.0f);
+	// THE ENGINE, with the device's own settings, publishing through its real sink road.
+	pw::Pinwheel engine;
+	pw::Settings s;
+	s.crownOn = true;
+	engine.setTarget(s);
+	engine.prepare(48000.0);
+	struct Sink {
+		std::vector<float> values;
+		static void publish(void* c, const float* v, size_t n) { static_cast<Sink*>(c)->values.assign(v, v + n); }
+	} sink;
+	engine.setReadingsSink(device::ReadingsSink { &sink, &Sink::publish });
+	std::vector<float> l(64), r(64);
+	for (int b = 0; b < 48000 / 64; ++b) {
+		for (int i = 0; i < 64; ++i) {
+			const double t = 220.0 * (b * 64 + i) / 48000.0;
+			l[static_cast<size_t>(i)] = r[static_cast<size_t>(i)] = static_cast<float>(0.5 * (2.0 * (t - std::floor(t)) - 1.0));
+		}
+		engine.tick();
+		engine.processStereo(l.data(), r.data(), 64);
+	}
+	REQUIRE(sink.values.size() == static_cast<size_t>(pw::Reading::kCount));
+	// THE VIEW READS EXACTLY WHAT WAS PUBLISHED, at the same indices.
+	PinwheelPicture pic(f, id);
+	pic.host.readings = sink.values;
+	(void)pic.view->refresh();
+	const auto& m = pic.view->modelForTest();
+	CHECK(m.crown.hz == doctest::Approx(220.0f).epsilon(0.004));
+	CHECK(m.crown.confidence > 0.8f);
+	CHECK(pic.view->crownDrawn());
+	CHECK(pic.view->crownPetals() == 22);
+	CHECK(pic.view->crownBrightness() > 0.8f);
+	// AND THE WINDOW's BLOCK SAYS WHAT IT HEARS, from the same readings.
+	ui::WidgetRegistry registry;
+	ui::PinwheelExpanded window(pic.host, registry, id);
+	window.setBounds(0, 0, window.minimumSize().x, window.minimumSize().y);
+	window.resized();
+	(void)window.updateContent();
+	CHECK(window.crownReadoutForTest() == "A3 +0¢");
+	CHECK(window.crownConfidenceForTest() == doctest::Approx(m.crown.confidence));
+}
+
+TEST_CASE("Pinwheel's crown readout names the pitch as a note and cents") {
+	CHECK(ui::pinwheelNoteNameOf(440.0) == "A4 +0¢");
+	CHECK(ui::pinwheelNoteNameOf(110.0) == "A2 +0¢");
+	CHECK(ui::pinwheelNoteNameOf(261.6255653) == "C4 +0¢");
+	CHECK(ui::pinwheelNoteNameOf(30.87) == "B0 +0¢");
+	CHECK(ui::pinwheelNoteNameOf(440.0 * std::exp2(0.1 / 12.0)) == "A4 +10¢");
+	CHECK(ui::pinwheelNoteNameOf(440.0 * std::exp2(-0.3 / 12.0)) == "A4 -30¢");
+	CHECK(ui::pinwheelNoteNameOf(0.0) == "—");
 }
 
 TEST_CASE("Pinwheel's window seats the crown under the Brake, beside the Depth fader; its Ratio and Depth grey while it is off; each rotor's Track a three-way box") {
@@ -10921,4 +11001,57 @@ TEST_CASE("Pinwheel's window seats the crown under the Brake, beside the Depth f
 	ui::DeviceControl track(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::rotorParam(0, pw::RField::Track)), nullptr, nullptr);
 	CHECK(track.textAt(2.0) == "Pitch");
 	CHECK(window->minimumSize().y <= 600.0f);
+}
+
+TEST_CASE("Pinwheel's effect rows are balanced: no row uses more than a cell more than another, so none drives the column wide") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	float widest = 0.0f;
+	float narrowest = 1.0e9f;
+	for (int e = 0; e < pw::kEffects; ++e) {
+		const float used = window->effectRowUsedForTest(static_cast<pw::Effect>(e));
+		CAPTURE(e);
+		CHECK(used > 0.0f);
+		widest = std::max(widest, used);
+		narrowest = std::min(narrowest, used);
+		// AND WHAT IT USES IS WHERE ITS WIDGETS ARE: the last one's right edge.
+		const visage::Bounds row = window->effectRowForTest(static_cast<pw::Effect>(e));
+		float right = 0.0f;
+		for (const int sp : pw::kEffectParams[static_cast<size_t>(e)].setting) {
+			if (sp != pw::kNoParam) {
+				const visage::Frame* w = window->widgetForTest(static_cast<pw::Param>(sp));
+				const visage::Frame* placed = dynamic_cast<const ui::PillStack*>(w->parent()) != nullptr ? w->parent() : w;
+				right = std::max(right, placed->x() + placed->width());
+			}
+		}
+		CHECK(right <= row.x() + ui::PinwheelExpanded::kEffectLabel + used + 0.01f);
+	}
+	CHECK(widest - narrowest <= ui::PinwheelExpanded::kCell + 0.01f);
+	CHECK(ui::PinwheelExpanded::kEffectLabel + widest <= ui::PinwheelExpanded::kEffectsWidth + 0.01f);
+	CHECK(window->minimumSize().x < 886.0f);
+	// THE FILTER: Type (a dropdown) over Key, then Cutoff, Reso and Drive as the house three-pill cell, each pill reading
+	// its value in its unit, the cell greyed while the Type is Off.
+	const visage::Frame* type = window->widgetForTest(pw::Param::FilterType);
+	const visage::Frame* key = window->widgetForTest(pw::Param::FilterKey);
+	CHECK(type->x() == key->x());
+	CHECK(key->y() >= type->y() + type->height());
+	const auto* stack = dynamic_cast<const ui::PillStack*>(window->widgetForTest(pw::Param::FilterHz)->parent());
+	REQUIRE(stack != nullptr);
+	CHECK(&stack->pill(0) == window->widgetForTest(pw::Param::FilterHz));
+	CHECK(&stack->pill(1) == window->widgetForTest(pw::Param::FilterReso));
+	CHECK(&stack->pill(2) == window->widgetForTest(pw::Param::FilterDrive));
+	CHECK(stack->x() >= type->x() + type->width());
+	const visage::Bounds frow = window->effectRowForTest(pw::Effect::Filter);
+	CHECK(stack->y() >= frow.y());
+	CHECK(stack->y() + stack->height() <= frow.y() + frow.height() + 0.01f);
+	CHECK_FALSE(dynamic_cast<const ui::FaderPill*>(window->widgetForTest(pw::Param::FilterHz))->active()); // Type Off
+	pinwheelSet(f, id, pw::Param::FilterType, static_cast<float>(pw::FilterType::LP));
+	(void)window->updateContent();
+	CHECK(dynamic_cast<const ui::FaderPill*>(window->widgetForTest(pw::Param::FilterHz))->active());
+	ui::DeviceControl hz(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterHz), nullptr, nullptr);
+	CHECK(hz.text() == "500 Hz");
 }

@@ -32,25 +32,35 @@
 //
 //   The sound is lowpassed (two Butterworth biquads at kPitchAntiAlias of the decimated Nyquist) and kept every
 //   `decimation()`-th sample, so the search runs near kPitchRate. Every kPitchHop decimated samples, over the last
-//   kPitchWindow of them, d(tau) = sum (x_j - x_{j+tau})^2 for tau from rate / kPitchMaxHz to rate / kPitchMinHz, and
-//   d'(tau) = d(tau) x tau / sum_{1..tau} d. The first tau where d' dips under kPitchThreshold (at its local minimum),
-//   refined by a parabola through its neighbours, is the period; pitch = rate / tau.
-//   CONFIDENCE is 1 - d' there, while it is clear (under the threshold, and the sound above kPitchFloor); else 0. It is
-//   smoothed over kPitchConfidenceSeconds, so with no clear pitch the crown fades rather than jumps, and the pitch holds
-//   its last clear value.
+//   kPitchWindow of them (long enough for two periods of kPitchMinHz), d(tau) = sum (x_j - x_{j+tau})^2 for tau from
+//   rate / kPitchMaxHz to rate / kPitchMinHz, and d'(tau) = d(tau) x tau / sum_{1..tau} d. The first tau where d' dips
+//   under kPitchThreshold (at its local minimum), refined by a parabola through its neighbours, is the period; pitch =
+//   rate / tau.
+//   CONFIDENCE is soft, not a gate, so real material (a driven bass, a chord) still rings: from the deepest dip d'min,
+//   smoothstep(kPitchDoubt, kPitchSure, d'min) — 0 at kPitchDoubt or worse, 1 at kPitchSure or better (and 0 while the
+//   sound is under kPitchFloor). A HOLD keeps the confidence a clear pitch reached for kPitchHoldSeconds after it falls,
+//   then lets it follow down, smoothed over kPitchConfidenceSeconds; the pitch holds its last clear value throughout.
 
 namespace feathers::fx::pinwheel {
 
 inline constexpr double kPitchRate = 12000.0;
-inline constexpr int kPitchWindow = 512;
-inline constexpr int kPitchHop = 128;
-inline constexpr double kPitchMinHz = 50.0;
+inline constexpr int kPitchWindow = 768;
+inline constexpr int kPitchHop = 256;
+inline constexpr double kPitchMinHz = 30.0;
 inline constexpr double kPitchMaxHz = 1000.0;
-inline constexpr double kPitchThreshold = 0.2;
+inline constexpr double kPitchThreshold = 0.35;
+inline constexpr double kPitchSure = 0.1;   ///< a dip this deep or deeper: confidence 1
+inline constexpr double kPitchDoubt = 0.45; ///< this shallow or shallower: confidence 0 (white noise's deepest is ~0.5)
+inline constexpr double kPitchHoldSeconds = 0.3;
 inline constexpr double kPitchFloor = 1.0e-4; ///< the window's RMS under which nothing is heard
 inline constexpr double kPitchConfidenceSeconds = 0.03;
+/// THE SOFT CONFIDENCE OF A DIP d' (`PitchFollower`): smoothstep from kPitchDoubt (0) to kPitchSure (1).
+[[nodiscard]] inline double pitchConfidenceOf(double dip) noexcept {
+	const double u = std::clamp((kPitchDoubt - dip) / (kPitchDoubt - kPitchSure), 0.0, 1.0);
+	return u * u * (3.0 - 2.0 * u);
+}
 inline constexpr double kPitchAntiAlias = 0.8;
-inline constexpr int kPitchMaxLag = 512; ///< the longest lag any rate up to 96 kHz decimates to (rate / kPitchMinHz)
+inline constexpr int kPitchMaxLag = 512; ///< the longest lag any rate decimates to (about rate / kPitchMinHz)
 inline constexpr int kPitchLine = 2048; ///< a power of two at least kPitchWindow + kPitchMaxLag
 
 class PitchFollower {
@@ -60,7 +70,8 @@ public:
 		decimation_ = std::max(1, static_cast<int>(std::lround(sampleRate_ / kPitchRate)));
 		rate_ = sampleRate_ / decimation_;
 		minLag_ = std::max(2, static_cast<int>(std::floor(rate_ / kPitchMaxHz)));
-		maxLag_ = std::min(kPitchMaxLag - 2, static_cast<int>(std::ceil(rate_ / kPitchMinHz)));
+		// A TENTH PAST THE FLOOR, so a pitch at kPitchMinHz itself has a neighbour each side for its parabola.
+		maxLag_ = std::min(kPitchMaxLag - 2, static_cast<int>(std::ceil(1.1 * rate_ / kPitchMinHz)));
 		// THE ANTI-ALIAS: a Butterworth lowpass (RBJ, Q = 1/sqrt 2) at kPitchAntiAlias of the decimated Nyquist, twice.
 		const double fc = kPitchAntiAlias * 0.5 * rate_;
 		const double w = 2.0 * 3.14159265358979323846 * fc / sampleRate_;
@@ -73,6 +84,7 @@ public:
 		a1_ = -2.0 * cw / a0;
 		a2_ = (1.0 - alpha) / a0;
 		confidenceStep_ = 1.0 - std::exp(-(static_cast<double>(kPitchHop) / rate_) / kPitchConfidenceSeconds);
+		holdHops_ = std::max(1, static_cast<int>(std::lround(kPitchHoldSeconds * rate_ / kPitchHop)));
 		reset();
 	}
 	void reset() noexcept {
@@ -85,6 +97,8 @@ public:
 		hz_ = 0.0;
 		confidence_ = 0.0;
 		rawConfidence_ = 0.0;
+		held_ = 0.0;
+		holdLeft_ = 0;
 	}
 	/// ONE SAMPLE OF THE SOUND (mono).
 	void push(double x) noexcept {
@@ -133,6 +147,7 @@ private:
 			energy += v * v;
 		}
 		double clear = 0.0;
+		double deepest = 1.0;
 		if (std::sqrt(energy / kPitchWindow) > kPitchFloor) {
 			double running = 0.0;
 			int found = -1;
@@ -165,6 +180,7 @@ private:
 				}
 			}
 			const int tau = found >= 0 ? found : best;
+			deepest = found >= 0 ? dn[static_cast<size_t>(found)] : bestValue; // the dip's own floor
 			if (tau > minLag_ && tau < maxLag_) {
 				const double y0 = dn[static_cast<size_t>(tau - 1)];
 				const double y1 = dn[static_cast<size_t>(tau)];
@@ -174,12 +190,24 @@ private:
 				const double period = static_cast<double>(tau) + std::clamp(shift, -0.5, 0.5);
 				if (found >= 0) {
 					hz_ = rate_ / period;
-					clear = std::clamp(1.0 - y1, 0.0, 1.0);
 				}
 			}
+			// SOFT: from the deepest dip anywhere in range, not a gate at the threshold — but only once a pitch is known.
+			clear = hz_ > 0.0 ? pitchConfidenceOf(deepest) : 0.0;
 		}
 		rawConfidence_ = clear;
-		confidence_ += confidenceStep_ * (clear - confidence_);
+		// THE HOLD: what a clear pitch reached stays for kPitchHoldSeconds after it falls, then follows it down.
+		if (clear >= held_) {
+			held_ = clear;
+			holdLeft_ = holdHops_;
+		}
+		else if (holdLeft_ > 0) {
+			--holdLeft_;
+		}
+		else {
+			held_ = clear;
+		}
+		confidence_ += confidenceStep_ * (held_ - confidence_);
 		confidence_ = confidence_ < 1.0e-9 ? 0.0 : confidence_;
 	}
 
@@ -198,6 +226,9 @@ private:
 	double hz_ = 0.0;
 	double confidence_ = 0.0;
 	double rawConfidence_ = 0.0;
+	double held_ = 0.0;
+	int holdLeft_ = 0;
+	int holdHops_ = 1;
 	double confidenceStep_ = 0.1;
 };
 

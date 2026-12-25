@@ -243,11 +243,19 @@ inline constexpr double kTrackRefHz = 261.6255653005986;
 enum class Track : int { Off, Note, Pitch, kCount };
 inline constexpr const char* kTrackNames[] = { "Off", "Note", "Pitch" };
 /// THE CROWN: an audio-rate spinner at the heard pitch x Ratio. Its window is confidence x (1 - cos 2 pi turn) / 2, a
-/// smooth ring the clearer the pitch the deeper, and its effect a ring/AM: the sound x (1 - Crown Depth x overall x
-/// window). It sits after the five effects, self-contained (`CrownDoes`), so its effect can change on its own.
+/// smooth ring the clearer the pitch the deeper (the Crown output).
+/// ITS EFFECT, FROM NONE THROUGH AM TO A TRUE RING, one smooth law: with e = Crown Depth x overall x confidence, the sound
+/// x ((1 - e) + e cos 2 pi turn). At e = 0 the sound itself; at 1/2 a full AM, (1 + cos) / 2, dipping to silence once a
+/// cycle; at 1 a ring modulation, x cos 2 pi turn — the carrier gone, only the sidebands. Linear in e between, so the
+/// carrier fades out as the sidebands grow. Self-contained (`crownGainOf`), so the effect can change on its own.
 [[nodiscard]] inline double crownWindowOf(double turn, double confidence) noexcept {
 	return std::clamp(confidence, 0.0, 1.0) * 0.5 * (1.0 - std::cos(6.283185307179586 * (turn - std::floor(turn))));
 }
+[[nodiscard]] inline double crownGainOf(double turn, double amount) noexcept {
+	const double e = std::clamp(amount, 0.0, 1.0);
+	return (1.0 - e) + e * std::cos(6.283185307179586 * (turn - std::floor(turn)));
+}
+inline constexpr double kCrownDepthDefault = 0.7;
 [[nodiscard]] inline double topHzOf(float rate, double secondsPerBeat, bool track, int key) noexcept {
 	const double hz = std::exp2(topRateOf(rate)) / std::max(1.0e-3, secondsPerBeat);
 	if (!track || key < 0) {
@@ -434,7 +442,7 @@ enum class FilterType : int { Off, LP, BP, HP, kCount };
 inline constexpr const char* kFilterTypeNames[] = { "Off", "LP", "BP", "HP" };
 inline constexpr double kShadeOpenHz = 18000.0;
 inline constexpr double kFilterLowHz = 20.0;
-inline constexpr double kFilterHzLog2Min = 5.321928094887363;  // 40 Hz
+inline constexpr double kFilterHzLog2Min = 4.321928094887363;  // 20 Hz
 inline constexpr double kFilterHzLog2Max = 14.135709286104401; // 18 kHz
 inline constexpr double kFilterHzLog2Default = 8.965784284662087; // 500 Hz
 inline constexpr double kFilterDepthOctaves = 6.0;
@@ -885,9 +893,10 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .tooltip = "The crown's turns for each cycle of the pitch heard: 1 at the note itself, 2 an octave up, 1/2 one down",
 	 .shortName = "Ratio"},
 	{.key = "pinwheel_crown_depth", .name = "Pinwheel Crown Depth",
-	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .min = 0.0, .max = 1.0, .def = kCrownDepthDefault, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "How deep the crown's ring-modulation cuts — at the top a full ring, at 0 none", .shortName = "Depth"},
+	 .tooltip = "How deep the crown rings the sound: at 0 none; at a half a full tremolo at the pitch; at the top a true "
+	            "ring modulation, the note itself gone and only its shimmering sidebands left", .shortName = "Depth"},
 	PINWHEEL_ON(1, 1.0),
 	PINWHEEL_ROTOR_BODY(1, -1, 0u, 4.0, 0.5, 0.2),
 	PINWHEEL_ON(2, 0.0),
@@ -944,7 +953,7 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	{.key = "pinwheel_filter_freq", .name = "Pinwheel Filter Cutoff",
 	 .min = kFilterHzLog2Min, .max = kFilterHzLog2Max, .def = kFilterHzLog2Default, .stepped = false,
 	 .unit = fx::ParamUnit::Number, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "Filter: the filter's frequency, 40 Hz to 18 kHz — where it sits between petals, and where each petal moves "
+	 .tooltip = "Filter: the filter's frequency, 20 Hz to 18 kHz — where it sits between petals, and where each petal moves "
 	            "it from", .shortName = "Cutoff"},
 	{.key = "pinwheel_filter_reso", .name = "Pinwheel Filter Reso",
 	 .min = 0.0, .max = 1.0, .def = 0.3, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
@@ -1082,7 +1091,7 @@ struct Settings {
 	float phase = 0.0f;
 	bool crownOn = false;
 	int crownRatio = kRatioOne;
-	float crownDepth = 0.5f;
+	float crownDepth = static_cast<float>(kCrownDepthDefault);
 	std::array<RotorSettings, kRotors> rotors { rotorDefaults(0), rotorDefaults(1), rotorDefaults(2) };
 	std::array<EffectSettings, kEffects> effects { effectDefaults(Effect::Repeat), effectDefaults(Effect::Crush),
 		                                           effectDefaults(Effect::Filter), effectDefaults(Effect::Gate),

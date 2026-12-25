@@ -95,8 +95,8 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     alone at the top, both at a half. Jitter wobbles the lower rate, each held sample up to half again longer or
     shorter, from the Seed. Tone is a lowpass after the crush to soften its edge, open at the top.
   - Filter (Type, Cutoff, Reso, Depth): the synth's filter. Type is Off, LP, BP or HP; Off (the default) is the sound
-    itself, bit for bit, and costs nothing. Any other Type filters all the time at Cutoff (Hz, 40 Hz to 18 kHz),
-    petals or not: LP at 40 Hz is near silence. Depth is bipolar, in octaves (up to six either way): a routed petal
+    itself, bit for bit, and costs nothing. Any other Type filters all the time at Cutoff (Hz, 20 Hz to 18 kHz),
+    petals or not: LP at 20 Hz is near silence. Depth is bipolar, in octaves (up to six either way): a routed petal
     moves the cutoff from Cutoff by Depth x shape octaves, up to open it (the classic wub from a low Cutoff), down to
     close it. With no routed rotor that is on, it is a static filter. The overall Depth fader scales the movement, not
     the static filter.
@@ -123,9 +123,13 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
 - **The Crown** (violet, under the Brake): an audio-rate centre spinner at the pitch heard in the sound x Ratio.
   - On: its chip. Off, it does nothing, and the ear does not listen unless a rotor tracks Pitch.
   - Ratio: 1/4 to 4 turns for each cycle of the pitch; 1 at the note itself, 2 an octave up.
-  - Depth: how deep its ring cuts the sound, a note-locked shimmer. Ratio and Depth grey while it is off.
-  - The ear is a pitch follower on the input with a confidence. With no clear pitch the crown fades out rather than
-    jumping, and the pitch holds where it last was clear.
+  - Depth: how deep it rings the sound, a note-locked shimmer, 70% to start. From 0 (none) through a full tremolo at
+    the pitch at 50% to a true ring modulation at 100%, where the note itself is gone and only its sidebands are left.
+    Ratio and Depth grey while it is off.
+  - The ear is a pitch follower on the input, from 30 Hz (a dubstep sub) to 1 kHz, with a confidence that is soft
+    rather than a gate, so a driven bass or a chord still rings. When the pitch stops being clear, the crown keeps
+    ringing at the last clear pitch for 300 ms (its Hold) and then fades; the pitch holds where it last was clear.
+  - The block shows what the ear hears: the pitch as a note and cents ("A2 +3¢"), and a bar as long as it is sure.
 - **Modulation out**: published every sample of each tick (`ModOps::renderWindow`), so a route to a control another
   device reads per sample follows the petals' own edges:
   - Rotor 1, 2, 3: each rotor's petal window, 0 to 1 (1 while a petal acts), in the rotors' colours.
@@ -142,8 +146,9 @@ of petals at its own radius, rotor 1 innermost, turning at its own real speed. E
 (`petalOutlineOf`, the very curve that cuts the sound) at its own centre, width and edge from Symmetry. A petal's
 outline is a stroke whose weight is its rotor's Mass: a band between two copies of the outline offset in width, tapering
 to 1 px at the tip and at both base corners. It brightens while it acts. A ring that is off is a faint dotted circle.
-The crown is a fine violet fringe of many thin petals round the centre gauge, as dense as the pitch is high and as bright
-as it is clear, drawn only while the crown is on and something is heard.
+The crown is a fine violet fringe of many thin petals in a band of its own round the centre gauge, inside rotor 1's
+ring. It is drawn whenever the crown is on: faint while nothing is heard, so you can see where it is, brightening as the
+ear grows sure (after its Hold), and as dense as the pitch heard is high. It is hidden only when the crown is off.
 Behind the petals, faint, a scope draws each rotor's window over the last bar in its colour (from the readings: a
 fixed, peak-decimated history); a rotor that is off draws no trace. The centre is rotor 1's speed gauge: an arc, the
 needle its speed, Top at the arc's end, the Governor's target a diamond, and with Steps the ladder's rungs as ticks,
@@ -213,14 +218,18 @@ armable and routable).
   in every effect, Repeat's slices included) and in Spin, so no edge steps. The governor still pulls the turns back to
   the song's grid over its time. Doppler's delay follows the new angle at once.
 - **The crown's ear** is the YIN difference function over a copy of the sound lowpassed and decimated to about
-  12 kHz. Every 128 decimated samples, over the last 512, it takes d'(tau), the cumulative-mean-normalised difference,
-  for tau from rate / 1 kHz to rate / 50 Hz. The first dip under 0.2, followed to its minimum and refined by a parabola,
-  is the period. Its confidence is 1 - d' there while clear (and the sound above -80 dBFS RMS), otherwise 0, smoothed
-  over 30 ms. All of it is in fixed arrays.
+  12 kHz. Every 256 decimated samples, over the last 768 (two periods of 30 Hz), it takes d'(tau), the
+  cumulative-mean-normalised difference, for tau from rate / 1 kHz to a tenth past rate / 30 Hz. The first dip under
+  0.35, followed to its minimum and refined by a parabola, is the period. Its confidence is soft: smoothstep from
+  d' = 0.45 (none; white noise's deepest dip is about 0.5) to d' = 0.1 (full), from that dip (and 0 while the sound is
+  under -80 dBFS RMS). A Hold keeps the confidence a clear pitch reached for 300 ms after it falls, then lets it follow,
+  smoothed over 30 ms. All of it is in fixed arrays.
 - **The crown** turns at min(pitch x Ratio, 0.45 x the rate), ahead in the rotors' ring, so its published window is the
-  one that cut the sound. Its window is confidence x (1 - cos 2 pi turn) / 2, and it acts after the five effects as
-  the sound x (1 - Crown Depth x overall x window). It is self-contained (`crownWindowOf`) so its effect can change on
-  its own.
+  one that cut the sound. Its window (the Crown output) is confidence x (1 - cos 2 pi turn) / 2. It acts after the five
+  effects by one law from none through AM to a ring: with e = Crown Depth x overall x confidence, the sound x
+  ((1 - e) + e cos 2 pi turn). That is the sound itself at e = 0, a full AM ((1 + cos) / 2, silent once a cycle) at a
+  half, and a ring modulation (x cos, the carrier gone) at 1, linear between. The overall Depth is 1 at its default, so
+  it does not shrink the crown. It is self-contained (`crownGainOf`), so its effect can change on its own.
 - **The effects' further settings**, each neutral at its default:
   - Repeat: repeat k is (1 - Decay)^k as loud. With Pitch p or Rev, each loop reads the slice at 2^(p / 12) samples a
     sample, linearly interpolated (backwards with Rev), lasting slice / rate, and fades in and out over the seam.

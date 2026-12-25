@@ -34,11 +34,8 @@ namespace feathers::ui {
 
 namespace pw = fx::pinwheel;
 
-float PinwheelExpanded::settingCellOf(const visage::Frame* w) {
-	if (dynamic_cast<const Knob*>(w) != nullptr || dynamic_cast<const SwitchChip*>(w) != nullptr) {
-		return kSmallCell;
-	}
-	return dynamic_cast<const SegmentedControl*>(w) != nullptr ? kSegmentCell : kBoxCell;
+float PinwheelExpanded::effectRowUsedForTest(pw::Effect e) const {
+	return effectUsed_[static_cast<size_t>(e)];
 }
 
 void PinwheelExpanded::setSettingActive(visage::Frame* w, bool heard) {
@@ -55,6 +52,45 @@ void PinwheelExpanded::setSettingActive(visage::Frame* w, bool heard) {
 		c->setEnabled(heard);
 	}
 }
+
+namespace {
+
+/// EACH EFFECT's SETTINGS IN CELLS, by `pw::set::` index (-1 ends a cell): a cell of one is a knob (or a chip, or a box
+/// for a stepped choice); a cell of more is a STACK of compact boxes and chips, one over the next.
+struct EffectCell {
+	std::array<int, 3> sets { -1, -1, -1 };
+	bool pills = false; ///< the three as the house PillStack (one knob cell, three pills and a readout)
+	[[nodiscard]] int count() const { return (sets[0] >= 0) + (sets[1] >= 0) + (sets[2] >= 0); }
+};
+using EffectCells = std::array<EffectCell, 3>;
+constexpr std::array<EffectCells, pw::kEffects> kEffectCells { {
+	// REPEAT: [Slice over Rev] | Decay | Pitch
+	{ { { { static_cast<int>(pw::set::kSlice), static_cast<int>(pw::set::kReverse), -1 } },
+	    { { static_cast<int>(pw::set::kDecay), -1, -1 } },
+	    { { static_cast<int>(pw::set::kPitch), -1, -1 } } } },
+	// CRUSH: Bits/Rate | Jitter | Tone
+	{ { { { static_cast<int>(pw::set::kBalance), -1, -1 } },
+	    { { static_cast<int>(pw::set::kJitter), -1, -1 } },
+	    { { static_cast<int>(pw::set::kTone), -1, -1 } } } },
+	// FILTER: [Type (a dropdown) over Key] | [Cutoff, Reso, Drive: the three-pill cell]
+	{ { { { static_cast<int>(pw::set::kType), static_cast<int>(pw::set::kKey), -1 } },
+	    { { static_cast<int>(pw::set::kHz), static_cast<int>(pw::set::kReso), static_cast<int>(pw::set::kDrive) }, true },
+	    {} } },
+	// GATE: Inv | Smooth | Duck
+	{ { { { static_cast<int>(pw::set::kInvert), -1, -1 } },
+	    { { static_cast<int>(pw::set::kSmooth), -1, -1 } },
+	    { { static_cast<int>(pw::set::kDuck), -1, -1 } } } },
+	// PAN: Spread | Width
+	{ { { { static_cast<int>(pw::set::kSpread), -1, -1 } },
+	    { { static_cast<int>(pw::set::kWidth), -1, -1 } },
+	    {} } },
+} };
+
+bool offOn(const device::ParamDesc& d) {
+	return d.unit == fx::ParamUnit::Choice && d.names.size() == 2 && std::string_view(d.names[0]) == "Off";
+}
+
+} // namespace
 
 uint32_t PinwheelExpanded::routeHue(int rotor) {
 	return PinwheelView::ringColour(rotor);
@@ -124,29 +160,43 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 		}
 		row.depth = knob(ep.depth, "Depth");
 		addChild(row.depth.get());
-		for (size_t n = 0; n < pw::kEffectSettings; ++n) {
-			if (ep.setting[n] == pw::kNoParam) {
+		for (const EffectCell& cell : kEffectCells[static_cast<size_t>(e)]) {
+			if (cell.pills) {
+				std::array<PillStack::Spec, PillStack::kCount> specs {};
+				for (size_t i = 0; i < PillStack::kCount; ++i) {
+					const auto p = static_cast<pw::Param>(ep.setting[static_cast<size_t>(cell.sets[i])]);
+					specs[i] = PillStack::Spec { &control(p), nullptr, pw::kParamDescs[static_cast<size_t>(p)].shortName };
+				}
+				row.pills = std::make_unique<PillStack>(specs, pw::kEffectNames[e]);
+				addChild(row.pills.get());
 				continue;
 			}
-			const auto p = static_cast<pw::Param>(ep.setting[n]);
-			const device::ParamDesc& d = pw::kParamDescs[static_cast<size_t>(p)];
-			std::unique_ptr<visage::Frame> w;
-			if (d.unit == fx::ParamUnit::Choice && d.names.size() == 2 && std::string_view(d.names[0]) == "Off") {
-				w = chip(p, d.shortName);
+			const bool stacked = cell.count() > 1;
+			for (const int n : cell.sets) {
+				if (n < 0 || ep.setting[static_cast<size_t>(n)] == pw::kNoParam) {
+					continue;
+				}
+				const auto p = static_cast<pw::Param>(ep.setting[static_cast<size_t>(n)]);
+				const device::ParamDesc& d = pw::kParamDescs[static_cast<size_t>(p)];
+				std::unique_ptr<visage::Frame> w;
+				if (offOn(d)) {
+					w = chip(p, d.shortName);
+				}
+				else if (stacked || d.stepped) {
+					// A BOX: a stepped choice (the Filter's Type a dropdown, its choices offered by the box's menu), or any
+					// setting stacked in a shared cell, compact there.
+					auto b = box(p, d.shortName);
+					b->setCompact(stacked);
+					w = std::move(b);
+				}
+				else {
+					auto k = std::make_unique<Knob>(control(p), d.shortName, notifier_);
+					k->setFaceDiameter(kSmallKnob);
+					w = std::move(k);
+				}
+				addChild(w.get());
+				row.setting[static_cast<size_t>(n)] = std::move(w);
 			}
-			else if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 4) {
-				w = std::make_unique<SegmentedControl>(control(p), registry_, d.names, notifier_);
-			}
-			else if (d.stepped) {
-				w = box(p, d.shortName);
-			}
-			else {
-				auto k = std::make_unique<Knob>(control(p), d.shortName, notifier_);
-				k->setFaceDiameter(kSmallKnob);
-				w = std::move(k);
-			}
-			addChild(w.get());
-			row.setting[n] = std::move(w);
 		}
 	}
 	// THE ROTORS.
@@ -284,25 +334,53 @@ void PinwheelExpanded::layOut() {
 			float x = left + kEffectLabel;
 			row.depth->setBounds(x, y, kCell, kCellHeight);
 			x += kCell;
-			for (const auto& w : row.setting) {
-				if (w == nullptr) {
+			for (const EffectCell& cell : kEffectCells[static_cast<size_t>(e)]) {
+				const int count = cell.count();
+				if (count == 0) {
 					continue;
 				}
-				const float cell = settingCellOf(w.get());
-				if (dynamic_cast<Knob*>(w.get()) != nullptr) {
-					w->setBounds(x, y + 0.5f * (kCellHeight - Knob::columnHeight(kSmallKnob)), cell, Knob::columnHeight(kSmallKnob));
+				if (cell.pills) {
+					row.pills->setBounds(x, y, kPillCell, kCellHeight); // at the row's height: the pills take what the readout leaves
+					x += kPillCell;
+					continue;
 				}
-				else if (dynamic_cast<SwitchChip*>(w.get()) != nullptr) {
-					w->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), cell - 4.0f, SwitchChip::kHeight);
+				if (count == 1) {
+					visage::Frame* w = row.setting[static_cast<size_t>(cell.sets[0])].get();
+					if (dynamic_cast<Knob*>(w) != nullptr) {
+						w->setBounds(x, y + 0.5f * (kCellHeight - Knob::columnHeight(kSmallKnob)), kSmallCell, Knob::columnHeight(kSmallKnob));
+						x += kSmallCell;
+					}
+					else if (dynamic_cast<SwitchChip*>(w) != nullptr) {
+						w->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), kSmallCell - 4.0f, SwitchChip::kHeight);
+						x += kSmallCell;
+					}
+					else {
+						w->setBounds(x + 2.0f, boxY(y), kBoxCell - 4.0f, ValueBox::kHeight);
+						x += kBoxCell;
+					}
+					continue;
 				}
-				else if (dynamic_cast<SegmentedControl*>(w.get()) != nullptr) {
-					w->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), cell - 4.0f, SwitchChip::kHeight + 2.0f);
+				// A STACK, centred in the row's height: compact boxes and chips, one over the next.
+				float stack = 0.0f;
+				for (const int n : cell.sets) {
+					if (n >= 0) {
+						visage::Frame* w = row.setting[static_cast<size_t>(n)].get();
+						stack += (dynamic_cast<SwitchChip*>(w) != nullptr ? SwitchChip::kHeight : ValueBox::kCompactHeight) + 2.0f;
+					}
 				}
-				else {
-					w->setBounds(x + 2.0f, boxY(y), cell - 4.0f, ValueBox::kHeight);
+				float sy = y + 0.5f * (kCellHeight - (stack - 2.0f));
+				for (const int n : cell.sets) {
+					if (n < 0) {
+						continue;
+					}
+					visage::Frame* w = row.setting[static_cast<size_t>(n)].get();
+					const float h = dynamic_cast<SwitchChip*>(w) != nullptr ? SwitchChip::kHeight : ValueBox::kCompactHeight;
+					w->setBounds(x + 2.0f, sy, kBoxCell - 4.0f, h);
+					sy += h + 2.0f;
 				}
-				x += cell;
+				x += kBoxCell;
 			}
+			effectUsed_[static_cast<size_t>(e)] = x - (left + kEffectLabel);
 			y += kCellHeight + kEffectRowGap;
 		}
 	}
@@ -323,7 +401,9 @@ void PinwheelExpanded::layOut() {
 		depthFader_->setBounds(x, y0, kFaderWidth, kFlower);
 		x += kFaderWidth + kFaderGap;
 		// THE BRAKE, BY THE DEPTH FADER, its Stop (Brake Time) under it; then THE CROWN in violet: caption, On, Ratio, Depth.
-		const float crown = kLabelHeight + SwitchChip::kHeight + ValueBox::kHeight + kCellHeight + 3.0f * kStackGap + 6.0f;
+		// THE CROWN's ROWS: caption, what it hears (a note and a confidence bar), On, Ratio, Depth.
+		const float heard = kLabelHeight + 4.0f;
+		const float crown = kLabelHeight + heard + SwitchChip::kHeight + ValueBox::kHeight + kCellHeight + 4.0f * kStackGap + 6.0f;
 		const float column = 2.0f * kCellHeight + kStackGap + kRowGap + crown;
 		float cy = y0 + 0.5f * (kFlower - column);
 		brake_->setBounds(x, cy, kBrakeWidth, kCellHeight);
@@ -332,6 +412,8 @@ void PinwheelExpanded::layOut() {
 		cy += kCellHeight + kRowGap;
 		crownBlock_ = { x - 2.0f, cy - 2.0f, kBrakeWidth + 4.0f, crown + 2.0f };
 		cy += kLabelHeight + kStackGap;
+		crownReadoutY_ = cy;
+		cy += heard + kStackGap;
 		crownOn_->setBounds(x + 2.0f, cy, kBrakeWidth - 4.0f, SwitchChip::kHeight);
 		cy += SwitchChip::kHeight + kStackGap;
 		crownRatio_->setBounds(x + 2.0f, cy, kBrakeWidth - 4.0f, ValueBox::kHeight);
@@ -420,6 +502,14 @@ void PinwheelExpanded::refreshGreys() {
 	rate_->setEnabled(pinwheelClockHeard(host_, device_));
 	// THE CROWN's RATIO AND DEPTH, heard while it is on (its On chip beside them wakes them).
 	const bool crown = host_.fieldAt(device_, static_cast<size_t>(pw::Param::CrownOn)) >= 0.5f;
+	// WHAT ITS EAR HEARS, from the readings: the pitch as a note and cents, and how clear it is.
+	{
+		const bool live = host_.readingCountAt(device_) >= static_cast<size_t>(pw::Reading::kCount);
+		const float hz = live ? host_.readingAt(device_, static_cast<size_t>(pw::Reading::PitchHz)) : 0.0f;
+		const float c = live ? host_.readingAt(device_, static_cast<size_t>(pw::Reading::PitchConfidence)) : 0.0f;
+		crownReadout_ = pinwheelNoteNameOf(std::isfinite(hz) ? hz : 0.0);
+		crownConfidence_ = std::isfinite(c) ? std::clamp(c, 0.0f, 1.0f) : 0.0f;
+	}
 	crownRatio_->setEnabled(crown);
 	crownDepth_->setActive(crown);
 	const bool filtering = host_.fieldAt(device_, static_cast<size_t>(pw::Param::HpWet)) > static_cast<float>(fx::kWetHighpassLog2Min);
@@ -437,6 +527,10 @@ void PinwheelExpanded::refreshGreys() {
 			const bool type = filter && n == pw::set::kType;
 			const bool settingHeard = !filter ? heard : (type || pinwheelFilterOn(host_, device_));
 			setSettingActive(row.setting[n].get(), settingHeard);
+		}
+		if (row.pills != nullptr) {
+			// THE FILTER's CUTOFF, RESO AND DRIVE: a static filter's, heard whenever its Type is not Off.
+			row.pills->setActive(!filter || pinwheelFilterOn(host_, device_));
 		}
 	}
 	// EACH ROTOR: its law (Clutch below 100% for 2 and 3), its Ratio (Clutch above 0), its petals (On), its Steps.
@@ -476,6 +570,11 @@ bool PinwheelExpanded::updateContent() {
 	bool changed = relaid;
 	for (Group& g : rotors_) {
 		changed = g.sym->refresh() || changed;
+	}
+	for (EffectRow& row : effects_) {
+		if (row.pills != nullptr) {
+			changed = row.pills->refresh() || changed;
+		}
 	}
 	if (trig_->poll()) {
 		changed = true;
@@ -529,6 +628,15 @@ void PinwheelExpanded::draw(visage::Canvas& canvas) {
 		canvas.setColor(withAlpha(hue, on ? 1.0f : 0.5f));
 		canvas.text("CROWN", label, visage::Font::kLeft, crownBlock_.x() + 4.0f, crownBlock_.y() + 2.0f, crownBlock_.width() - 8.0f,
 		            kLabelHeight);
+		// WHAT IT HEARS: the note, and a bar as long as the ear is sure.
+		canvas.setColor(on ? kValue : kMuted);
+		canvas.text(crownReadout_, label, visage::Font::kCenter, crownBlock_.x() + 2.0f, crownReadoutY_, crownBlock_.width() - 4.0f,
+		            kLabelHeight);
+		const float barW = crownBlock_.width() - 8.0f;
+		canvas.setColor(withAlpha(kLine, 0.6f));
+		canvas.rectangle(crownBlock_.x() + 4.0f, crownReadoutY_ + kLabelHeight + 1.0f, barW, 2.0f);
+		canvas.setColor(withAlpha(hue, on ? 1.0f : 0.4f));
+		canvas.rectangle(crownBlock_.x() + 4.0f, crownReadoutY_ + kLabelHeight + 1.0f, barW * crownConfidence_, 2.0f);
 	}
 	canvas.setColor(withAlpha(kLine, plot::kCoarseAlpha));
 	canvas.segment(kPad, stripY_, width() - kPad, stripY_, plot::kLineWidth, true);
@@ -571,7 +679,20 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 		const pw::EffectParams& ep = pw::kEffectParams[static_cast<size_t>(e)];
 		if (p == ep.depth) return row.depth.get();
 		for (size_t n = 0; n < pw::kEffectSettings; ++n) {
-			if (static_cast<int>(p) == ep.setting[n]) return row.setting[n].get();
+			if (static_cast<int>(p) != ep.setting[n]) {
+				continue;
+			}
+			if (row.setting[n] != nullptr) {
+				return row.setting[n].get();
+			}
+			// IN THE THREE-PILL CELL: the pill that drives it.
+			for (const EffectCell& cell : kEffectCells[static_cast<size_t>(e)]) {
+				for (size_t i = 0; cell.pills && i < PillStack::kCount; ++i) {
+					if (cell.sets[i] == static_cast<int>(n)) {
+						return &row.pills->pill(i);
+					}
+				}
+			}
 		}
 		for (int k = 0; k < pw::kRotors; ++k) {
 			if (p == pw::effectRoute(static_cast<pw::Effect>(e), k)) return row.route[static_cast<size_t>(k)].get();

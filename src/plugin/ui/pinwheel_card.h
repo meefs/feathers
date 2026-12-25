@@ -39,6 +39,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 // PINWHEEL'S CARD — the square flower is the hero, a column of the main controls beside it (round 3, approved
@@ -151,6 +152,8 @@ private:
 [[nodiscard]] bool pinwheelClockHeard(const backplane::DeviceHost& host, DeviceInstanceId id);
 /// WHETHER AN EFFECT's KNOBS ARE HEARD: some rotor routed to it is on (its chips and the On chips wake them).
 [[nodiscard]] bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id, fx::pinwheel::Effect effect);
+/// A PITCH AS A NOTE NAME AND CENTS, "A2 +3¢" (A4 = 440 Hz); "—" for none.
+[[nodiscard]] std::string pinwheelNoteNameOf(double hz);
 /// WHETHER THE FILTER IS ON: its Type not Off (a static filter, routed or not).
 [[nodiscard]] bool pinwheelFilterOn(const backplane::DeviceHost& host, DeviceInstanceId id);
 /// THE THREE RINGS' WIDTH CONTROLS, for the picture's handles.

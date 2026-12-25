@@ -154,8 +154,13 @@ float PinwheelView::gaugeRadius() const {
 	return kGaugeShare * radius();
 }
 
+float PinwheelView::crownBand() const {
+	return std::max(kCrownBandMin, kCrownBandShare * radius());
+}
+
 float PinwheelView::ringInner(int ring) const {
-	const float g = gaugeRadius() + kRingGap;
+	// THE RINGS START PAST THE GAUGE AND THE CROWN's BAND, so the fringe has room of its own at every size.
+	const float g = gaugeRadius() + kRingGap + crownBand();
 	const float band = (radius() - g) / static_cast<float>(pw::kRotors);
 	return g + band * static_cast<float>(ring);
 }
@@ -234,24 +239,30 @@ uint32_t PinwheelView::crownColour() {
 }
 
 bool PinwheelView::crownDrawn() const {
-	return model_.live && model_.crown.on && model_.crown.hz > 0.0f && model_.crown.confidence > 0.0f;
+	return model_.crown.on;
 }
 
 int PinwheelView::crownPetals() const {
+	if (model_.crown.hz <= 0.0f) {
+		return kCrownPetalsMin;
+	}
 	const int n = static_cast<int>(std::lround(model_.crown.hz / kCrownHzPerPetal));
 	return std::clamp(n, kCrownPetalsMin, kCrownPetalsMax);
 }
 
 float PinwheelView::crownBrightness() const {
-	return crownDrawn() ? std::clamp(model_.crown.confidence, 0.0f, 1.0f) : 0.0f;
+	if (!crownDrawn()) {
+		return 0.0f;
+	}
+	return kCrownMinBrightness + (1.0f - kCrownMinBrightness) * std::clamp(model_.crown.confidence, 0.0f, 1.0f);
 }
 
 float PinwheelView::crownInner() const {
-	return gaugeRadius() + 2.0f;
+	return gaugeRadius() + 0.5f * kRingGap;
 }
 
 float PinwheelView::crownOuter() const {
-	return std::max(crownInner() + 1.0f, ringInner(0) - 1.0f);
+	return ringInner(0) - 0.5f * kRingGap;
 }
 
 void PinwheelView::drawCrown(visage::Canvas& canvas) const {
@@ -264,7 +275,7 @@ void PinwheelView::drawCrown(visage::Canvas& canvas) const {
 	const float a = crownInner();
 	const float b = crownOuter();
 	const float turn = reducedMotion_ ? 0.0f : model_.crown.angle / static_cast<float>(n);
-	canvas.setColor(withAlpha(crownColour(), 0.25f + 0.75f * crownBrightness()));
+	canvas.setColor(withAlpha(crownColour(), crownBrightness()));
 	for (int j = 0; j < n; ++j) {
 		const float t = kTwoPi * (turn + static_cast<float>(j) / static_cast<float>(n));
 		canvas.segment(c.x + a * std::cos(t), c.y + a * std::sin(t), c.x + b * std::cos(t), c.y + b * std::sin(t), 0.8f, true);
@@ -332,9 +343,13 @@ bool PinwheelView::refresh() {
 		const int by = r.own ? k : 0;
 		r.mass = pw::massOf(fieldOf(pw::rotorParam(by, pw::RField::Mass)));
 	}
+	// THE CROWN's ON IS THE DEVICE's FIELD, readings or none: the fringe shows wherever the crown is on.
+	model_.crown.on = fieldOf(pw::Param::CrownOn) >= 0.5f;
 	const size_t count = host_.readingCountAt(device_);
 	if (count < static_cast<size_t>(pw::Reading::kCount)) {
 		model_.live = false;
+		model_.crown.hz = 0.0f; // nothing heard without the engine's word
+		model_.crown.confidence = 0.0f;
 	}
 	else {
 		const auto reading = [&](size_t i) {
@@ -342,7 +357,6 @@ bool PinwheelView::refresh() {
 			return std::isfinite(v) ? v : 0.0f;
 		};
 		model_.live = true;
-		model_.crown.on = fieldOf(pw::Param::CrownOn) >= 0.5f;
 		model_.crown.angle = std::clamp(reading(static_cast<size_t>(pw::Reading::CrownAngle)), 0.0f, 1.0f);
 		model_.crown.hz = std::max(0.0f, reading(static_cast<size_t>(pw::Reading::PitchHz)));
 		model_.crown.confidence = std::clamp(reading(static_cast<size_t>(pw::Reading::PitchConfidence)), 0.0f, 1.0f);

@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 
 namespace feathers::ui {
@@ -100,6 +101,21 @@ bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id,
 		}
 	}
 	return false;
+}
+
+std::string pinwheelNoteNameOf(double hz) {
+	if (!(hz > 0.0) || !std::isfinite(hz)) {
+		return "\u2014";
+	}
+	static constexpr const char* kNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+	const double midi = 69.0 + 12.0 * std::log2(hz / 440.0);
+	const long note = std::lround(midi);
+	const long cents = std::lround(100.0 * (midi - static_cast<double>(note)));
+	const long pc = ((note % 12) + 12) % 12;
+	const long octave = note / 12 - 1 - (note < 0 && note % 12 != 0 ? 1 : 0);
+	char out[24];
+	std::snprintf(out, sizeof out, "%s%ld %+ld\u00a2", kNames[pc], octave, cents);
+	return out;
 }
 
 bool pinwheelFilterOn(const backplane::DeviceHost& host, DeviceInstanceId id) {

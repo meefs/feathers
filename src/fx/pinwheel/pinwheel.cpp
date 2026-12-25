@@ -881,14 +881,20 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			}
 		}
 
-		// THE CROWN's RING, after the five: the sound x (1 - Crown Depth x overall x its window).
+		// THE CROWN's RING, after the five: from none through AM to a true ring (`crownGainOf`), as deep as Depth x overall x
+		// how clear the pitch is.
 		lastCrown_ = a.crown;
 		lastCrownAngle_ = a.crownAngle;
 		lastCrownConfidence_ = a.crownConfidence;
-		if (target_.crownOn) {
-			const double g = 1.0 - std::clamp(static_cast<double>(target_.crownDepth), 0.0, 1.0) * overall * a.crown;
+		if (target_.crownOn && a.crownConfidence > 0.0f) {
+			const double amount = std::clamp(static_cast<double>(target_.crownDepth), 0.0, 1.0) * overall * a.crownConfidence;
+			const double g = crownGainOf(a.crownAngle, amount);
+			lastCrownGain_ = g;
 			wl *= g;
 			wr *= g;
+		}
+		else {
+			lastCrownGain_ = 1.0;
 		}
 		// THE EAR, on the sound as it came.
 		if (ear) {

@@ -259,7 +259,7 @@ TEST_CASE("Pinwheel's laws: a rotor balances where freeSpeedOf says, the outline
 	CHECK(pw::filterHzOf(500.0, -2.0, kSampleRate) == doctest::Approx(125.0).epsilon(1e-12));
 	CHECK(pw::filterHzOf(40.0, -6.0, kSampleRate) == 20.0);
 	CHECK(pw::filterHzOf(18000.0, 6.0, kSampleRate) == doctest::Approx(0.45 * kSampleRate).epsilon(1e-12));
-	CHECK(pw::filterCutoffHzOf(static_cast<float>(pw::kFilterHzLog2Min)) == doctest::Approx(40.0).epsilon(1e-6));
+	CHECK(pw::filterCutoffHzOf(static_cast<float>(pw::kFilterHzLog2Min)) == doctest::Approx(20.0).epsilon(1e-6));
 	CHECK(pw::filterCutoffHzOf(static_cast<float>(pw::kFilterHzLog2Max)) == doctest::Approx(18000.0).epsilon(1e-6));
 	CHECK(pw::repeatSliceOf(1, 0.5, kSampleRate) == 3000);
 	CHECK(pw::repeatSliceOf(4, 0.5, kSampleRate) == pw::kRepeatLine / 4);
@@ -1180,6 +1180,97 @@ TEST_CASE("Pinwheel's crown ear hears known pitches to within a few cents, with 
 	CHECK(ear.confidence() > 0.9);
 }
 
+TEST_CASE("Pinwheel's crown ear hears a dubstep sub at 30 Hz, a tanh-driven saw, and the lower, stronger note of a chord") {
+	const auto listen = [](auto&& wave, int samples, double& hz, double& confidence) {
+		pw::PitchFollower ear;
+		ear.prepare(kSampleRate);
+		for (int n = 0; n < samples; ++n) {
+			ear.push(wave(n));
+		}
+		hz = ear.hz();
+		confidence = ear.confidence();
+	};
+	double hz = 0.0, c = 0.0;
+	// DOWN TO 30 Hz: saws, and a sine sub.
+	for (const double f : { 30.0, 36.71, 41.2 }) {
+		CAPTURE(f);
+		listen([&](int n) { return sawAt(f, n); }, 48000, hz, c);
+		CHECK(hz == doctest::Approx(f).epsilon(0.004));
+		CHECK(c > 0.8);
+	}
+	listen([](int n) { return 0.6 * std::sin(2.0 * kPi * 32.7 * n / kSampleRate); }, 48000, hz, c);
+	CHECK(hz == doctest::Approx(32.7).epsilon(0.004));
+	CHECK(c > 0.8);
+	// A DRIVEN SAW: tanh(4 x saw), a distorted bass.
+	for (const double f : { 55.0, 110.0 }) {
+		CAPTURE(f);
+		listen([&](int n) { return std::tanh(4.0 * 2.0 * sawAt(f, n)); }, 36000, hz, c);
+		CHECK(hz == doctest::Approx(f).epsilon(0.004));
+		CHECK(c > 0.6);
+	}
+	// A CHORD: A2 strong, C#3 weaker — the lower, stronger note, with usable confidence.
+	listen([](int n) { return sawAt(110.0, n) + 0.4 * sawAt(138.59, n); }, 36000, hz, c);
+	CHECK(hz == doctest::Approx(110.0).epsilon(0.01));
+	CHECK(c > 0.3);
+}
+
+TEST_CASE("Pinwheel's crown ear holds a clear pitch's confidence for kPitchHoldSeconds after it stops, then lets it fall") {
+	pw::PitchFollower ear;
+	ear.prepare(kSampleRate);
+	for (int n = 0; n < 36000; ++n) {
+		ear.push(sawAt(110.0, n));
+	}
+	const double clear = ear.confidence();
+	REQUIRE(clear > 0.8);
+	// SILENCE: the window empties within ~0.1 s, yet the confidence holds to the hold's end...
+	const int hold = static_cast<int>(pw::kPitchHoldSeconds * kSampleRate);
+	double lowest = 1.0;
+	for (int n = 0; n < hold - static_cast<int>(0.03 * kSampleRate); ++n) {
+		ear.push(0.0);
+		lowest = std::min(lowest, ear.confidence());
+	}
+	CHECK(lowest > 0.95 * clear);
+	CHECK(ear.rawConfidenceForTest() == 0.0); // nothing is heard: only the hold keeps it
+	// ...then falls, over its own smoothing, to nothing.
+	for (int n = 0; n < static_cast<int>(0.3 * kSampleRate); ++n) {
+		ear.push(0.0);
+	}
+	CHECK(ear.confidence() < 0.01);
+	CHECK(ear.hz() == doctest::Approx(110.0).epsilon(0.004)); // the pitch held throughout
+	// THE SOFT CONFIDENCE ITSELF: smoothstep from kPitchDoubt (0) to kPitchSure (1).
+	CHECK(pw::pitchConfidenceOf(pw::kPitchDoubt) == 0.0);
+	CHECK(pw::pitchConfidenceOf(pw::kPitchSure) == 1.0);
+	CHECK(pw::pitchConfidenceOf(0.5 * (pw::kPitchDoubt + pw::kPitchSure)) == doctest::Approx(0.5).epsilon(1e-12));
+}
+
+TEST_CASE("Pinwheel's crown ring law: none at 0, a full AM at 50% dipping to silence once a cycle, a true ring at 100% with the carrier gone") {
+	for (const double t : { 0.0, 0.1, 0.25, 0.5, 0.8 }) {
+		const double c = std::cos(2.0 * kPi * t);
+		CHECK(pw::crownGainOf(t, 0.0) == 1.0);
+		CHECK(pw::crownGainOf(t, 0.5) == doctest::Approx(0.5 * (1.0 + c)).epsilon(1e-12));
+		CHECK(pw::crownGainOf(t, 1.0) == doctest::Approx(c).epsilon(1e-12));
+	}
+	CHECK(pw::crownGainOf(0.5, 0.5) == doctest::Approx(0.0).epsilon(1e-12)); // AM: silent at the trough
+	// THE CARRIER GONE AT 100%: a steady tone rung at 1 kHz has no energy left at its own frequency.
+	const auto atFreq = [](double amount, double hz) {
+		double re = 0.0, im = 0.0;
+		for (int n = 0; n < 48000; ++n) {
+			const double x = std::sin(2.0 * kPi * 220.0 * n / kSampleRate) * pw::crownGainOf(1000.0 * n / kSampleRate, amount);
+			re += x * std::cos(2.0 * kPi * hz * n / kSampleRate);
+			im += x * std::sin(2.0 * kPi * hz * n / kSampleRate);
+		}
+		return std::sqrt(re * re + im * im) / 24000.0;
+	};
+	CHECK(atFreq(0.0, 220.0) == doctest::Approx(1.0).epsilon(1e-3));
+	CHECK(atFreq(0.5, 220.0) == doctest::Approx(0.5).epsilon(1e-3));
+	CHECK(atFreq(1.0, 220.0) < 1e-3);
+	CHECK(atFreq(1.0, 1220.0) == doctest::Approx(0.5).epsilon(1e-3)); // the sidebands, at f +- 1 kHz
+	CHECK(atFreq(1.0, 780.0) == doctest::Approx(0.5).epsilon(1e-3));
+	CHECK(pw::kCrownDepthDefault == 0.7);
+	CHECK(pw::Settings {}.crownDepth == 0.7f);
+	CHECK(pw::Settings {}.depth == 1.0f); // the overall Depth at its default does not shrink the crown
+}
+
 TEST_CASE("Pinwheel's crown ear fades on noise and on silence, holding its last clear pitch, rather than jumping") {
 	pw::PitchFollower ear;
 	ear.prepare(kSampleRate);
@@ -1192,15 +1283,18 @@ TEST_CASE("Pinwheel's crown ear fades on noise and on silence, holding its last 
 		x = x * 1664525u + 1013904223u;
 		return (static_cast<double>(x >> 8) / 16777216.0 * 2.0 - 1.0) * 0.5;
 	};
-	// THE EAR's WINDOW (its 512 decimated samples and longest lag, ~63 ms) still holds the saw at first: let it pass.
-	for (int n = 0; n < 4800; ++n) {
+	// THE EAR's WINDOW (its decimated samples and longest lag, ~100 ms) still holds the saw at first, and the HOLD keeps
+	// what the saw reached for kPitchHoldSeconds: past both, on noise, the confidence only falls.
+	for (int n = 0; n < static_cast<int>((0.12 + pw::kPitchHoldSeconds) * kSampleRate); ++n) {
 		ear.push(noise());
 	}
 	const double held = ear.hz();
 	double was = ear.confidence();
 	bool fell = true;
+	double rawWorst = 0.0;
 	for (int n = 0; n < 14400; ++n) { // 0.3 s more of white noise
 		ear.push(noise());
+		rawWorst = std::max(rawWorst, ear.rawConfidenceForTest());
 		if (n % 512 == 0) {
 			fell = fell && ear.confidence() <= was + 1.0e-12; // never rising on noise
 			was = ear.confidence();
@@ -1208,7 +1302,7 @@ TEST_CASE("Pinwheel's crown ear fades on noise and on silence, holding its last 
 	}
 	CHECK(fell);
 	CHECK(ear.confidence() < 0.05);
-	CHECK(ear.rawConfidenceForTest() == 0.0);
+	CHECK(rawWorst < 0.05); // white noise: no clear dip
 	CHECK(ear.hz() == held); // held, not jumped
 	// SILENCE: nothing heard at all.
 	pw::PitchFollower quiet;
@@ -1242,7 +1336,10 @@ TEST_CASE("Pinwheel's crown turns at the heard pitch x Ratio and rings the sound
 			float r = in;
 			e->processStereo(&l, &r, 1);
 			worstOut = std::max(worstOut, std::fabs(static_cast<double>(w[static_cast<size_t>(i)]) - e->lastCrownForTest()));
-			worstRing = std::max(worstRing, std::fabs(static_cast<double>(l) - static_cast<double>(in) * (1.0 - 0.5 * e->lastCrownForTest())));
+			// THE RING LAW, RESTATED: the sound x ((1 - e) + e cos 2 pi turn), e = Depth x overall x confidence.
+			const double amount = 0.5 * static_cast<double>(static_cast<float>(e->lastCrownConfidenceForTest()));
+			const double gain = (1.0 - amount) + amount * std::cos(2.0 * kPi * e->lastCrownAngleForTest());
+			worstRing = std::max(worstRing, std::fabs(static_cast<double>(l) - static_cast<double>(in) * gain));
 			if (n >= 24000) {
 				windows.push_back(w[static_cast<size_t>(i)]);
 			}
@@ -1260,7 +1357,7 @@ TEST_CASE("Pinwheel's crown turns at the heard pitch x Ratio and rings the sound
 	double lowest = 1.0;
 	for (int i = 0; i < 48000; ++i) {
 		x = x * 1664525u + 1013904223u;
-		const float in = static_cast<float>(sawAt(220.0, i) + 0.25 * (static_cast<double>(x >> 8) / 16777216.0 * 2.0 - 1.0));
+		const float in = static_cast<float>(sawAt(220.0, i) + 0.9 * (static_cast<double>(x >> 8) / 16777216.0 * 2.0 - 1.0));
 		float l = in;
 		float r = in;
 		if (i % kTick == 0) {

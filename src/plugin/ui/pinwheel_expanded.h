@@ -30,6 +30,7 @@
 #include "plugin/ui/fader_pill.h"
 #include "plugin/ui/knob.h"
 #include "plugin/ui/mode_value_cell.h"
+#include "plugin/ui/pill_stack.h"
 #include "plugin/ui/pinwheel_meter.h"
 #include "plugin/ui/pinwheel_view.h"
 #include "plugin/ui/switch_chip.h"
@@ -105,9 +106,12 @@ public:
 	static constexpr float kSmallKnob = 22.0f; ///< a secondary setting's face
 	static constexpr float kSmallCell = 38.0f;
 	static constexpr float kBoxCell = 44.0f;
-	static constexpr float kSegmentCell = 96.0f; ///< Off | LP | BP | HP
-	/// THE WIDEST ROW, the Filter's: Depth, Type, then Cutoff, Reso, Drive and the Key chip.
-	static constexpr float kEffectsWidth = kEffectLabel + kCell + kSegmentCell + 4.0f * kSmallCell;
+	/// THE ROWS, BALANCED (no row more than a cell wider than another): each effect's settings in cells, a cell one knob or
+	/// a STACK — a box and a chip, or the Filter's Type, Key and Drive — so the widest (Repeat's and the Filter's) is Depth,
+	/// a stack and two small knobs.
+	static constexpr float kEffectsWidth = kEffectLabel + kCell + kBoxCell + 2.0f * kSmallCell;
+	/// A THREE-PILL CELL (`PillStack`), at a row's height.
+	static constexpr float kPillCell = PillStack::kMinWidth;
 	/// THE ROTORS' ROW: three groups of six cells; and the top row, the effects then the picture (the widest).
 	static constexpr float kGroupWidth = 6.0f * kCell;
 	static constexpr float kPictureWidth =
@@ -129,6 +133,11 @@ public:
 	[[nodiscard]] static uint32_t routeHue(int rotor);
 	/// THE CROWN's BLOCK, where its caption and frame are drawn.
 	[[nodiscard]] visage::Bounds crownForTest() const { return crownBlock_; }
+	/// THE WIDTH EFFECT e's ROW USES, from its Depth to its last cell (the rows are balanced to within a cell).
+	[[nodiscard]] float effectRowUsedForTest(fx::pinwheel::Effect e) const;
+	/// WHAT THE CROWN's EAR HEARS, as the block shows it: the pitch as a note and cents, and its confidence (the bar).
+	[[nodiscard]] const std::string& crownReadoutForTest() const { return crownReadout_; }
+	[[nodiscard]] float crownConfidenceForTest() const { return crownConfidence_; }
 
 private:
 	/// ONE ROTOR's WIDGETS.
@@ -154,9 +163,8 @@ private:
 		std::array<std::unique_ptr<SwitchChip>, fx::pinwheel::kRotors> route;
 		std::unique_ptr<Knob> depth;
 		std::array<std::unique_ptr<visage::Frame>, fx::pinwheel::kEffectSettings> setting;
+		std::unique_ptr<PillStack> pills; ///< the house three-pill cell (the Filter's Cutoff, Reso, Drive), if it has one
 	};
-	/// A SETTING's WIDGET's KIND, and its cell's width.
-	[[nodiscard]] static float settingCellOf(const visage::Frame* w);
 	void setSettingActive(visage::Frame* w, bool heard);
 
 	[[nodiscard]] DeviceControl& control(fx::pinwheel::Param p) const;
@@ -172,6 +180,7 @@ private:
 	int laidOutKey_ = -1;
 	std::array<visage::Bounds, fx::pinwheel::kRotors> groups_ {};
 	std::array<visage::Bounds, fx::pinwheel::kEffects> effectRows_ {};
+	std::array<float, fx::pinwheel::kEffects> effectUsed_ {};
 	float stripY_ = 0.0f;
 	float aroundX_ = 0.0f;
 
@@ -188,6 +197,9 @@ private:
 	std::unique_ptr<ValueBox> crownRatio_;
 	std::unique_ptr<Knob> crownDepth_;
 	visage::Bounds crownBlock_ {};
+	std::string crownReadout_ = "\u2014";
+	float crownConfidence_ = 0.0f;
+	float crownReadoutY_ = 0.0f;
 	std::unique_ptr<TrigPad> trig_;
 	std::unique_ptr<SwitchChip> hits_;
 	std::unique_ptr<SwitchChip> notes_;

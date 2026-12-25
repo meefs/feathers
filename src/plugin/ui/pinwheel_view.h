@@ -145,9 +145,10 @@ public:
 	/// across the flower, oldest first, high while a petal acts.
 	[[nodiscard]] bool scopeDrawn(int ring) const;
 	[[nodiscard]] visage::Point scopePoint(int ring, size_t i) const;
-	/// THE CROWN's FRINGE: drawn while it is on and something is heard; its petals as dense as the pitch is high
-	/// (pitch / kCrownHzPerPetal, kCrownPetalsMin .. kCrownPetalsMax), as bright as the pitch is clear; between the gauge
-	/// and rotor 1's ring.
+	/// THE CROWN's FRINGE: drawn whenever the crown is on (hidden only when it is off), in a band of its own between the
+	/// gauge and rotor 1's ring (`crownBand`); faint at kCrownMinBrightness while nothing is heard, brightening with the
+	/// ear's confidence (after its Hold); its petals as dense as the pitch heard is high (pitch / kCrownHzPerPetal,
+	/// kCrownPetalsMin .. kCrownPetalsMax), kCrownPetalsMin before any is.
 	[[nodiscard]] bool crownDrawn() const;
 	[[nodiscard]] int crownPetals() const;
 	[[nodiscard]] float crownBrightness() const;
@@ -156,6 +157,11 @@ public:
 	static constexpr float kCrownHzPerPetal = 10.0f;
 	static constexpr int kCrownPetalsMin = 12;
 	static constexpr int kCrownPetalsMax = 96;
+	static constexpr float kCrownMinBrightness = 0.2f;
+	/// THE CROWN's BAND, px: a share of the flower's radius, never under kCrownBandMin (the card's 124 px flower).
+	[[nodiscard]] float crownBand() const;
+	static constexpr float kCrownBandShare = 0.08f;
+	static constexpr float kCrownBandMin = 4.0f;
 	[[nodiscard]] static uint32_t crownColour();
 	[[nodiscard]] double rungSpeed(int r) const;
 	[[nodiscard]] bool laddered() const { return model_.live && model_.rung >= 0; }
