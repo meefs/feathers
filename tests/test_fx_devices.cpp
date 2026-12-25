@@ -1317,7 +1317,9 @@ TEST_CASE("EVERY device with a NOTE road: fields and notes may arrive in either 
 	// WAX JOINS IT (2026-12-24) for Marble Run's reason: a note lights the candle (Notes) or moves the pool (Track) through
 	// its NOTE road, and its note context is only the tick phase. Held by value in test_fx_candle ("Wax's feeds...",
 	// "Track: the pool follows the played note...").
-	const std::vector<std::string> tickOnlyListeners { "Marble Run", "Wax" };
+	// WINDMILL JOINS IT (2026-12-25): a note is a gust (Notes) or moves Top (Track) through its NOTE road, its note context
+	// only the tick phase. Held by value in test_fx_windmill ("Windmill's feeds...").
+	const std::vector<std::string> tickOnlyListeners { "Marble Run", "Wax", "Windmill" };
 	std::vector<std::string> readsTickOnly;
 	for (const device::Descriptor* desc : devices) {
 		if (desc->audio->setNoteContext == nullptr) {
@@ -1525,7 +1527,7 @@ TEST_CASE("EVERY device with a NOTE road: fields and notes may arrive in either 
 	CHECK(throughMembers == reachesOnlyThroughMembers);
 	// THE FM RACK IS LISTED WITH THE GENERATORS (an empty one adds nothing to a probe, so the probe sweeps are blind on it); its note does reach its lanes, which test_fm_rack holds.
 	std::sort(readsTickOnly.begin(), readsTickOnly.end());
-	CHECK(readsTickOnly == std::vector<std::string> { "Drum", "FM", "Marble Run", "Wax" });
+	CHECK(readsTickOnly == std::vector<std::string> { "Drum", "FM", "Marble Run", "Wax", "Windmill" });
 }
 
 TEST_CASE("EVERY device with a MONO road: it is the stereo road's left channel, sample for sample") {
