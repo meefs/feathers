@@ -11,18 +11,17 @@
 
 feathers_register_device(
 	ORDER 660
-	DESCRIPTOR fx::windmill::kDescriptor
-	CODEC_INCLUDE device_codecs/windmill.h
-	CODEC_REG feathers::codecs::kWindmillCodec
-	CARD_INCLUDE plugin/ui/cards/windmill.h
-	CARD_REG feathers::ui::cards::kWindmillCard
-	INCLUDES fx/windmill/windmill_types.h
+	DESCRIPTOR fx::pinwheel::kDescriptor
+	CODEC_INCLUDE device_codecs/pinwheel.h
+	CODEC_REG feathers::codecs::kPinwheelCodec
+	INCLUDES fx/pinwheel/pinwheel_types.h
 	TARGET feathers-fx
-	SOURCES src/fx/windmill/windmill_types.cpp
-		src/fx/windmill/windmill.cpp)
+	SOURCES src/fx/pinwheel/pinwheel_types.cpp
+		src/fx/pinwheel/pinwheel.cpp)
 
-# --- WINDMILL — a windmill the sound blows on. ---
+# --- PINWHEEL — a pinwheel the sound blows on. ---
 # ORDER 660, APPENDED AT THE END (test_device_browser pins the prefix). A Modulation device: the input's loudness is
-# wind on a heavy rotor whose sails cut the sound (a gate, or a resonant lowpass), circle it and bend its pitch; a
-# governor holds it to the song's grid, with Steps a ladder of grid rates. It is also a modulation source: its chop,
-# spin and speed, every sample of each tick (`ModOps::renderWindow`).
+# wind on a heavy main rotor; three spinners, rings of petals Geared to it at a Ratio or Free on rotors of their own,
+# each Gate, Filter, Pan, Crush or Repeat the sound as their petals pass; a governor holds every rotor to the song's
+# grid, with Steps a ladder of grid rates. It is also a modulation source: each spinner's petal window, the main
+# rotor's spin and speed, every sample of each tick (`ModOps::renderWindow`).

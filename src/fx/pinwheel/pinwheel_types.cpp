@@ -20,12 +20,12 @@
  */
 
 
-#include "fx/windmill/windmill_types.h"
+#include "fx/pinwheel/pinwheel_types.h"
 
 #include <algorithm>
 #include <cmath>
 
-namespace feathers::fx::windmill {
+namespace feathers::fx::pinwheel {
 
 namespace {
 
@@ -37,7 +37,29 @@ float coerce(const device::ParamDesc& desc, float value) {
 	return desc.stepped ? static_cast<float>(std::lround(clamped)) : clamped;
 }
 
+float defOf(Param p) {
+	return static_cast<float>(kParamDescs[static_cast<size_t>(p)].def);
+}
+
 } // namespace
+
+SpinnerSettings spinnerDefaults(int spinner) {
+	const auto d = [&](Field f) { return defOf(spinnerParam(spinner, f)); };
+	SpinnerSettings s;
+	s.on = d(Field::On) >= 0.5f;
+	s.rotor = static_cast<int>(std::lround(d(Field::Rotor)));
+	s.ratio = static_cast<int>(std::lround(d(Field::Ratio)));
+	s.massOff = d(Field::MassOff);
+	s.dragOff = d(Field::DragOff);
+	s.topOff = d(Field::TopOff);
+	s.petals = static_cast<int>(std::lround(d(Field::Petals)));
+	s.width = d(Field::Width);
+	s.edge = d(Field::Edge);
+	s.does = static_cast<int>(std::lround(d(Field::Does)));
+	s.depth = d(Field::Depth);
+	s.reso = d(Field::Reso);
+	return s;
+}
 
 Row rowOf(const State& state) {
 	Row row {};
@@ -62,16 +84,24 @@ Row rowOf(const State& state) {
 	put(Param::Steps, on(s.steps));
 	put(Param::Triplet, on(s.triplet));
 	put(Param::Brake, on(s.brake));
-	put(Param::Sails, static_cast<float>(s.sails));
-	put(Param::Cut, s.cut);
-	put(Param::Width, s.width);
-	put(Param::Edge, s.edge);
-	put(Param::Shade, static_cast<float>(s.shade));
-	put(Param::Reso, s.reso);
-	put(Param::Circle, s.circle);
+	for (int k = 0; k < kSpinners; ++k) {
+		const SpinnerSettings& sp = s.spinners[static_cast<size_t>(k)];
+		const auto f = [&](Field field, float v) { put(spinnerParam(k, field), v); };
+		f(Field::On, on(sp.on));
+		f(Field::Rotor, static_cast<float>(sp.rotor));
+		f(Field::Ratio, static_cast<float>(sp.ratio));
+		f(Field::MassOff, sp.massOff);
+		f(Field::DragOff, sp.dragOff);
+		f(Field::TopOff, sp.topOff);
+		f(Field::Petals, static_cast<float>(sp.petals));
+		f(Field::Width, sp.width);
+		f(Field::Edge, sp.edge);
+		f(Field::Does, static_cast<float>(sp.does));
+		f(Field::Depth, sp.depth);
+		f(Field::Reso, sp.reso);
+	}
 	put(Param::Doppler, s.doppler);
-	put(Param::Whoosh, s.whoosh);
-	put(Param::Creak, s.creak);
+	put(Param::Air, s.air);
 	put(Param::HpWet, s.hpWet);
 	put(Param::SubThru, on(s.subThru));
 	put(Param::Mix, s.mix);
@@ -108,16 +138,25 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 	s.steps = readOn(Param::Steps);
 	s.triplet = readOn(Param::Triplet);
 	s.brake = readOn(Param::Brake);
-	s.sails = std::clamp(readInt(Param::Sails), kSailsMin, kSailsMax);
-	s.cut = read(Param::Cut);
-	s.width = read(Param::Width);
-	s.edge = read(Param::Edge);
-	s.shade = std::clamp(readInt(Param::Shade), 0, static_cast<int>(Shade::kCount) - 1);
-	s.reso = read(Param::Reso);
-	s.circle = read(Param::Circle);
+	for (int k = 0; k < kSpinners; ++k) {
+		SpinnerSettings& sp = s.spinners[static_cast<size_t>(k)];
+		const auto f = [&](Field field) { return read(spinnerParam(k, field)); };
+		const auto fi = [&](Field field) { return readInt(spinnerParam(k, field)); };
+		sp.on = f(Field::On) >= 0.5f;
+		sp.rotor = std::clamp(fi(Field::Rotor), 0, static_cast<int>(Rotor::kCount) - 1);
+		sp.ratio = std::clamp(fi(Field::Ratio), 0, static_cast<int>(kRatios.size()) - 1);
+		sp.massOff = f(Field::MassOff);
+		sp.dragOff = f(Field::DragOff);
+		sp.topOff = f(Field::TopOff);
+		sp.petals = std::clamp(fi(Field::Petals), kPetalsMin, kPetalsMax);
+		sp.width = f(Field::Width);
+		sp.edge = f(Field::Edge);
+		sp.does = std::clamp(fi(Field::Does), 0, static_cast<int>(Does::kCount) - 1);
+		sp.depth = f(Field::Depth);
+		sp.reso = f(Field::Reso);
+	}
 	s.doppler = read(Param::Doppler);
-	s.whoosh = read(Param::Whoosh);
-	s.creak = read(Param::Creak);
+	s.air = read(Param::Air);
 	s.hpWet = read(Param::HpWet);
 	s.subThru = readOn(Param::SubThru);
 	s.mix = read(Param::Mix);
@@ -136,4 +175,4 @@ void setValueOf(State* state, Param param, float value) {
 	*state = stateOf(row, static_cast<size_t>(Param::kCount));
 }
 
-} // namespace feathers::fx::windmill
+} // namespace feathers::fx::pinwheel

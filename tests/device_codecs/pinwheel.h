@@ -17,13 +17,13 @@
 #pragma once
 
 #include "codec.h"
-#include "fx/windmill/windmill_types.h"
+#include "fx/pinwheel/pinwheel_types.h"
 
 #include <algorithm>
 #include <cstdlib>
 
 namespace feathers::codecs {
 
-inline constexpr Codec kWindmillCodec { fx::windmill::kTraits.tag, &tripSized<fx::windmill::Row, fx::windmill::State, &fx::windmill::stateOf, &fx::windmill::rowOf> };
+inline constexpr Codec kPinwheelCodec { fx::pinwheel::kTraits.tag, &tripSized<fx::pinwheel::Row, fx::pinwheel::State, &fx::pinwheel::stateOf, &fx::pinwheel::rowOf> };
 
 } // namespace feathers::codecs
