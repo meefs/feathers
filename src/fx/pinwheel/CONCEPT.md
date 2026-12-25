@@ -79,11 +79,14 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     outlines, Phase their spacing, and Twist all three at once at incommensurate rates. The sound and the picture use
     the same per-petal values.
 - **The effects**, a column left of the picture, one of each, acting in this order:
-  - Repeat (Depth, Slice): each petal catches a slice of the sound as it arrives and rolls it while it covers, a
-    stutter on every pass. Slice is on the grid: 1/64, 1/32, 1/16, 1/8 or 1/4. Depth is its share against the live
-    sound. Because it comes first, it catches the clean sound.
-  - Crush (Depth, Bits/Rate): fewer bits (whole ones) and a lower rate. Bits alone at the bottom, rate alone at the
-    top, both at a half.
+  - Repeat (Depth, Slice, Decay, Pitch, Rev): each petal catches a slice of the sound as it arrives and rolls it while
+    it covers, a stutter on every pass. Slice is on the grid: 1/64, 1/32, 1/16, 1/8 or 1/4. Depth is its share against
+    the live sound. Because it comes first, it catches the clean sound. Decay makes each repeat quieter than the one
+    before. Pitch transposes the repeats by varispeed, up to an octave either way (up is faster). Rev plays them
+    backwards. The first pass is always the live sound.
+  - Crush (Depth, Bits/Rate, Jitter, Tone): fewer bits (whole ones) and a lower rate. Bits alone at the bottom, rate
+    alone at the top, both at a half. Jitter wobbles the lower rate, each held sample up to half again longer or
+    shorter, from the Seed. Tone is a lowpass after the crush to soften its edge, open at the top.
   - Filter (Depth, Type, Cutoff, Reso): a resonant filter that each covering petal sweeps from fully open toward
     Cutoff (in Hz, 40 Hz to 18 kHz), in pitch: a full petal at full Depth reaches Cutoff, at half Depth it goes half
     the way (in octaves), at 0 it stays open. Between petals it is the sound itself, exactly, for every Type.
@@ -93,9 +96,15 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
       BP is the sound itself, and the band fades in over the first quarter of the sweep.
     - Under a petal, LP and HP are the filter alone, with no dry sound blended in, so nothing thins the sound near the
       cutoff.
-  - Gate (Depth): the level dips by Depth, shown in dB; at full Depth it cuts to silence.
-  - Pan (Depth, Spread): the sound is thrown across the field as far as Spread, at equal power, and back, the other way
-    on each pass.
+    - Drive saturates the sound into the filter while a petal covers: grit under the wub.
+    - Key: Cutoff follows the note played into the lane; middle C plays Cutoff itself.
+  - Gate (Depth, Inv, Smooth, Duck): the level dips by Depth, shown in dB; at full Depth it cuts to silence. Inv opens
+    the sound under each petal and cuts it between them. Smooth adds an attack and release of up to 20 ms beyond what
+    Edge gives. Duck makes the dip follow the sound's level: the louder, the deeper.
+  - Pan (Depth, Spread, Width): the sound is thrown across the field as far as Spread, at equal power, and back, the
+    other way on each pass. Width narrows the stereo image as each petal covers, to mono at the top.
+  - Every further setting starts where it changes nothing (Decay 0, Pitch 0, Rev off, Jitter 0, Tone open, Drive 0,
+    Key off, Inv off, Smooth off, Duck 0, Width 0), so an effect sounds as it did until one is moved.
   - Three routing chips per effect, R1 red, R2 orange, R3 green, choose which rotors drive it. To start, rotor 1 drives
     Gate alone. An effect acts by the largest window of its routed rotors.
   - An effect with no routed rotor that is on, or at Depth 0, is inert and costs nothing. Its knobs grey while no
@@ -181,6 +190,16 @@ armable and routable).
   width, edge and phase. Petal j takes the triangle tri((j + 1) / phi^p) (p = 1 width, 3 edge, 4 phase; not 2, whose triangles are the same
   as 1's, since 1 / phi^2 = 1 - 1 / phi): its centre
   (j + 1/2 + 0.8 phase (t - 1/2)) / P, its width w (1 + 0.8 width (2t - 1)), its edge E + edge (t - 1/2).
+- **The effects' further settings**, each neutral at its default:
+  - Repeat: repeat k is (1 - Decay)^k as loud. With Pitch p or Rev, each loop reads the slice at 2^(p / 12) samples a
+    sample, linearly interpolated (backwards with Rev), lasting slice / rate, and fades in and out over the seam.
+  - Crush: each hold is the rate's x (1 + Jitter / 2 x (2r - 1)), r from the Seed's stream. Tone is a one-pole at
+    18 kHz x 2^(-8 (1 - Tone)) on the crushed sound, bypassed at the top.
+  - Filter: Drive feeds the filter tanh(g x) / g under a petal (g = 1 + 9 Drive, unity for small signals). Key is
+    Cutoff x 2^((note - 60) / 12) once a note is played (Key is a note listener, as the Notes feed and Track are).
+  - Gate: the drive is the window through a one-pole of Smooth x 20 ms, 1 minus it with Inv, and the depth is
+    Depth x (1 - Duck + Duck x the sound's wind).
+  - Pan: the side is narrowed by Width x Depth x window before the throw.
 - **The Filter's sweep** is hz = open x (Cutoff / open)^(Depth x shape), open the top (18 kHz, below Nyquist) for LP
   and BP and the bottom (20 Hz) for HP. It is a state-variable filter (Reso its Q) that runs every sample, so the bypass
   at u = 0 ends continuously; BP mixes x + m (band - x), m = u / kBandFade up to 1, the band unity and in phase at its

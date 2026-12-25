@@ -88,11 +88,11 @@ enum class Param : int {
 	R3On, R3Clutch, R3Ratio, R3Mass, R3Drag, R3Top, R3Track, R3Drive, R3Governor, R3Steps, R3Petals, R3Width, R3Edge,
 	R3SymZone, R3SymWidth, R3SymEdge, R3SymPhase, R3SymTwist,
 	// THE EFFECTS, in their order in the chain: Repeat, Crush, Filter, Gate, Pan.
-	RepeatDepth, RepeatSlice, RepeatR1, RepeatR2, RepeatR3,
-	CrushDepth, CrushBalance, CrushR1, CrushR2, CrushR3,
-	FilterDepth, FilterType, FilterHz, FilterReso, FilterR1, FilterR2, FilterR3,
-	GateDepth, GateR1, GateR2, GateR3,
-	PanDepth, PanSpread, PanR1, PanR2, PanR3,
+	RepeatDepth, RepeatSlice, RepeatDecay, RepeatPitch, RepeatReverse, RepeatR1, RepeatR2, RepeatR3,
+	CrushDepth, CrushBalance, CrushJitter, CrushTone, CrushR1, CrushR2, CrushR3,
+	FilterDepth, FilterType, FilterHz, FilterReso, FilterDrive, FilterKey, FilterR1, FilterR2, FilterR3,
+	GateDepth, GateInvert, GateSmooth, GateDuck, GateR1, GateR2, GateR3,
+	PanDepth, PanSpread, PanWidth, PanR1, PanR2, PanR3,
 	Doppler,   ///< 0..1: how far the tips bend the pitch, on rotor 1's turn
 	Air,       ///< 0..1: a breath on each petal's leading edge
 	HpWet,     ///< log2(Hz): the wet's highpass (`fx/wet_highpass.h`); bottom off
@@ -126,18 +126,21 @@ struct EffectParams {
 };
 inline constexpr int P(Param p) { return static_cast<int>(p); }
 inline constexpr std::array<EffectParams, kEffects> kEffectParams { {
-	{ Param::RepeatDepth, { P(Param::RepeatSlice), kNoParam, kNoParam, kNoParam, kNoParam }, Param::RepeatR1 },
-	{ Param::CrushDepth, { P(Param::CrushBalance), kNoParam, kNoParam, kNoParam, kNoParam }, Param::CrushR1 },
-	{ Param::FilterDepth, { P(Param::FilterType), P(Param::FilterHz), P(Param::FilterReso), kNoParam, kNoParam }, Param::FilterR1 },
-	{ Param::GateDepth, { kNoParam, kNoParam, kNoParam, kNoParam, kNoParam }, Param::GateR1 },
-	{ Param::PanDepth, { P(Param::PanSpread), kNoParam, kNoParam, kNoParam, kNoParam }, Param::PanR1 },
+	{ Param::RepeatDepth, { P(Param::RepeatSlice), P(Param::RepeatDecay), P(Param::RepeatPitch), P(Param::RepeatReverse), kNoParam },
+	  Param::RepeatR1 },
+	{ Param::CrushDepth, { P(Param::CrushBalance), P(Param::CrushJitter), P(Param::CrushTone), kNoParam, kNoParam }, Param::CrushR1 },
+	{ Param::FilterDepth, { P(Param::FilterType), P(Param::FilterHz), P(Param::FilterReso), P(Param::FilterDrive), P(Param::FilterKey) },
+	  Param::FilterR1 },
+	{ Param::GateDepth, { P(Param::GateInvert), P(Param::GateSmooth), P(Param::GateDuck), kNoParam, kNoParam }, Param::GateR1 },
+	{ Param::PanDepth, { P(Param::PanSpread), P(Param::PanWidth), kNoParam, kNoParam, kNoParam }, Param::PanR1 },
 } };
 /// EACH EFFECT's SETTINGS BY NAME, their index in its `setting` list and its `EffectSettings::v`.
 namespace set {
-inline constexpr size_t kSlice = 0;                               // Repeat
-inline constexpr size_t kBalance = 0;                             // Crush
-inline constexpr size_t kType = 0, kHz = 1, kReso = 2;            // Filter
-inline constexpr size_t kSpread = 0;                              // Pan
+inline constexpr size_t kSlice = 0, kDecay = 1, kPitch = 2, kReverse = 3;      // Repeat
+inline constexpr size_t kBalance = 0, kJitter = 1, kTone = 2;                  // Crush
+inline constexpr size_t kType = 0, kHz = 1, kReso = 2, kDrive = 3, kKey = 4;   // Filter
+inline constexpr size_t kInvert = 0, kSmooth = 1, kDuck = 2;                   // Gate
+inline constexpr size_t kSpread = 0, kWidth = 1;                               // Pan
 } // namespace set
 [[nodiscard]] constexpr Param effectRoute(Effect e, int rotor) noexcept {
 	return static_cast<Param>(static_cast<int>(kEffectParams[static_cast<size_t>(e)].route1) + rotor);
@@ -539,6 +542,36 @@ struct Petal {
 // WHAT THE PETALS DO: the effects, one unit each, in series.                                       //
 //--------------------------------------------------------------------------------------------------//
 
+/// THE EFFECTS' FURTHER SETTINGS (all neutral at their defaults, today's sound to the bit):
+///   REPEAT Decay d: repeat k (k = 1 the first after the live pass) is (1 - d)^k as loud. Pitch p semitones: the repeats
+///   read the slice at 2^(p / 12) samples a sample, linearly interpolated (varispeed), and with Reverse backwards; each
+///   such loop fades in and out over kRepeatSeamSeconds so its seam never clicks.
+///   CRUSH Jitter j: each held sample's length is the rate's hold x (1 + j / 2 x (2r - 1)), r uniform from the Seed's
+///   stream. Tone t: a one-pole lowpass at kShadeOpenHz x 2^(-kCrushToneOctaves (1 - t)) on the crushed sound, bypassed
+///   at t = 1.
+///   FILTER Drive v: under a petal the filter is fed tanh(g x) / g, g = 1 + kDriveGain v (unity for small signals).
+///   Key: Cutoff x 2^((note - 60) / 12) while a note has been played.
+///   GATE Smooth s: the dip's drive follows the window through a one-pole of time s x kGateSmoothSeconds. Invert: the
+///   drive is 1 - window (cut between petals, open under them). Duck k: the dip's depth x (1 - k + k x wind), wind the
+///   sound's own (`windOf`, to 1).
+///   PAN Width w: the side signal x (1 - w x Depth x window) before the throw.
+inline constexpr double kCrushToneOctaves = 8.0;
+inline constexpr double kDriveGain = 9.0;
+inline constexpr double kGateSmoothSeconds = 0.020;
+[[nodiscard]] inline double repeatRateOf(float semitones) noexcept {
+	return std::exp2(std::clamp(static_cast<double>(semitones), -12.0, 12.0) / 12.0);
+}
+[[nodiscard]] inline double crushToneHzOf(float tone) noexcept {
+	return kShadeOpenHz * std::exp2(-kCrushToneOctaves * (1.0 - std::clamp(static_cast<double>(tone), 0.0, 1.0)));
+}
+[[nodiscard]] inline double driveOf(double x, float drive) noexcept {
+	const double g = 1.0 + kDriveGain * std::clamp(static_cast<double>(drive), 0.0, 1.0);
+	return std::tanh(g * x) / g;
+}
+[[nodiscard]] inline double keyedCutoffHzOf(double cutoffHz, bool key, int note) noexcept {
+	return key && note >= 0 ? cutoffHz * std::exp2((static_cast<double>(note) - 60.0) / 12.0) : cutoffHz;
+}
+
 [[nodiscard]] inline double ratioOf(int index) noexcept {
 	return kRatios[static_cast<size_t>(std::clamp(index, 0, static_cast<int>(kRatios.size()) - 1))];
 }
@@ -831,12 +864,34 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .stepped = true, .unit = fx::ParamUnit::Choice, .names = kSliceNames, .modulatable = false,
 	 .offsetsMayLeaveRange = false, .tooltip = "Repeat: how long the slice each petal rolls is, on the song's grid",
 	 .shortName = "Slice"},
+	{.key = "pinwheel_repeat_decay", .name = "Pinwheel Repeat Decay",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Repeat: each repeat quieter than the one before — at 0 every repeat as loud as the slice, at the top "
+	            "only the first", .shortName = "Decay"},
+	{.key = "pinwheel_repeat_pitch", .name = "Pinwheel Repeat Pitch",
+	 .min = -12.0, .max = 12.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Repeat: the repeats transposed, in semitones, by varispeed — up faster and higher, down slower and "
+	            "lower; the first pass is always the live sound", .shortName = "Pitch"},
+	{.key = "pinwheel_repeat_reverse", .name = "Pinwheel Repeat Reverse",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
+	 .modulatable = false, .offsetsMayLeaveRange = false,
+	 .tooltip = "Repeat: the repeats played backwards (the first pass is the live sound)", .shortName = "Rev"},
 	PINWHEEL_ROUTE("repeat", "Repeat", "Repeat: each petal catches a slice of the clean sound and rolls it", 0.0),
 	PINWHEEL_DEPTH("crush", "Crush", "Crush: how far a petal takes the bits and the rate away", 1.0),
 	{.key = "pinwheel_crush_balance", .name = "Pinwheel Crush Bits Rate",
 	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "Crush: fewer bits at the bottom, a lower rate at the top, both at a half", .shortName = "Bits/Rate"},
+	{.key = "pinwheel_crush_jitter", .name = "Pinwheel Crush Jitter",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Crush: the lower rate wobbles — each held sample up to half again longer or shorter", .shortName = "Jitter"},
+	{.key = "pinwheel_crush_tone", .name = "Pinwheel Crush Tone",
+	 .min = 0.0, .max = 1.0, .def = 1.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Crush: a lowpass after the crush, to soften its edge — open at the top", .shortName = "Tone"},
 	PINWHEEL_ROUTE("crush", "Crush", "Crush: fewer bits and a lower rate as each petal passes", 0.0),
 	PINWHEEL_DEPTH("filter", "Filter", "Filter: how far toward Cutoff a petal sweeps the filter, in octaves' share — at "
 	               "the top a full petal reaches Cutoff, at a half it goes halfway there (in pitch), at 0 it stays open", 1.0),
@@ -855,14 +910,40 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .min = 0.0, .max = 1.0, .def = 0.3, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false, .tooltip = "Filter: the resonance at the swept frequency — the wub",
 	 .shortName = "Reso"},
+	{.key = "pinwheel_filter_drive", .name = "Pinwheel Filter Drive",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Filter: saturation into the filter while a petal covers — grit under the wub", .shortName = "Drive"},
+	{.key = "pinwheel_filter_key", .name = "Pinwheel Filter Key",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
+	 .modulatable = false, .offsetsMayLeaveRange = false,
+	 .tooltip = "Filter: Cutoff follows the note played into this lane — middle C plays Cutoff itself", .shortName = "Key"},
 	PINWHEEL_ROUTE("filter", "Filter", "Filter: a resonant filter swept toward Cutoff as each petal passes", 0.0),
 	PINWHEEL_DEPTH("gate", "Gate", "Gate: how far down a petal cuts the sound — all the way to silence at the top, -6 dB at a half", 0.7),
+	{.key = "pinwheel_gate_invert", .name = "Pinwheel Gate Invert",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
+	 .modulatable = false, .offsetsMayLeaveRange = false,
+	 .tooltip = "Gate: the petal opens instead of closing — the sound cut between petals and let through by each",
+	 .shortName = "Inv"},
+	{.key = "pinwheel_gate_smooth", .name = "Pinwheel Gate Smooth",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Gate: an extra attack and release on the dip, up to 20 ms, beyond what Edge gives", .shortName = "Smooth"},
+	{.key = "pinwheel_gate_duck", .name = "Pinwheel Gate Duck",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Gate: the dip follows the sound's level — the louder, the deeper; quiet passages barely dip",
+	 .shortName = "Duck"},
 	PINWHEEL_ROUTE("gate", "Gate", "Gate: the level dipping as each petal passes", 1.0),
 	PINWHEEL_DEPTH("pan", "Pan", "Pan: how far a petal throws the sound to one side, each pass the other way", 0.7),
 	{.key = "pinwheel_pan_spread", .name = "Pinwheel Pan Spread",
 	 .min = 0.0, .max = 1.0, .def = 1.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "Pan: how far a petal's full throw goes, from the centre to all one side", .shortName = "Spread"},
+	{.key = "pinwheel_pan_width", .name = "Pinwheel Pan Width",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Pan: the stereo width narrows as each petal covers — to mono at the top", .shortName = "Width"},
 	PINWHEEL_ROUTE("pan", "Pan", "Pan: the sound thrown across the field as each petal passes", 0.0),
 	{.key = "pinwheel_doppler", .name = "Pinwheel Doppler",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
@@ -973,6 +1054,12 @@ struct Settings {
 
 	friend bool operator==(const Settings&, const Settings&) = default;
 };
+
+/// WHETHER ANYTHING HEARS A NOTE: the Notes feed, a rotor's Track, or the Filter's Key.
+[[nodiscard]] inline bool listensToNotes(const Settings& t) noexcept {
+	return t.feedNotes || t.rotors[0].track || t.rotors[1].track || t.rotors[2].track
+	       || t.effect(Effect::Filter).v[set::kKey] >= 0.5f;
+}
 
 struct State {
 	Settings settings {};

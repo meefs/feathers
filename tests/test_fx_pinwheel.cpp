@@ -964,6 +964,260 @@ TEST_CASE("Pinwheel's Filter reaches Cutoff under a full petal, for every Type, 
 	}
 }
 
+TEST_CASE("Pinwheel's Repeat Decay, Pitch and Reverse: each repeat (1 - Decay)^k as loud, read at 2^(Pitch / 12) a sample, backwards with Reverse") {
+	const int slice = 1000;
+	const int seam = static_cast<int>(std::lround(pw::kRepeatSeamSeconds * kSampleRate));
+	const auto x = [](int n) { return static_cast<double>(static_cast<float>(1.0e-4 * n)); }; // as the line stores it
+	const auto run = [&](float decay, float pitch, bool reverse, auto&& check) {
+		auto rd = std::make_unique<pw::RepeatDoes>();
+		for (int n = 0; n < 6 * slice; ++n) {
+			double l = 1.0e-4 * n;
+			double r = l;
+			rd->process(l, r, 1.0, slice, 1.0, kSampleRate, decay, pitch, reverse);
+			check(n, rd->lastRollForTest(), rd->lastLoop);
+		}
+	};
+	// THE LIVE PASS IS THE SOUND, whatever the settings.
+	double worst = 0.0;
+	run(0.5f, 7.0f, true, [&](int n, double roll, int loop) {
+		if (n < slice) {
+			worst = std::max(worst, std::fabs(roll - x(n)));
+			CHECK(loop == 0);
+		}
+	});
+	CHECK(worst < 1e-12);
+	// DECAY 0.5: repeat k is 0.5^k of the slice, sample for sample (past each seam).
+	worst = 0.0;
+	run(0.5f, 0.0f, false, [&](int n, double roll, int loop) {
+		const int i = n % slice;
+		if (n >= slice && i >= seam) {
+			worst = std::max(worst, std::fabs(roll - std::pow(0.5, n / slice) * x(i)));
+			CHECK(loop == n / slice);
+		}
+	});
+	CHECK(worst < 1e-12);
+	// PITCH +12: twice as fast — each repeat lasts half the slice and reads every second sample.
+	worst = 0.0;
+	int loops = 0;
+	run(0.0f, 12.0f, false, [&](int n, double roll, int loop) {
+		if (n < slice) {
+			return;
+		}
+		const int jj = (n - slice) % (slice / 2);
+		loops = std::max(loops, loop);
+		if (jj >= seam && jj < slice / 2 - seam) {
+			worst = std::max(worst, std::fabs(roll - x(2 * jj)));
+		}
+	});
+	CHECK(worst < 1e-12);
+	CHECK(loops == 10); // five slices of repeats, two a slice
+	// PITCH -12: half as fast, linearly between samples.
+	worst = 0.0;
+	run(0.0f, -12.0f, false, [&](int n, double roll, int) {
+		if (n < slice) {
+			return;
+		}
+		const int jj = (n - slice) % (2 * slice);
+		if (jj >= seam && jj < 2 * slice - seam) {
+			const double pos = 0.5 * jj;
+			const int p0 = static_cast<int>(pos);
+			worst = std::max(worst, std::fabs(roll - (x(p0) + (pos - p0) * (x(p0 + 1) - x(p0)))));
+		}
+	});
+	CHECK(worst < 1e-12);
+	// REVERSE: the slice backwards.
+	worst = 0.0;
+	run(0.0f, 0.0f, true, [&](int n, double roll, int) {
+		if (n < slice) {
+			return;
+		}
+		const int jj = (n - slice) % slice;
+		if (jj >= seam && jj < slice - seam) {
+			worst = std::max(worst, std::fabs(roll - x(slice - 1 - jj)));
+		}
+	});
+	CHECK(worst < 1e-12);
+}
+
+TEST_CASE("Pinwheel's Crush Jitter wobbles each hold within half again of the rate's, from the Seed; Tone lowpasses the crushed sound") {
+	const int base = pw::crushHoldOf(1.0); // rate only, all the way
+	REQUIRE(base == 16);
+	const auto holds = [&](float jitter, uint64_t seed) {
+		pw::CrushDoes c;
+		c.rng = seed;
+		std::vector<int> out;
+		for (int n = 0; n < 20000; ++n) {
+			double l = 0.3;
+			double r = 0.3;
+			const int was = c.left;
+			c.process(l, r, 1.0, 1.0, 1.0f, jitter, 1.0f, kSampleRate);
+			if (c.left > was || was <= 0) {
+				out.push_back(c.lastHold);
+			}
+		}
+		return out;
+	};
+	const std::vector<int> steady = holds(0.0f, 7);
+	CHECK(std::all_of(steady.begin(), steady.end(), [&](int h) { return h == base; }));
+	const std::vector<int> wobbly = holds(1.0f, 7);
+	REQUIRE(wobbly.size() > 500);
+	double mean = 0.0;
+	int lo = 1000, hi = 0;
+	for (const int h : wobbly) {
+		mean += h;
+		lo = std::min(lo, h);
+		hi = std::max(hi, h);
+	}
+	mean /= static_cast<double>(wobbly.size());
+	CHECK(lo >= base / 2);
+	CHECK(hi <= base + base / 2);
+	CHECK(hi - lo >= base / 2); // it does wobble
+	CHECK(mean == doctest::Approx(base).epsilon(0.05));
+	CHECK(holds(1.0f, 7) == wobbly); // the same seed, the same wobble
+	CHECK(holds(1.0f, 8) != wobbly);
+	// TONE: the crushed sound through a one-pole at crushToneHzOf(Tone), restated; at the top, bypassed exactly.
+	for (const float tone : { 1.0f, 0.5f, 0.1f }) {
+		CAPTURE(tone);
+		pw::CrushDoes c;
+		double y = 0.0;
+		double worst = 0.0;
+		for (int n = 0; n < 4000; ++n) {
+			const double in = 0.7 * std::sin(2.0 * kPi * 300.0 * n / kSampleRate);
+			double l = in;
+			double r = in;
+			c.process(l, r, 1.0, 1.0, 0.0f, 0.0f, tone, kSampleRate); // bits only: each sample on the 3-bit grid
+			const double q = 0.25 * std::round(in / 0.25);
+			if (tone >= 1.0f) {
+				y = q;
+			}
+			else {
+				y += (1.0 - std::exp(-2.0 * kPi * 18000.0 * std::exp2(-8.0 * (1.0 - tone)) / kSampleRate)) * (q - y);
+			}
+			if (n > 0) {
+				worst = std::max(worst, std::fabs(l - y));
+			}
+		}
+		CHECK(worst < 1e-12);
+	}
+}
+
+TEST_CASE("Pinwheel's Filter Drive feeds the filter tanh(g x) / g under a petal and nothing between; Key moves Cutoff with the note") {
+	// DRIVE: the same as an undriven filter fed the driven sound under petals and the sound itself between them, to the
+	// bit, through petals coming and going (so the filter's state between petals is the undriven sound's).
+	pw::FilterDoes driven;
+	pw::FilterDoes plain;
+	double worst = 0.0;
+	for (int n = 0; n < 8000; ++n) {
+		const double in = 0.8 * std::sin(2.0 * kPi * 200.0 * n / kSampleRate);
+		const double shape = (n / 500) % 2 == 0 ? 0.0 : 1.0;
+		double l = in;
+		double r = in;
+		driven.process(l, r, shape, 1.0, pw::FilterType::LP, 10.0f, 0.3f, kSampleRate, 0.7f);
+		double pl = shape > 0.0 ? pw::driveOf(in, 0.7f) : in;
+		double pr = pl;
+		plain.process(pl, pr, shape, 1.0, pw::FilterType::LP, 10.0f, 0.3f, kSampleRate, 0.0f);
+		if (shape > 0.0) {
+			worst = std::max(worst, std::fabs(l - pl));
+		}
+	}
+	CHECK(worst == 0.0);
+	CHECK(pw::driveOf(0.8, 0.7f) < 0.8 * 0.8); // it does saturate
+	{
+		pw::FilterDoes f;
+		double l = 0.6;
+		double r = 0.6;
+		f.process(l, r, 0.0, 1.0, pw::FilterType::LP, 10.0f, 0.3f, kSampleRate, 1.0f);
+		CHECK(l == 0.6);
+	}
+	// KEY: with a note played, Cutoff x 2^((note - 60) / 12), and the engine filters there.
+	CHECK(pw::keyedCutoffHzOf(500.0, true, 72) == doctest::Approx(1000.0).epsilon(1e-12));
+	CHECK(pw::keyedCutoffHzOf(500.0, true, -1) == 500.0);
+	CHECK(pw::keyedCutoffHzOf(500.0, false, 72) == 500.0);
+	pw::Settings s = base();
+	s.breeze = 0.5f;
+	only(s, pw::Effect::Filter, 1.0f);
+	eff(s, pw::Effect::Filter).v[pw::set::kKey] = 1.0f;
+	eff(s, pw::Effect::Filter).v[pw::set::kHz] = static_cast<float>(std::log2(500.0));
+	auto e = made(s);
+	device::NoteEvent on {};
+	on.kind = device::NoteEvent::Kind::On;
+	on.key = 72;
+	on.velocity = 0.8;
+	on.timeSamples = 10;
+	e->queueNotes(&on, 1);
+	{
+		std::vector<float> bl(kTick, 0.2f);
+		std::vector<float> br = bl;
+		e->tick();
+		e->processStereo(bl.data(), br.data(), kTick); // the note lands in this block, as on the Track case
+	}
+	double keyedWorst = 0.0;
+	int under = 0;
+	for (int n = kTick; n < 48000; ++n) {
+		float l = 0.2f;
+		float r = 0.2f;
+		if (n % kTick == 0) {
+			e->tick();
+		}
+		e->processStereo(&l, &r, 1);
+		const double u = e->lastDriveForTest(pw::Effect::Filter);
+		if (u > 0.0) {
+			++under;
+			const double want = pw::filterHzOf(pw::FilterType::LP, u, 1000.0, kSampleRate);
+			keyedWorst = std::max(keyedWorst, std::fabs(e->filterForTest().lastHz - want) / want);
+		}
+	}
+	CHECK(under > 1000);
+	CHECK(keyedWorst < 1e-5);
+}
+
+TEST_CASE("Pinwheel's Gate Invert, Smooth and Duck: 1 - Depth x drive, the drive the window's one-pole, inverted, the depth by the sound's wind") {
+	const auto gain = [](pw::GateDoes& g, double shape, double depth, bool inv, float smooth, float duck, double wind) {
+		double l = 1.0;
+		double r = 1.0;
+		g.process(l, r, shape, depth, inv, smooth, duck, wind, kSampleRate);
+		return l;
+	};
+	// PLAIN: 1 - Depth x window, as before.
+	pw::GateDoes g;
+	CHECK(gain(g, 0.6, 0.5, false, 0.0f, 0.0f, 0.3) == doctest::Approx(1.0 - 0.5 * 0.6).epsilon(1e-15));
+	// INVERT: cut between petals, open under them.
+	CHECK(gain(g, 0.0, 0.8, true, 0.0f, 0.0f, 0.3) == doctest::Approx(0.2).epsilon(1e-15));
+	CHECK(gain(g, 1.0, 0.8, true, 0.0f, 0.0f, 0.3) == doctest::Approx(1.0).epsilon(1e-15));
+	CHECK(gain(g, 0.25, 0.8, true, 0.0f, 0.0f, 0.3) == doctest::Approx(1.0 - 0.8 * 0.75).epsilon(1e-15));
+	// DUCK: the depth x (1 - Duck + Duck x wind).
+	CHECK(gain(g, 1.0, 0.8, false, 0.0f, 1.0f, 0.25) == doctest::Approx(1.0 - 0.8 * 0.25).epsilon(1e-15));
+	CHECK(gain(g, 1.0, 0.8, false, 0.0f, 0.5f, 0.25) == doctest::Approx(1.0 - 0.8 * 0.625).epsilon(1e-15));
+	CHECK(gain(g, 1.0, 0.8, false, 0.0f, 1.0f, 2.0) == doctest::Approx(0.2).epsilon(1e-15)); // the wind to 1
+	// SMOOTH: a step in the window reaches the drive as 1 - (1 - c)^n, c the one-pole's step at Smooth x 20 ms.
+	pw::GateDoes s;
+	const float smooth = 0.5f;
+	const double c = 1.0 - std::exp(-1.0 / (0.5 * pw::kGateSmoothSeconds * kSampleRate));
+	double worst = 0.0;
+	for (int n = 1; n <= 2000; ++n) {
+		const double got = gain(s, 1.0, 1.0, false, smooth, 0.0f, 0.0);
+		worst = std::max(worst, std::fabs(got - std::pow(1.0 - c, n)));
+	}
+	CHECK(worst < 1e-12);
+}
+
+TEST_CASE("Pinwheel's Pan Width narrows the side by Width x Depth x window before the throw") {
+	for (const float width : { 0.0f, 0.5f, 1.0f }) {
+		CAPTURE(width);
+		pw::PanDoes p;
+		double l = 1.0;
+		double r = 0.0;
+		p.process(l, r, 1.0, 1.0, 0.0f, width); // no throw: Spread 0
+		CHECK(l == doctest::Approx(0.5 + 0.5 * (1.0 - width)).epsilon(1e-15));
+		CHECK(r == doctest::Approx(0.5 - 0.5 * (1.0 - width)).epsilon(1e-15));
+	}
+	pw::PanDoes p;
+	double l = 1.0;
+	double r = 0.0;
+	p.process(l, r, 0.5, 0.6, 0.0f, 1.0f);
+	CHECK(l == doctest::Approx(0.5 + 0.5 * (1.0 - 0.3)).epsilon(1e-15));
+}
+
 TEST_CASE("Pinwheel's Filter Cutoff reads in Hz and kHz") {
 	char out[32] = {};
 	device::TextView view {};
@@ -1469,8 +1723,10 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 			keys.push_back({ at++, r + b });
 		}
 	}
-	const std::pair<const char*, int> fx[] = { { "repeat", 1 }, { "crush", 1 }, { "filter", 3 }, { "gate", 0 }, { "pan", 1 } };
-	const char* settings[][3] = { { "slice", "", "" }, { "balance", "", "" }, { "type", "hz", "reso" }, { "", "", "" }, { "spread", "", "" } };
+	const std::pair<const char*, int> fx[] = { { "repeat", 4 }, { "crush", 3 }, { "filter", 5 }, { "gate", 3 }, { "pan", 2 } };
+	const char* settings[][5] = { { "slice", "decay", "pitch", "reverse", "" }, { "balance", "jitter", "tone", "", "" },
+		                          { "type", "hz", "reso", "drive", "key" }, { "invert", "smooth", "duck", "", "" },
+		                          { "spread", "width", "", "", "" } };
 	for (int e = 0; e < 5; ++e) {
 		const std::string f = std::string("pinwheel_") + fx[e].first + "_";
 		keys.push_back({ at++, f + "depth" });

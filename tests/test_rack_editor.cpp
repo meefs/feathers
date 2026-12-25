@@ -10218,6 +10218,41 @@ TEST_CASE("Pinwheel's effects greys each effect's knobs while no rotor routed to
 	pinwheelSet(f, id, 0, pw::RField::On, 0.0f);
 	(void)window->updateContent();
 	CHECK(all() == std::array<bool, 5> { false, false, false, false, true });
+	// EVERY SETTING SITS IN ITS EFFECT's ROW, ONE ROW EACH, AS THE KIND ITS DECLARATION ASKS: an Off/On a chip, a choice
+	// whose names fit a segmented control, a stepped one a box, the rest a small knob; Depth a full knob.
+	for (int e = 0; e < pw::kEffects; ++e) {
+		const visage::Bounds row = window->effectRowForTest(static_cast<pw::Effect>(e));
+		const pw::EffectParams& ep = pw::kEffectParams[static_cast<size_t>(e)];
+		const auto* depth = dynamic_cast<const ui::Knob*>(window->widgetForTest(ep.depth));
+		REQUIRE(depth != nullptr);
+		CHECK(depth->faceDiameter() == ui::PinwheelExpanded::kKnobDiameter);
+		for (const int sp : ep.setting) {
+			if (sp == pw::kNoParam) {
+				continue;
+			}
+			const device::ParamDesc& d = pw::kParamDescs[static_cast<size_t>(sp)];
+			CAPTURE(d.name);
+			const visage::Frame* w = window->widgetForTest(static_cast<pw::Param>(sp));
+			REQUIRE(w != nullptr);
+			CHECK(w->y() >= row.y());
+			CHECK(w->y() + w->height() <= row.y() + row.height() + 0.01f);
+			CHECK(w->x() + w->width() <= window->windFaderForTest()->x());
+			const bool offOn = d.unit == fx::ParamUnit::Choice && d.names.size() == 2;
+			if (offOn) {
+				CHECK(dynamic_cast<const ui::SwitchChip*>(w) != nullptr);
+			}
+			else if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 3) {
+				CHECK(dynamic_cast<const ui::SegmentedControl*>(w) != nullptr);
+			}
+			else if (d.stepped) {
+				CHECK(dynamic_cast<const ui::ValueBox*>(w) != nullptr);
+			}
+			else {
+				REQUIRE(dynamic_cast<const ui::Knob*>(w) != nullptr);
+				CHECK(dynamic_cast<const ui::Knob*>(w)->faceDiameter() == ui::PinwheelExpanded::kSmallKnob);
+			}
+		}
+	}
 	// EACH ROUTING CHIP WEARS ITS ROTOR's COLOUR.
 	const std::array<uint32_t, 3> hues { feathers::tokens::kSpin1, feathers::tokens::kSpin2, feathers::tokens::kSpin3 };
 	for (int k = 0; k < pw::kRotors; ++k) {
@@ -10285,7 +10320,8 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 		}
 		const bool unit = text.find('%') != std::string::npos || text.find("Hz") != std::string::npos
 		                  || text.find("dB") != std::string::npos || text.find("oct") != std::string::npos
-		                  || text.back() == 's' || text == "Off" || text.find('/') != std::string::npos;
+		                  || text.back() == 's' || text == "Off" || text == "Open" || text.find('/') != std::string::npos
+		                  || text.find(" st") != std::string::npos;
 		CHECK(unit);
 	}
 	// AND THE CARD's EDGE PILL READS ITS VALUE.
@@ -10295,7 +10331,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(edge->readout() == "20%");
 }
 
-TEST_CASE("Pinwheel's window is 844 x 585: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
+TEST_CASE("Pinwheel's window is 860 x 585: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -10303,7 +10339,7 @@ TEST_CASE("Pinwheel's window is 844 x 585: under 600 tall and 1000 wide, as aske
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
 	const visage::Point size = window->minimumSize();
-	CHECK(size.x == 844.0f);
+	CHECK(size.x == 860.0f);
 	CHECK(size.y == 585.0f);
 	CHECK(size.y >= 560.0f);
 	CHECK(size.y <= 600.0f);

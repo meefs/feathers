@@ -68,11 +68,16 @@ param pinwheel pinwheel_r3_sym_phase unit=number min=-8388608 max=8388608 steppe
 param pinwheel pinwheel_r3_sym_twist unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_repeat_depth unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_repeat_slice unit=choice choice=1/64|1/32|1/16|1/8|1/4
+param pinwheel pinwheel_repeat_decay unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_repeat_pitch unit=number min=-12 max=12 stepped=0
+param pinwheel pinwheel_repeat_reverse unit=choice choice=Off|On
 param pinwheel pinwheel_repeat_r1 unit=choice choice=Off|On
 param pinwheel pinwheel_repeat_r2 unit=choice choice=Off|On
 param pinwheel pinwheel_repeat_r3 unit=choice choice=Off|On
 param pinwheel pinwheel_crush_depth unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_crush_balance unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_crush_jitter unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_crush_tone unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_crush_r1 unit=choice choice=Off|On
 param pinwheel pinwheel_crush_r2 unit=choice choice=Off|On
 param pinwheel pinwheel_crush_r3 unit=choice choice=Off|On
@@ -80,15 +85,21 @@ param pinwheel pinwheel_filter_depth unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_filter_type unit=choice choice=LP|BP|HP
 param pinwheel pinwheel_filter_hz unit=number min=5.321928094887363 max=14.135709286104401 stepped=0
 param pinwheel pinwheel_filter_reso unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_filter_drive unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_filter_key unit=choice choice=Off|On
 param pinwheel pinwheel_filter_r1 unit=choice choice=Off|On
 param pinwheel pinwheel_filter_r2 unit=choice choice=Off|On
 param pinwheel pinwheel_filter_r3 unit=choice choice=Off|On
 param pinwheel pinwheel_gate_depth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_gate_invert unit=choice choice=Off|On
+param pinwheel pinwheel_gate_smooth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_gate_duck unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_gate_r1 unit=choice choice=Off|On
 param pinwheel pinwheel_gate_r2 unit=choice choice=Off|On
 param pinwheel pinwheel_gate_r3 unit=choice choice=Off|On
 param pinwheel pinwheel_pan_depth unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_pan_spread unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_pan_width unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_pan_r1 unit=choice choice=Off|On
 param pinwheel pinwheel_pan_r2 unit=choice choice=Off|On
 param pinwheel pinwheel_pan_r3 unit=choice choice=Off|On

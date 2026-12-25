@@ -35,7 +35,7 @@ namespace feathers::ui {
 namespace pw = fx::pinwheel;
 
 float PinwheelExpanded::settingCellOf(const visage::Frame* w) {
-	if (dynamic_cast<const Knob*>(w) != nullptr) {
+	if (dynamic_cast<const Knob*>(w) != nullptr || dynamic_cast<const SwitchChip*>(w) != nullptr) {
 		return kSmallCell;
 	}
 	return dynamic_cast<const SegmentedControl*>(w) != nullptr ? kSegmentCell : kBoxCell;
@@ -50,6 +50,9 @@ void PinwheelExpanded::setSettingActive(visage::Frame* w, bool heard) {
 	}
 	else if (auto* g = dynamic_cast<SegmentedControl*>(w)) {
 		g->setEnabled(heard);
+	}
+	else if (auto* c = dynamic_cast<SwitchChip*>(w)) {
+		c->setEnabled(heard);
 	}
 }
 
@@ -123,7 +126,10 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 			const auto p = static_cast<pw::Param>(ep.setting[n]);
 			const device::ParamDesc& d = pw::kParamDescs[static_cast<size_t>(p)];
 			std::unique_ptr<visage::Frame> w;
-			if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 3) {
+			if (d.unit == fx::ParamUnit::Choice && d.names.size() == 2 && std::string_view(d.names[0]) == "Off") {
+				w = chip(p, d.shortName);
+			}
+			else if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 3) {
 				w = std::make_unique<SegmentedControl>(control(p), registry_, d.names, notifier_);
 			}
 			else if (d.stepped) {
@@ -236,7 +242,7 @@ visage::Point PinwheelExpanded::minimumSize() const {
 
 visage::Point PinwheelExpanded::maximumSize() const {
 	const visage::Point natural = minimumSize();
-	return { natural.x + 156.0f, natural.y + 15.0f }; // to 1000 x 600 at most, as asked
+	return { std::max(natural.x, 1000.0f), std::min(600.0f, natural.y + 15.0f) }; // to 1000 x 600 at most, as asked
 }
 
 std::string PinwheelExpanded::title() const {
@@ -276,6 +282,9 @@ void PinwheelExpanded::layOut() {
 				const float cell = settingCellOf(w.get());
 				if (dynamic_cast<Knob*>(w.get()) != nullptr) {
 					w->setBounds(x, y + 0.5f * (kCellHeight - Knob::columnHeight(kSmallKnob)), cell, Knob::columnHeight(kSmallKnob));
+				}
+				else if (dynamic_cast<SwitchChip*>(w.get()) != nullptr) {
+					w->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), cell - 4.0f, SwitchChip::kHeight);
 				}
 				else if (dynamic_cast<SegmentedControl*>(w.get()) != nullptr) {
 					w->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), cell - 4.0f, SwitchChip::kHeight + 2.0f);

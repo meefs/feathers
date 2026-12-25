@@ -48,6 +48,15 @@ struct FilterDoes {
 	double lastHz = 0.0; ///< the frequency the last sample was filtered at; 0 while bypassed (a seam)
 	void reset() noexcept { svf = {}; lastHz = 0.0; }
 	void process(double& l, double& r, double shape, double depth, FilterType type, float cutoffLog2Hz, float reso,
+	             double sampleRate, float drive = 0.0f) noexcept;
+};
+
+/// GATE: the dip, with its Smooth's one-pole, Invert and Duck.
+struct GateDoes {
+	double smooth = 0.0; ///< the drive after Smooth
+	double lastGain = 1.0;
+	void reset() noexcept { smooth = 0.0; lastGain = 1.0; }
+	void process(double& l, double& r, double shape, double depth, bool invert, float smoothing, float duck, double wind,
 	             double sampleRate) noexcept;
 };
 
@@ -55,15 +64,20 @@ struct PanDoes {
 	double dir = 1.0; ///< which side this pass throws to; flipped on every leading edge
 	bool covering = false;
 	void reset() noexcept { dir = 1.0; covering = false; }
-	void process(double& l, double& r, double shape, double depth, float spread) noexcept;
+	void process(double& l, double& r, double shape, double depth, float spread, float width = 0.0f) noexcept;
 };
 
 struct CrushDoes {
 	int left = 0;
 	double heldL = 0.0;
 	double heldR = 0.0;
-	void reset() noexcept { left = 0; heldL = heldR = 0.0; }
-	void process(double& l, double& r, double shape, double depth, float balance) noexcept;
+	uint64_t rng = 1;  ///< Jitter's stream, from the Seed (`Pinwheel::latchSeed`)
+	int lastHold = 0;  ///< the last held sample's length (a seam)
+	double toneL = 0.0; ///< Tone's one-pole
+	double toneR = 0.0;
+	void reset() noexcept { left = 0; heldL = heldR = 0.0; lastHold = 0; toneL = toneR = 0.0; }
+	void process(double& l, double& r, double shape, double depth, float balance, float jitter = 0.0f, float tone = 1.0f,
+	             double sampleRate = 48000.0) noexcept;
 };
 
 struct RepeatDoes {
@@ -76,8 +90,10 @@ struct RepeatDoes {
 	bool covering = false;
 	int quiet = kRepeatLine; ///< samples since the line last took a sound
 	double lastRoll = 0.0;
+	int lastLoop = 0; ///< 0 the live pass, k the k-th repeat (a seam)
 	void reset() noexcept;
-	void process(double& l, double& r, double shape, int sliceSamples, double depth, double sampleRate) noexcept;
+	void process(double& l, double& r, double shape, int sliceSamples, double depth, double sampleRate, float decay = 0.0f,
+	             float pitch = 0.0f, bool reverse = false) noexcept;
 	[[nodiscard]] bool holdsSound() const noexcept { return quiet < kRepeatLine; }
 	[[nodiscard]] int startForTest() const noexcept { return start; }
 	[[nodiscard]] int writeForTest() const noexcept { return write; }
@@ -100,7 +116,7 @@ public:
 	void setReadingsSink(const device::ReadingsSink& sink) noexcept { sink_ = sink; }
 	void setTransportClock(const device::TransportClock& clock) noexcept;
 	void queueNotes(const device::NoteEvent* in, size_t count) noexcept {
-		if (target_.feedNotes || target_.rotors[0].track || target_.rotors[1].track || target_.rotors[2].track) {
+		if (listensToNotes(target_)) {
 			notes_.queue(in, count);
 		}
 	}
@@ -140,6 +156,8 @@ public:
 	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const FilterDoes& filterForTest() const noexcept { return filter_; }
+	[[nodiscard]] const GateDoes& gateForTest() const noexcept { return gate_; }
+	[[nodiscard]] const CrushDoes& crushForTest() const noexcept { return crush_; }
 	[[nodiscard]] uint64_t effectRunsForTest(Effect e) const noexcept { return effectRuns_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const RepeatDoes& repeatForTest() const noexcept { return repeat_; }
 	[[nodiscard]] const Petal& petalForTest(int k, int j) const noexcept { return petals_[static_cast<size_t>(k)][static_cast<size_t>(j)]; }
@@ -231,6 +249,7 @@ private:
 	CrushDoes crush_ {};
 	FilterDoes filter_ {};
 	PanDoes pan_ {};
+	GateDoes gate_ {};
 	std::array<uint64_t, kEffects> effectRuns_ {};
 	std::array<float, kRotors> prevShape_ {};
 	std::array<double, kRotors> breath_ {};

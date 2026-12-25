@@ -38,6 +38,7 @@
 #include "plugin/ui/vertical_fader.h"
 #include "plugin/ui/widget_registry.h"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <vector>
@@ -105,10 +106,13 @@ public:
 	static constexpr float kSmallCell = 38.0f;
 	static constexpr float kBoxCell = 44.0f;
 	static constexpr float kSegmentCell = 70.0f;
-	static constexpr float kEffectsWidth = kEffectLabel + kCell + kSegmentCell + 2.0f * kSmallCell;
-	/// THE ROTORS' ROW, the widest: three groups of six cells.
+	/// THE WIDEST ROW, the Filter's: Depth, Type, then Cutoff, Reso, Drive and the Key chip.
+	static constexpr float kEffectsWidth = kEffectLabel + kCell + kSegmentCell + 4.0f * kSmallCell;
+	/// THE ROTORS' ROW: three groups of six cells; and the top row, the effects then the picture (the widest).
 	static constexpr float kGroupWidth = 6.0f * kCell;
-	static constexpr float kContentWidth = 3.0f * kGroupWidth + 2.0f * kGroupGap;
+	static constexpr float kPictureWidth =
+	    2.0f * (kFaderWidth + kFaderGap + PinwheelMeter::kWidth + kFaderGap) + kFlower + kFaderGap + kBrakeWidth;
+	static constexpr float kContentWidth = std::max(3.0f * kGroupWidth + 2.0f * kGroupGap, kEffectsWidth + kGroupGap + kPictureWidth);
 	static constexpr float kGroupHeight = kCaptionHeight + 2.0f * kCellHeight + kStackGap + 6.0f;
 
 	//-- test seams ---------------------------------------------------------------------------------//

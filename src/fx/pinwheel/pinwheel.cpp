@@ -96,7 +96,7 @@ LowBand svfStep(Svf& f, double x, double g, double k) {
 //--------------------------------------------------------------------------------------------------//
 
 void FilterDoes::process(double& l, double& r, double shape, double depth, FilterType type, float cutoffLog2Hz,
-                         float reso, double sampleRate) noexcept {
+                         float reso, double sampleRate, float drive) noexcept {
 	// SWEPT FROM OPEN TOWARD CUTOFF by u = Depth x shape, in log frequency (`filterHzOf`). The filter runs every sample, so
 	// the bypass at u = 0 (the sound itself, exactly) ends continuously; past it LP and HP are the filter alone, no dry
 	// blended in, and BP fades its band in over the first kBandFade.
@@ -104,8 +104,10 @@ void FilterDoes::process(double& l, double& r, double shape, double depth, Filte
 	const double hz = filterHzOf(type, u, filterCutoffHzOf(cutoffLog2Hz), sampleRate);
 	const double g = std::tan(std::numbers::pi * hz / sampleRate);
 	const double k = shadeDampingOf(reso);
-	const double xl = l;
-	const double xr = r;
+	// DRIVE: under a petal the filter is fed the sound saturated (unity for small signals); between petals, the sound.
+	const bool driven = u > 0.0 && drive > 0.0f;
+	const double xl = driven ? driveOf(l, drive) : l;
+	const double xr = driven ? driveOf(r, drive) : r;
 	const LowBand a = svfStep(svf[0], xl, g, k);
 	const LowBand b = svfStep(svf[1], xr, g, k);
 	if (u <= 0.0) {
@@ -131,12 +133,20 @@ void FilterDoes::process(double& l, double& r, double shape, double depth, Filte
 	}
 }
 
-void PanDoes::process(double& l, double& r, double shape, double depth, float spread) noexcept {
+void PanDoes::process(double& l, double& r, double shape, double depth, float spread, float width) noexcept {
 	// EACH PASS THROWS THE OTHER WAY: the side flips on every leading edge.
 	if (shape > 0.0 && !covering) {
 		dir = -dir;
 	}
 	covering = shape > 0.0;
+	// WIDTH: the side narrows as the petal covers, before the throw.
+	if (width > 0.0f) {
+		const double nar = std::clamp(static_cast<double>(width), 0.0, 1.0) * std::clamp(depth, 0.0, 1.0) * shape;
+		const double mid = 0.5 * (l + r);
+		const double side = 0.5 * (l - r) * (1.0 - nar);
+		l = mid + side;
+		r = mid - side;
+	}
 	const double p = dir * std::clamp(depth, 0.0, 1.0) * shape * std::clamp(static_cast<double>(spread), 0.0, 1.0);
 	if (p == 0.0) {
 		return;
@@ -149,15 +159,24 @@ void PanDoes::process(double& l, double& r, double shape, double depth, float sp
 	r = g.right * fr;
 }
 
-void CrushDoes::process(double& l, double& r, double shape, double depth, float balance) noexcept {
+void CrushDoes::process(double& l, double& r, double shape, double depth, float balance, float jitter, float tone,
+                        double sampleRate) noexcept {
 	const double a = std::clamp(depth, 0.0, 1.0) * shape;
 	if (a <= 0.0) {
 		left = 0;
+		toneL = l; // Tone's lowpass follows the sound between petals, so the next petal starts where it is
+		toneR = r;
 		return;
 	}
 	if (--left <= 0) {
-		// THE BALANCE: how much of the amount is bits, how much rate.
+		// THE BALANCE: how much of the amount is bits, how much rate; JITTER wobbles each hold about the rate's.
 		left = crushHoldOf(a * crushRateShareOf(balance));
+		if (jitter > 0.0f) {
+			rng = rng * 6364136223846793005ull + 1442695040888963407ull;
+			const double u = static_cast<double>(rng >> 11) * (1.0 / 9007199254740992.0);
+			left = std::max(1, static_cast<int>(std::lround(left * (1.0 + 0.5 * std::clamp(static_cast<double>(jitter), 0.0, 1.0) * (2.0 * u - 1.0)))));
+		}
+		lastHold = left;
 		// NO BIT REDUCTION ASKED (the balance all rate): the held value is the sound as it came, not on any grid.
 		const double bits = a * crushBitsShareOf(balance);
 		const double step = crushStepOf(bits);
@@ -167,6 +186,41 @@ void CrushDoes::process(double& l, double& r, double shape, double depth, float 
 	const double blend = std::min(1.0, kCrushBlend * a);
 	l += blend * (heldL - l);
 	r += blend * (heldR - r);
+	// TONE: a lowpass on the crushed sound, bypassed at the top.
+	if (tone < 1.0f) {
+		const double c = 1.0 - std::exp(-kTwoPi * crushToneHzOf(tone) / sampleRate);
+		toneL += c * (l - toneL);
+		toneR += c * (r - toneR);
+		toneL = std::fabs(toneL) < 1.0e-30 ? 0.0 : toneL;
+		toneR = std::fabs(toneR) < 1.0e-30 ? 0.0 : toneR;
+		l = toneL;
+		r = toneR;
+	}
+	else {
+		toneL = l;
+		toneR = r;
+	}
+}
+
+void GateDoes::process(double& l, double& r, double shape, double depth, bool invert, float smoothing, float duck,
+                       double wind, double sampleRate) noexcept {
+	// SMOOTH: the drive follows the window through a one-pole; at 0 it is the window itself.
+	if (smoothing > 0.0f) {
+		const double c = 1.0 - std::exp(-1.0 / (std::clamp(static_cast<double>(smoothing), 0.0, 1.0) * kGateSmoothSeconds * sampleRate));
+		smooth += c * (shape - smooth);
+		smooth = std::fabs(smooth) < 1.0e-30 ? 0.0 : smooth;
+	}
+	else {
+		smooth = shape;
+	}
+	const double drive = invert ? 1.0 - smooth : smooth;
+	// DUCK: the dip as deep as the sound is loud.
+	const double k = std::clamp(static_cast<double>(duck), 0.0, 1.0);
+	const double d = k > 0.0 ? depth * (1.0 - k + k * std::clamp(wind, 0.0, 1.0)) : depth;
+	const double g = 1.0 - d * drive;
+	lastGain = g;
+	l *= g;
+	r *= g;
 }
 
 void RepeatDoes::reset() noexcept {
@@ -181,7 +235,8 @@ void RepeatDoes::reset() noexcept {
 	lastRoll = 0.0;
 }
 
-void RepeatDoes::process(double& l, double& r, double shape, int sliceSamples, double depth, double sampleRate) noexcept {
+void RepeatDoes::process(double& l, double& r, double shape, int sliceSamples, double depth, double sampleRate,
+                         float decay, float pitch, bool reverse) noexcept {
 	constexpr int mask = kRepeatLine - 1;
 	write = (write + 1) & mask;
 	lineL[static_cast<size_t>(write)] = static_cast<float>(l);
@@ -197,21 +252,54 @@ void RepeatDoes::process(double& l, double& r, double shape, int sliceSamples, d
 	if (!covering) {
 		return;
 	}
-	const int i = t % slice;
 	const auto at = [&](const std::array<float, kRepeatLine>& line, int k) {
 		return static_cast<double>(line[static_cast<size_t>((start + k) & mask)]);
 	};
-	double repL = at(lineL, i);
-	double repR = at(lineR, i);
-	// THE SEAM: past the first loop, the first kRepeatSeamSeconds of each fade in from where the slice would have gone on.
 	const int seam = std::max(1, static_cast<int>(std::lround(kRepeatSeamSeconds * sampleRate)));
-	if (t >= slice && i < seam) {
-		const double u = static_cast<double>(i + 1) / static_cast<double>(seam);
-		repL = at(lineL, slice + i) + u * (repL - at(lineL, slice + i));
-		repR = at(lineR, slice + i) + u * (repR - at(lineR, slice + i));
+	const double rate = repeatRateOf(pitch);
+	double repL = 0.0;
+	double repR = 0.0;
+	int loop = 0; // 0 the live pass, k the k-th repeat
+	if (t < slice || (rate == 1.0 && !reverse)) {
+		// THE LIVE PASS, AND PLAIN REPEATS: the slice read straight, each loop's seam faded from where it would have gone on.
+		const int i = t % slice;
+		loop = t / slice;
+		repL = at(lineL, i);
+		repR = at(lineR, i);
+		if (t >= slice && i < seam) {
+			const double u = static_cast<double>(i + 1) / static_cast<double>(seam);
+			repL = at(lineL, slice + i) + u * (repL - at(lineL, slice + i));
+			repR = at(lineR, slice + i) + u * (repR - at(lineR, slice + i));
+		}
+	}
+	else {
+		// PITCHED OR REVERSED REPEATS: each loop reads the slice at `rate` samples a sample (backwards with Reverse), a loop
+		// lasting slice / rate, faded in and out over the seam.
+		const int len = std::max(1, static_cast<int>(std::lround(static_cast<double>(slice) / rate)));
+		const int j = t - slice;
+		const int jj = j % len;
+		loop = 1 + j / len;
+		double pos = std::min(static_cast<double>(jj) * rate, static_cast<double>(slice - 1));
+		if (reverse) {
+			pos = static_cast<double>(slice - 1) - pos;
+		}
+		const int p0 = static_cast<int>(std::floor(pos));
+		const double fr = pos - p0;
+		repL = at(lineL, p0) + fr * (at(lineL, p0 + 1) - at(lineL, p0));
+		repR = at(lineR, p0) + fr * (at(lineR, p0 + 1) - at(lineR, p0));
+		const double w = std::min({ 1.0, static_cast<double>(jj + 1) / seam, static_cast<double>(len - jj) / seam });
+		repL *= w;
+		repR *= w;
+	}
+	// DECAY: the k-th repeat (1 - Decay)^k as loud.
+	if (decay > 0.0f && loop > 0) {
+		const double g = std::pow(1.0 - std::clamp(static_cast<double>(decay), 0.0, 1.0), loop);
+		repL *= g;
+		repR *= g;
 	}
 	++t;
 	lastRoll = repL;
+	lastLoop = loop;
 	const double mixIn = std::clamp(depth, 0.0, 1.0) * shape;
 	l += mixIn * (repL - l);
 	r += mixIn * (repR - r);
@@ -260,6 +348,7 @@ void Pinwheel::reset() noexcept {
 	repeat_.reset();
 	crush_.reset();
 	filter_.reset();
+	gate_.reset();
 	pan_.reset();
 	prevShape_ = {};
 	breath_ = {};
@@ -314,6 +403,7 @@ void Pinwheel::latchSeed() noexcept {
 	rng_ = (seed + 1) * 0x9e3779b97f4a7c15ull;
 	noiseRng_ = (seed + 7) * 0xbf58476d1ce4e5b9ull;
 	poisson_.seed(seed ^ 0x70696e776865656cull);
+	crush_.rng = (seed + 13) * 0x94d049bb133111ebull;
 	turbLeft_ = 0;
 }
 
@@ -571,6 +661,7 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 	const EffectSettings& cr = target_.effect(Effect::Crush);
 	const EffectSettings& fl = target_.effect(Effect::Filter);
 	const EffectSettings& pn = target_.effect(Effect::Pan);
+	const EffectSettings& gt = target_.effect(Effect::Gate);
 	const auto filterType = static_cast<FilterType>(std::clamp(static_cast<int>(std::lround(fl.v[set::kType])), 0, 2));
 	const int slice = repeatSliceOf(static_cast<int>(std::lround(rep.v[set::kSlice])), spb, sampleRate_);
 	const int decimation = scopeDecimationOf(spb, sampleRate_);
@@ -680,18 +771,24 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			lastDrive_[es] = shape;
 			++effectRuns_[es];
 			switch (static_cast<Effect>(e)) {
-			case Effect::Repeat: repeat_.process(wl, wr, shape, slice, depth[es], sampleRate_); break;
-			case Effect::Crush: crush_.process(wl, wr, shape, depth[es], cr.v[set::kBalance]); break;
-			case Effect::Filter:
-				filter_.process(wl, wr, shape, depth[es], filterType, fl.v[set::kHz], fl.v[set::kReso], sampleRate_);
+			case Effect::Repeat:
+				repeat_.process(wl, wr, shape, slice, depth[es], sampleRate_, rep.v[set::kDecay], rep.v[set::kPitch],
+				                rep.v[set::kReverse] >= 0.5f);
 				break;
-			case Effect::Gate: {
-				const double g = 1.0 - depth[es] * shape;
-				wl *= g;
-				wr *= g;
+			case Effect::Crush:
+				crush_.process(wl, wr, shape, depth[es], cr.v[set::kBalance], cr.v[set::kJitter], cr.v[set::kTone], sampleRate_);
+				break;
+			case Effect::Filter: {
+				const double hz = keyedCutoffHzOf(filterCutoffHzOf(fl.v[set::kHz]), fl.v[set::kKey] >= 0.5f, key_);
+				filter_.process(wl, wr, shape, depth[es], filterType, static_cast<float>(std::log2(hz)), fl.v[set::kReso],
+				                sampleRate_, fl.v[set::kDrive]);
 				break;
 			}
-			default: pan_.process(wl, wr, shape, depth[es], pn.v[set::kSpread]); break;
+			case Effect::Gate:
+				gate_.process(wl, wr, shape, depth[es], gt.v[set::kInvert] >= 0.5f, gt.v[set::kSmooth], gt.v[set::kDuck],
+				              windOf(env_), sampleRate_);
+				break;
+			default: pan_.process(wl, wr, shape, depth[es], pn.v[set::kSpread], pn.v[set::kWidth]); break;
 			}
 		}
 
@@ -894,6 +991,25 @@ bool formatText(size_t control, double value, const device::TextView& view, char
 		std::snprintf(out, size, t < 1.0 ? "%.0f ms" : "%.2f s", t < 1.0 ? 1000.0 * t : t);
 		return true;
 	}
+	case Param::RepeatPitch: {
+		std::snprintf(out, size, "%+.1f st", std::clamp(value, -12.0, 12.0));
+		return true;
+	}
+	case Param::GateSmooth: {
+		if (value <= 0.0) {
+			return say("Off");
+		}
+		std::snprintf(out, size, "%.1f ms", 1000.0 * std::clamp(value, 0.0, 1.0) * kGateSmoothSeconds);
+		return true;
+	}
+	case Param::CrushTone: {
+		if (value >= 1.0) {
+			return say("Open");
+		}
+		const double hz = crushToneHzOf(static_cast<float>(value));
+		std::snprintf(out, size, hz < 1000.0 ? "%.0f Hz" : "%.1f kHz", hz < 1000.0 ? hz : hz / 1000.0);
+		return true;
+	}
 	case Param::HpWet: return value <= fx::kWetHighpassLog2Min + 1.0e-6 ? say("Off") : false;
 	default: return false;
 	}
@@ -968,7 +1084,7 @@ const device::NoteOps kNoteOps {
 	.listensOnly = true,
 	.active = [](const void* storage) {
 		const Settings& t = asWheel(storage)->engine.target();
-		return t.feedNotes || t.rotors[0].track || t.rotors[1].track || t.rotors[2].track;
+		return listensToNotes(t);
 	},
 };
 
