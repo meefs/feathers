@@ -95,17 +95,40 @@ LowBand svfStep(Svf& f, double x, double g, double k) {
 // THE EFFECTS.                                                                                       //
 //--------------------------------------------------------------------------------------------------//
 
-void FilterDoes::process(double& l, double& r, double shape, double depth, float cutoff, float reso, double sampleRate) noexcept {
-	// A RESONANT LOWPASS closing as the petal covers, the sound blended into it: an open petal is the sound itself.
-	const float d = static_cast<float>(depth);
-	const double hz = std::min(shadeHzOf(shape, d, cutoff), 0.45 * sampleRate);
+void FilterDoes::process(double& l, double& r, double shape, double depth, FilterType type, float cutoffLog2Hz,
+                         float reso, double sampleRate) noexcept {
+	// SWEPT FROM OPEN TOWARD CUTOFF by u = Depth x shape, in log frequency (`filterHzOf`). The filter runs every sample, so
+	// the bypass at u = 0 (the sound itself, exactly) ends continuously; past it LP and HP are the filter alone, no dry
+	// blended in, and BP fades its band in over the first kBandFade.
+	const double u = std::clamp(depth, 0.0, 1.0) * std::clamp(shape, 0.0, 1.0);
+	const double hz = filterHzOf(type, u, filterCutoffHzOf(cutoffLog2Hz), sampleRate);
 	const double g = std::tan(std::numbers::pi * hz / sampleRate);
 	const double k = shadeDampingOf(reso);
-	const double blend = shadeBlendOf(shape, d);
-	const LowBand a = svfStep(svf[0], l, g, k);
-	const LowBand b = svfStep(svf[1], r, g, k);
-	l += blend * (a.low - l);
-	r += blend * (b.low - r);
+	const double xl = l;
+	const double xr = r;
+	const LowBand a = svfStep(svf[0], xl, g, k);
+	const LowBand b = svfStep(svf[1], xr, g, k);
+	if (u <= 0.0) {
+		lastHz = 0.0;
+		return;
+	}
+	lastHz = hz;
+	switch (type) {
+	case FilterType::HP:
+		l = xl - k * a.band - a.low;
+		r = xr - k * b.band - b.low;
+		break;
+	case FilterType::BP: {
+		const double m = std::min(1.0, u / kBandFade);
+		l = xl + m * (k * a.band - xl);
+		r = xr + m * (k * b.band - xr);
+		break;
+	}
+	default:
+		l = a.low;
+		r = b.low;
+		break;
+	}
 }
 
 void PanDoes::process(double& l, double& r, double shape, double depth, float spread) noexcept {
@@ -548,7 +571,8 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 	const EffectSettings& cr = target_.effect(Effect::Crush);
 	const EffectSettings& fl = target_.effect(Effect::Filter);
 	const EffectSettings& pn = target_.effect(Effect::Pan);
-	const int slice = repeatSliceOf(static_cast<int>(std::lround(rep.a)), spb, sampleRate_);
+	const auto filterType = static_cast<FilterType>(std::clamp(static_cast<int>(std::lround(fl.v[set::kType])), 0, 2));
+	const int slice = repeatSliceOf(static_cast<int>(std::lround(rep.v[set::kSlice])), spb, sampleRate_);
 	const int decimation = scopeDecimationOf(spb, sampleRate_);
 	const double nyquistHz = 0.45 * sampleRate_;
 	const bool hpOn = static_cast<double>(target_.hpWet) > fx::kWetHighpassLog2Min + 1.0e-6;
@@ -657,15 +681,17 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			++effectRuns_[es];
 			switch (static_cast<Effect>(e)) {
 			case Effect::Repeat: repeat_.process(wl, wr, shape, slice, depth[es], sampleRate_); break;
-			case Effect::Crush: crush_.process(wl, wr, shape, depth[es], cr.a); break;
-			case Effect::Filter: filter_.process(wl, wr, shape, depth[es], fl.a, fl.b, sampleRate_); break;
+			case Effect::Crush: crush_.process(wl, wr, shape, depth[es], cr.v[set::kBalance]); break;
+			case Effect::Filter:
+				filter_.process(wl, wr, shape, depth[es], filterType, fl.v[set::kHz], fl.v[set::kReso], sampleRate_);
+				break;
 			case Effect::Gate: {
 				const double g = 1.0 - depth[es] * shape;
 				wl *= g;
 				wr *= g;
 				break;
 			}
-			default: pan_.process(wl, wr, shape, depth[es], pn.a); break;
+			default: pan_.process(wl, wr, shape, depth[es], pn.v[set::kSpread]); break;
 			}
 		}
 
@@ -850,8 +876,9 @@ bool formatText(size_t control, double value, const device::TextView& view, char
 		}
 	}
 	switch (static_cast<Param>(control)) {
-	case Param::FilterCutoff: {
-		std::snprintf(out, size, "%+.1f oct", kCutoffOctaves * 2.0 * (std::clamp(value, 0.0, 1.0) - 0.5));
+	case Param::FilterHz: {
+		const double hz = filterCutoffHzOf(static_cast<float>(value));
+		std::snprintf(out, size, hz < 1000.0 ? "%.0f Hz" : (hz < 10000.0 ? "%.2f kHz" : "%.1f kHz"), hz < 1000.0 ? hz : hz / 1000.0);
 		return true;
 	}
 	case Param::GateDepth: {

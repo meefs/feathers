@@ -72,8 +72,9 @@ EffectSettings effectDefaults(Effect effect) {
 	const EffectParams& p = kEffectParams[static_cast<size_t>(effect)];
 	EffectSettings s;
 	s.depth = defOf(static_cast<int>(p.depth));
-	s.a = defOf(p.settingA);
-	s.b = defOf(p.settingB);
+	for (size_t i = 0; i < kEffectSettings; ++i) {
+		s.v[i] = defOf(p.setting[i]);
+	}
 	for (int k = 0; k < kRotors; ++k) {
 		s.route[static_cast<size_t>(k)] = defOf(static_cast<int>(effectRoute(effect, k))) >= 0.5f;
 	}
@@ -128,8 +129,9 @@ Row rowOf(const State& state) {
 		const EffectParams& p = kEffectParams[static_cast<size_t>(e)];
 		const EffectSettings& x = s.effects[static_cast<size_t>(e)];
 		putP(p.depth, x.depth);
-		put(p.settingA, x.a);
-		put(p.settingB, x.b);
+		for (size_t i = 0; i < kEffectSettings; ++i) {
+			put(p.setting[i], x.v[i]);
+		}
 		for (int k = 0; k < kRotors; ++k) {
 			putP(effectRoute(static_cast<Effect>(e), k), on(x.route[static_cast<size_t>(k)]));
 		}
@@ -196,8 +198,9 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 		const EffectParams& p = kEffectParams[static_cast<size_t>(e)];
 		EffectSettings& x = s.effects[static_cast<size_t>(e)];
 		x.depth = readP(p.depth);
-		x.a = read(p.settingA);
-		x.b = read(p.settingB);
+		for (size_t i = 0; i < kEffectSettings; ++i) {
+			x.v[i] = read(p.setting[i]);
+		}
 		for (int k = 0; k < kRotors; ++k) {
 			x.route[static_cast<size_t>(k)] = readOn(effectRoute(static_cast<Effect>(e), k));
 		}

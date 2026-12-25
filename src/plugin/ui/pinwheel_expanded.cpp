@@ -34,12 +34,31 @@ namespace feathers::ui {
 
 namespace pw = fx::pinwheel;
 
+float PinwheelExpanded::settingCellOf(const visage::Frame* w) {
+	if (dynamic_cast<const Knob*>(w) != nullptr) {
+		return kSmallCell;
+	}
+	return dynamic_cast<const SegmentedControl*>(w) != nullptr ? kSegmentCell : kBoxCell;
+}
+
+void PinwheelExpanded::setSettingActive(visage::Frame* w, bool heard) {
+	if (auto* k = dynamic_cast<Knob*>(w)) {
+		k->setActive(heard);
+	}
+	else if (auto* b = dynamic_cast<ValueBox*>(w)) {
+		b->setEnabled(heard);
+	}
+	else if (auto* g = dynamic_cast<SegmentedControl*>(w)) {
+		g->setEnabled(heard);
+	}
+}
+
 uint32_t PinwheelExpanded::routeHue(int rotor) {
 	return PinwheelView::ringColour(rotor);
 }
 
-PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry&, DeviceInstanceId id, Notifier* notifier)
-    : host_(host), device_(id), notifier_(notifier) {
+PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier)
+    : host_(host), registry_(registry), device_(id), notifier_(notifier) {
 	controls_.resize(static_cast<size_t>(pw::Param::kCount));
 	const auto ctl = [this](pw::Param p) -> DeviceControl& { return control(p); };
 	view_ = std::make_unique<PinwheelView>(host_, device_, pinwheelWidths(ctl));
@@ -97,22 +116,26 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry&,
 		}
 		row.depth = knob(ep.depth, "Depth");
 		addChild(row.depth.get());
-		const auto sa = static_cast<pw::Param>(ep.settingA);
-		const auto sb = static_cast<pw::Param>(ep.settingB);
-		switch (effect) {
-		case pw::Effect::Repeat: row.box = box(sa, "Slice"); break;
-		case pw::Effect::Crush: row.a = knob(sa, "Bits/Rate"); break;
-		case pw::Effect::Filter:
-			row.a = knob(sa, "Cutoff");
-			row.b = knob(sb, "Reso");
-			break;
-		case pw::Effect::Pan: row.a = knob(sa, "Spread"); break;
-		default: break;
-		}
-		for (visage::Frame* fr : std::initializer_list<visage::Frame*> { row.a.get(), row.box.get(), row.b.get() }) {
-			if (fr != nullptr) {
-				addChild(fr);
+		for (size_t n = 0; n < pw::kEffectSettings; ++n) {
+			if (ep.setting[n] == pw::kNoParam) {
+				continue;
 			}
+			const auto p = static_cast<pw::Param>(ep.setting[n]);
+			const device::ParamDesc& d = pw::kParamDescs[static_cast<size_t>(p)];
+			std::unique_ptr<visage::Frame> w;
+			if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 3) {
+				w = std::make_unique<SegmentedControl>(control(p), registry_, d.names, notifier_);
+			}
+			else if (d.stepped) {
+				w = box(p, d.shortName);
+			}
+			else {
+				auto k = std::make_unique<Knob>(control(p), d.shortName, notifier_);
+				k->setFaceDiameter(kSmallKnob);
+				w = std::move(k);
+			}
+			addChild(w.get());
+			row.setting[n] = std::move(w);
 		}
 	}
 	// THE ROTORS.
@@ -185,8 +208,9 @@ void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
 		k->setModulation(mod, history);
 	}
 	for (EffectRow& row : effects_) {
-		for (Knob* k : { row.depth.get(), row.a.get(), row.b.get() }) {
-			if (k != nullptr) {
+		row.depth->setModulation(mod, history);
+		for (const auto& w : row.setting) {
+			if (auto* k = dynamic_cast<Knob*>(w.get())) {
 				k->setModulation(mod, history);
 			}
 		}
@@ -245,16 +269,21 @@ void PinwheelExpanded::layOut() {
 			float x = left + kEffectLabel;
 			row.depth->setBounds(x, y, kCell, kCellHeight);
 			x += kCell;
-			if (row.a != nullptr) {
-				row.a->setBounds(x, y, kCell, kCellHeight);
-				x += kCell;
-			}
-			if (row.box != nullptr) {
-				row.box->setBounds(x + 2.0f, boxY(y), kCell - 4.0f, ValueBox::kHeight);
-				x += kCell;
-			}
-			if (row.b != nullptr) {
-				row.b->setBounds(x, y, kCell, kCellHeight);
+			for (const auto& w : row.setting) {
+				if (w == nullptr) {
+					continue;
+				}
+				const float cell = settingCellOf(w.get());
+				if (dynamic_cast<Knob*>(w.get()) != nullptr) {
+					w->setBounds(x, y + 0.5f * (kCellHeight - Knob::columnHeight(kSmallKnob)), cell, Knob::columnHeight(kSmallKnob));
+				}
+				else if (dynamic_cast<SegmentedControl*>(w.get()) != nullptr) {
+					w->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), cell - 4.0f, SwitchChip::kHeight + 2.0f);
+				}
+				else {
+					w->setBounds(x + 2.0f, boxY(y), cell - 4.0f, ValueBox::kHeight);
+				}
+				x += cell;
 			}
 			y += kCellHeight + kEffectRowGap;
 		}
@@ -362,13 +391,9 @@ void PinwheelExpanded::refreshGreys() {
 	for (int e = 0; e < pw::kEffects; ++e) {
 		EffectRow& row = effects_[static_cast<size_t>(e)];
 		const bool heard = pinwheelEffectHeard(host_, device_, static_cast<pw::Effect>(e));
-		for (Knob* k : { row.depth.get(), row.a.get(), row.b.get() }) {
-			if (k != nullptr) {
-				k->setActive(heard);
-			}
-		}
-		if (row.box != nullptr) {
-			row.box->setEnabled(heard);
+		row.depth->setActive(heard);
+		for (const auto& w : row.setting) {
+			setSettingActive(w.get(), heard);
 		}
 	}
 	// EACH ROTOR: its law (Clutch below 100% for 2 and 3), its Ratio (Clutch above 0), its petals (On), its Steps.
@@ -486,8 +511,9 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 		const EffectRow& row = effects_[static_cast<size_t>(e)];
 		const pw::EffectParams& ep = pw::kEffectParams[static_cast<size_t>(e)];
 		if (p == ep.depth) return row.depth.get();
-		if (static_cast<int>(p) == ep.settingA) return row.a != nullptr ? static_cast<visage::Frame*>(row.a.get()) : row.box.get();
-		if (static_cast<int>(p) == ep.settingB) return row.b.get();
+		for (size_t n = 0; n < pw::kEffectSettings; ++n) {
+			if (static_cast<int>(p) == ep.setting[n]) return row.setting[n].get();
+		}
 		for (int k = 0; k < pw::kRotors; ++k) {
 			if (p == pw::effectRoute(static_cast<pw::Effect>(e), k)) return row.route[static_cast<size_t>(k)].get();
 		}

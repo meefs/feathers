@@ -96,11 +96,16 @@ public:
 	static constexpr float kFaderWidth = 28.0f;
 	static constexpr float kFaderGap = 8.0f;
 	static constexpr float kBrakeWidth = 56.0f;
-	/// THE EFFECTS COLUMN: each row its caption and routing chips, then up to three knob cells.
-	static constexpr float kEffectLabel = 74.0f;
-	static constexpr float kRouteChip = 22.0f;
+	/// THE EFFECTS COLUMN, compact: each row its caption over its three routing chips, its Depth a full knob, then its
+	/// settings as small knobs, boxes or a segmented choice, all in one knob cell's height.
+	static constexpr float kEffectLabel = 60.0f;
+	static constexpr float kRouteChip = 18.0f;
 	static constexpr float kEffectRowGap = 6.0f;
-	static constexpr float kEffectsWidth = kEffectLabel + 3.0f * kCell;
+	static constexpr float kSmallKnob = 22.0f; ///< a secondary setting's face
+	static constexpr float kSmallCell = 38.0f;
+	static constexpr float kBoxCell = 44.0f;
+	static constexpr float kSegmentCell = 70.0f;
+	static constexpr float kEffectsWidth = kEffectLabel + kCell + kSegmentCell + 2.0f * kSmallCell;
 	/// THE ROTORS' ROW, the widest: three groups of six cells.
 	static constexpr float kGroupWidth = 6.0f * kCell;
 	static constexpr float kContentWidth = 3.0f * kGroupWidth + 2.0f * kGroupGap;
@@ -137,14 +142,16 @@ private:
 		std::unique_ptr<ModeValueCell> sym;
 		std::unique_ptr<SwitchChip> steps; ///< the Governor's name chip: last, so it goes first
 	};
-	/// ONE EFFECT's WIDGETS.
+	/// ONE EFFECT's WIDGETS: its routing chips, its Depth, and one widget per setting (`kEffectParams`' order) — a small
+	/// knob, a box for a stepped choice, or a segmented control where its choices fit (Filter's Type).
 	struct EffectRow {
 		std::array<std::unique_ptr<SwitchChip>, fx::pinwheel::kRotors> route;
 		std::unique_ptr<Knob> depth;
-		std::unique_ptr<Knob> a;       ///< its first setting, a knob (Crush's Bits/Rate, Filter's Cutoff, Pan's Spread)
-		std::unique_ptr<ValueBox> box; ///< or a box (Repeat's Slice)
-		std::unique_ptr<Knob> b;       ///< its second (Filter's Reso)
+		std::array<std::unique_ptr<visage::Frame>, fx::pinwheel::kEffectSettings> setting;
 	};
+	/// A SETTING's WIDGET's KIND, and its cell's width.
+	[[nodiscard]] static float settingCellOf(const visage::Frame* w);
+	void setSettingActive(visage::Frame* w, bool heard);
 
 	[[nodiscard]] DeviceControl& control(fx::pinwheel::Param p) const;
 	[[nodiscard]] bool isLive(fx::pinwheel::Param p) const;
@@ -153,6 +160,7 @@ private:
 	[[nodiscard]] int stateKey() const;
 
 	backplane::DeviceHost& host_;
+	WidgetRegistry& registry_;
 	DeviceInstanceId device_ = kNoInstance;
 	Notifier* notifier_ = nullptr;
 	int laidOutKey_ = -1;

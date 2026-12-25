@@ -45,8 +45,10 @@ struct Svf {
 
 struct FilterDoes {
 	std::array<Svf, 2> svf {};
-	void reset() noexcept { svf = {}; }
-	void process(double& l, double& r, double shape, double depth, float cutoff, float reso, double sampleRate) noexcept;
+	double lastHz = 0.0; ///< the frequency the last sample was filtered at; 0 while bypassed (a seam)
+	void reset() noexcept { svf = {}; lastHz = 0.0; }
+	void process(double& l, double& r, double shape, double depth, FilterType type, float cutoffLog2Hz, float reso,
+	             double sampleRate) noexcept;
 };
 
 struct PanDoes {
@@ -137,6 +139,7 @@ public:
 	[[nodiscard]] double lastShapeForTest(int k) const noexcept { return lastShape_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
+	[[nodiscard]] const FilterDoes& filterForTest() const noexcept { return filter_; }
 	[[nodiscard]] uint64_t effectRunsForTest(Effect e) const noexcept { return effectRuns_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const RepeatDoes& repeatForTest() const noexcept { return repeat_; }
 	[[nodiscard]] const Petal& petalForTest(int k, int j) const noexcept { return petals_[static_cast<size_t>(k)][static_cast<size_t>(j)]; }

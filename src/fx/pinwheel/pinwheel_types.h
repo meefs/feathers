@@ -90,7 +90,7 @@ enum class Param : int {
 	// THE EFFECTS, in their order in the chain: Repeat, Crush, Filter, Gate, Pan.
 	RepeatDepth, RepeatSlice, RepeatR1, RepeatR2, RepeatR3,
 	CrushDepth, CrushBalance, CrushR1, CrushR2, CrushR3,
-	FilterDepth, FilterCutoff, FilterReso, FilterR1, FilterR2, FilterR3,
+	FilterDepth, FilterType, FilterHz, FilterReso, FilterR1, FilterR2, FilterR3,
 	GateDepth, GateR1, GateR2, GateR3,
 	PanDepth, PanSpread, PanR1, PanR2, PanR3,
 	Doppler,   ///< 0..1: how far the tips bend the pitch, on rotor 1's turn
@@ -117,20 +117,28 @@ inline constexpr int kNoParam = -1;
 }
 [[nodiscard]] constexpr Param rotorParam(int rotor, RField f) noexcept { return static_cast<Param>(rotorParamIndex(rotor, f)); }
 [[nodiscard]] constexpr int16_t rotorControl(int rotor, RField f) noexcept { return static_cast<int16_t>(rotorParamIndex(rotor, f)); }
-/// EFFECT e's DEPTH, ITS SETTINGS (kNoParam where it has none) AND ITS ROUTE CHIP FOR ROTOR k.
+/// EFFECT e's DEPTH, ITS SETTINGS IN THEIR ORDER ON ITS ROW (kNoParam past the last) AND ITS ROUTE CHIP FOR ROTOR 1.
+inline constexpr size_t kEffectSettings = 5;
 struct EffectParams {
 	Param depth;
-	int settingA;
-	int settingB;
+	std::array<int, kEffectSettings> setting;
 	Param route1;
 };
+inline constexpr int P(Param p) { return static_cast<int>(p); }
 inline constexpr std::array<EffectParams, kEffects> kEffectParams { {
-	{ Param::RepeatDepth, static_cast<int>(Param::RepeatSlice), kNoParam, Param::RepeatR1 },
-	{ Param::CrushDepth, static_cast<int>(Param::CrushBalance), kNoParam, Param::CrushR1 },
-	{ Param::FilterDepth, static_cast<int>(Param::FilterCutoff), static_cast<int>(Param::FilterReso), Param::FilterR1 },
-	{ Param::GateDepth, kNoParam, kNoParam, Param::GateR1 },
-	{ Param::PanDepth, static_cast<int>(Param::PanSpread), kNoParam, Param::PanR1 },
+	{ Param::RepeatDepth, { P(Param::RepeatSlice), kNoParam, kNoParam, kNoParam, kNoParam }, Param::RepeatR1 },
+	{ Param::CrushDepth, { P(Param::CrushBalance), kNoParam, kNoParam, kNoParam, kNoParam }, Param::CrushR1 },
+	{ Param::FilterDepth, { P(Param::FilterType), P(Param::FilterHz), P(Param::FilterReso), kNoParam, kNoParam }, Param::FilterR1 },
+	{ Param::GateDepth, { kNoParam, kNoParam, kNoParam, kNoParam, kNoParam }, Param::GateR1 },
+	{ Param::PanDepth, { P(Param::PanSpread), kNoParam, kNoParam, kNoParam, kNoParam }, Param::PanR1 },
 } };
+/// EACH EFFECT's SETTINGS BY NAME, their index in its `setting` list and its `EffectSettings::v`.
+namespace set {
+inline constexpr size_t kSlice = 0;                               // Repeat
+inline constexpr size_t kBalance = 0;                             // Crush
+inline constexpr size_t kType = 0, kHz = 1, kReso = 2;            // Filter
+inline constexpr size_t kSpread = 0;                              // Pan
+} // namespace set
 [[nodiscard]] constexpr Param effectRoute(Effect e, int rotor) noexcept {
 	return static_cast<Param>(static_cast<int>(kEffectParams[static_cast<size_t>(e)].route1) + rotor);
 }
@@ -397,19 +405,38 @@ inline constexpr double kMinEdgeSeconds = 0.0003;
 [[nodiscard]] inline double gateGainOf(double shape, float depth, float floor = 0.0f) noexcept {
 	return 1.0 - std::clamp(static_cast<double>(depth), 0.0, 1.0) * shape * (1.0 - std::clamp(static_cast<double>(floor), 0.0, 1.0));
 }
-/// FILTER: a resonant lowpass closing from kShadeOpenHz by (kShadeOctaves + kCutoffOctaves x 2 (Cutoff - 1/2)) x Depth x
-/// shape — Cutoff, shared, 0.5 neutral, shifts how far a closed petal closes — its Q from Reso (shared); the sound blended
-/// into it by min(1, kShadeBlend x Depth x shape), so an open petal is the sound itself, exactly.
+/// FILTER: a resonant state-variable filter, LP, BP or HP, that a covering petal sweeps from fully open toward Cutoff, in
+/// log frequency: at u = Depth x shape (the overall Depth in it) its frequency is open x (Cutoff / open)^u, so Cutoff is
+/// reached exactly under a full petal at full Depth.
+///   LP: open is the top (kShadeOpenHz, or below Nyquist), and a covering petal closes it down toward Cutoff.
+///   HP: the mirror — open is the bottom (kFilterLowHz), and a covering petal rises toward Cutoff.
+///   At u = 0 both are bypassed: the sound itself, exactly. Past it the filter alone is heard, with no dry blended in, so
+///   nothing can cancel against it (the old blend thinned the sound near the cutoff); the filter runs all the while, so
+///   the bypass's end is continuous.
+///   BP: its centre sweeps from the top toward Cutoff. A band is never transparent at any centre, so an open petal is the
+///   sound itself and the band fades in over the first kBandFade of the sweep (x + m (band - x), m = u / kBandFade);
+///   the band is unity at its centre, in phase, so the fade never notches there.
+/// Reso sets the Q (`shadeDampingOf`).
+enum class FilterType : int { LP, BP, HP, kCount };
+inline constexpr const char* kFilterTypeNames[] = { "LP", "BP", "HP" };
 inline constexpr double kShadeOpenHz = 18000.0;
-inline constexpr double kShadeOctaves = 7.5;
-inline constexpr double kCutoffOctaves = 2.0;
-inline constexpr double kShadeBlend = 4.0;
-[[nodiscard]] inline double shadeHzOf(double shape, float depth, float cutoff = 0.5f) noexcept {
-	const double octaves = kShadeOctaves + kCutoffOctaves * 2.0 * (std::clamp(static_cast<double>(cutoff), 0.0, 1.0) - 0.5);
-	return kShadeOpenHz * std::exp2(-octaves * std::clamp(static_cast<double>(depth), 0.0, 1.0) * shape);
+inline constexpr double kFilterLowHz = 20.0;
+inline constexpr double kFilterHzLog2Min = 5.321928094887363;  // 40 Hz
+inline constexpr double kFilterHzLog2Max = 14.135709286104401; // 18 kHz
+inline constexpr double kFilterHzLog2Default = 8.965784284662087; // 500 Hz
+inline constexpr double kBandFade = 0.25;
+[[nodiscard]] inline double filterCutoffHzOf(float log2Hz) noexcept {
+	return std::exp2(std::clamp(static_cast<double>(log2Hz), kFilterHzLog2Min, kFilterHzLog2Max));
 }
-[[nodiscard]] inline double shadeBlendOf(double shape, float cut) noexcept {
-	return std::min(1.0, kShadeBlend * std::clamp(static_cast<double>(cut), 0.0, 1.0) * shape);
+/// WHERE THE SWEEP STARTS: LP and BP at the top (below Nyquist), HP at the bottom.
+[[nodiscard]] inline double filterOpenHzOf(FilterType type, double sampleRate) noexcept {
+	return type == FilterType::HP ? kFilterLowHz : std::min(kShadeOpenHz, 0.45 * sampleRate);
+}
+/// THE FILTER's FREQUENCY at u = Depth x shape: open x (Cutoff / open)^u.
+[[nodiscard]] inline double filterHzOf(FilterType type, double u, double cutoffHz, double sampleRate) noexcept {
+	const double open = filterOpenHzOf(type, sampleRate);
+	const double cut = std::clamp(cutoffHz, kFilterLowHz, 0.45 * sampleRate);
+	return open * std::pow(cut / open, std::clamp(u, 0.0, 1.0));
 }
 /// THE SVF's DAMPING k = 1 / Q: Q from 0.6 at Reso 0 to 12 at 1, exponentially.
 [[nodiscard]] inline double shadeDampingOf(float reso) noexcept {
@@ -811,17 +838,24 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "Crush: fewer bits at the bottom, a lower rate at the top, both at a half", .shortName = "Bits/Rate"},
 	PINWHEEL_ROUTE("crush", "Crush", "Crush: fewer bits and a lower rate as each petal passes", 0.0),
-	PINWHEEL_DEPTH("filter", "Filter", "Filter: how far a petal closes the lowpass", 1.0),
-	{.key = "pinwheel_filter_cutoff", .name = "Pinwheel Filter Cutoff",
-	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
-	 .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "Filter: how far a closed petal closes — a half as made, below closing deeper, above less, two octaves "
-	            "either way", .shortName = "Cutoff"},
+	PINWHEEL_DEPTH("filter", "Filter", "Filter: how far toward Cutoff a petal sweeps the filter, in octaves' share — at "
+	               "the top a full petal reaches Cutoff, at a half it goes halfway there (in pitch), at 0 it stays open", 1.0),
+	{.key = "pinwheel_filter_type", .name = "Pinwheel Filter Type",
+	 .min = 0.0, .max = 2.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kFilterTypeNames,
+	 .modulatable = false, .offsetsMayLeaveRange = false,
+	 .tooltip = "Filter: LP closes down toward Cutoff as a petal covers; HP rises toward it from the bottom; BP's band "
+	            "sweeps down toward it, fading in as the petal covers. Between petals, the sound itself",
+	 .shortName = "Type"},
+	{.key = "pinwheel_filter_hz", .name = "Pinwheel Filter Cutoff",
+	 .min = kFilterHzLog2Min, .max = kFilterHzLog2Max, .def = kFilterHzLog2Default, .stepped = false,
+	 .unit = fx::ParamUnit::Number, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Filter: the frequency a full petal at full Depth takes the filter to, 40 Hz to 18 kHz",
+	 .shortName = "Cutoff"},
 	{.key = "pinwheel_filter_reso", .name = "Pinwheel Filter Reso",
 	 .min = 0.0, .max = 1.0, .def = 0.3, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
-	 .modulatable = true, .offsetsMayLeaveRange = false, .tooltip = "Filter: the lowpass's resonance — the wub",
+	 .modulatable = true, .offsetsMayLeaveRange = false, .tooltip = "Filter: the resonance at the swept frequency — the wub",
 	 .shortName = "Reso"},
-	PINWHEEL_ROUTE("filter", "Filter", "Filter: a resonant lowpass closing as each petal passes", 0.0),
+	PINWHEEL_ROUTE("filter", "Filter", "Filter: a resonant filter swept toward Cutoff as each petal passes", 0.0),
 	PINWHEEL_DEPTH("gate", "Gate", "Gate: how far down a petal cuts the sound — all the way to silence at the top, -6 dB at a half", 0.7),
 	PINWHEEL_ROUTE("gate", "Gate", "Gate: the level dipping as each petal passes", 1.0),
 	PINWHEEL_DEPTH("pan", "Pan", "Pan: how far a petal throws the sound to one side, each pass the other way", 0.7),
@@ -899,8 +933,7 @@ struct RotorSettings {
 
 struct EffectSettings {
 	float depth = 0.0f;
-	float a = 0.0f; ///< its first setting (Slice is its index), if it has one
-	float b = 0.0f; ///< its second (Filter's Reso)
+	std::array<float, kEffectSettings> v {}; ///< its settings, by `kEffectParams`' order (`set::`)
 	std::array<bool, kRotors> route {};
 
 	friend bool operator==(const EffectSettings&, const EffectSettings&) = default;

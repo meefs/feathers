@@ -9958,6 +9958,9 @@ bool pinwheelHeard(visage::Frame* w) {
 	if (auto* p = dynamic_cast<ui::FaderPill*>(w)) {
 		return p->active();
 	}
+	if (auto* g = dynamic_cast<ui::SegmentedControl*>(w)) {
+		return g->enabled();
+	}
 	FAIL("not a widget the case knows");
 	return false;
 }
@@ -10188,7 +10191,7 @@ TEST_CASE("Pinwheel's effects greys each effect's knobs while no rotor routed to
 	const auto heard = [&](pw::Effect e) {
 		const pw::EffectParams& ep = pw::kEffectParams[static_cast<size_t>(e)];
 		const bool depth = pinwheelHeard(window->widgetForTest(ep.depth));
-		for (const int s : { ep.settingA, ep.settingB }) {
+		for (const int s : ep.setting) {
 			if (s != pw::kNoParam) {
 				CHECK(pinwheelHeard(window->widgetForTest(static_cast<pw::Param>(s))) == depth);
 			}
@@ -10252,9 +10255,16 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(gate.text() == "-10 dB"); // 0.7: 20 log10(0.3)
 	CHECK(gate.textAt(1.0) == "-inf dB");
 	CHECK(gate.textAt(0.5) == "-6 dB");
-	ui::DeviceControl cutoff(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterCutoff), nullptr, nullptr);
-	CHECK(cutoff.text() == "+0.0 oct");
-	CHECK(cutoff.textAt(1.0) == "+2.0 oct");
+	ui::DeviceControl cutoff(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterHz), nullptr, nullptr);
+	CHECK(cutoff.text() == "500 Hz");
+	CHECK(cutoff.textAt(pw::kFilterHzLog2Max) == "18.0 kHz");
+	// THE FILTER's TYPE IS A SEGMENTED CHOICE IN ITS ROW, LP to start, its labels fitting.
+	auto* type = dynamic_cast<ui::SegmentedControl*>(window->widgetForTest(pw::Param::FilterType));
+	REQUIRE(type != nullptr);
+	CHECK(type->labelsFit());
+	CHECK(window->widgetForTest(pw::Param::FilterType)->y() >= window->effectRowForTest(pw::Effect::Filter).y());
+	CHECK(window->widgetForTest(pw::Param::FilterType)->y() + window->widgetForTest(pw::Param::FilterType)->height()
+	      <= window->effectRowForTest(pw::Effect::Filter).y() + window->effectRowForTest(pw::Effect::Filter).height());
 	ui::DeviceControl stop(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::BrakeTime), nullptr, nullptr);
 	CHECK(stop.text() == "125 ms");
 	CHECK(stop.textAt(1.0) == "2.00 s");

@@ -84,8 +84,15 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     sound. Because it comes first, it catches the clean sound.
   - Crush (Depth, Bits/Rate): fewer bits (whole ones) and a lower rate. Bits alone at the bottom, rate alone at the
     top, both at a half.
-  - Filter (Depth, Cutoff, Reso): a resonant lowpass closes as far as Cutoff says (0.5 neutral, two octaves either
-    way). An open petal passes the sound itself, exactly.
+  - Filter (Depth, Type, Cutoff, Reso): a resonant filter that each covering petal sweeps from fully open toward
+    Cutoff (in Hz, 40 Hz to 18 kHz), in pitch: a full petal at full Depth reaches Cutoff, at half Depth it goes half
+    the way (in octaves), at 0 it stays open. Between petals it is the sound itself, exactly, for every Type.
+    - LP (the default) closes down from the top toward Cutoff: the petal darkens the sound.
+    - HP is the mirror: it rises from the bottom toward Cutoff, and the petal thins the sound.
+    - BP's band sweeps its centre down from the top toward Cutoff. No band is ever transparent, so between petals
+      BP is the sound itself, and the band fades in over the first quarter of the sweep.
+    - Under a petal, LP and HP are the filter alone, with no dry sound blended in, so nothing thins the sound near the
+      cutoff.
   - Gate (Depth): the level dips by Depth, shown in dB; at full Depth it cuts to silence.
   - Pan (Depth, Spread): the sound is thrown across the field as far as Spread, at equal power, and back, the other way
     on each pass.
@@ -174,6 +181,10 @@ armable and routable).
   width, edge and phase. Petal j takes the triangle tri((j + 1) / phi^p) (p = 1 width, 3 edge, 4 phase; not 2, whose triangles are the same
   as 1's, since 1 / phi^2 = 1 - 1 / phi): its centre
   (j + 1/2 + 0.8 phase (t - 1/2)) / P, its width w (1 + 0.8 width (2t - 1)), its edge E + edge (t - 1/2).
+- **The Filter's sweep** is hz = open x (Cutoff / open)^(Depth x shape), open the top (18 kHz, below Nyquist) for LP
+  and BP and the bottom (20 Hz) for HP. It is a state-variable filter (Reso its Q) that runs every sample, so the bypass
+  at u = 0 ends continuously; BP mixes x + m (band - x), m = u / kBandFade up to 1, the band unity and in phase at its
+  centre, so the fade never notches there.
 - **The effects** run in order (Repeat, Crush, Filter, Gate, Pan), each driven by the largest window of its routed
   rotors that are on, at its own Depth x the overall Depth. An effect with none, or at Depth 0, is skipped entirely.
   Each is its own small processor, inert at shape 0.
