@@ -11126,3 +11126,55 @@ TEST_CASE("Pinwheel's window carries its Post-FX lane on the right edge: collaps
 	CHECK(rail.width() == ui::FxLaneRail::kWidth);
 	CHECK(geometryFindings(*window, open.x, open.y) == 0);
 }
+
+TEST_CASE("Pinwheel's window carries its outputs, the card's own chips in their colours: Rotor 1, 2, 3, Crown, Spin, Speed, each arming its source by a press") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	// NO STATE TO ARM AGAINST: no chips.
+	for (const auto& arm : window->outputArmsForTest()) {
+		CHECK(arm == nullptr);
+	}
+	window->modulationBound(&f.mod, &f.history);
+	window->resized();
+	(void)window->updateContent();
+	const visage::Bounds block = window->outputsForTest();
+	const visage::Frame* mix = window->widgetForTest(pw::Param::Mix);
+	const visage::Frame* hp = window->widgetForTest(pw::Param::HpWet);
+	CHECK(block.x() >= hp->x() + hp->width());
+	CHECK(block.x() + block.width() <= mix->x());
+	CHECK(block.y() == mix->y());
+	const std::array<uint32_t, 6> hues { feathers::tokens::kSpin1, feathers::tokens::kSpin2, feathers::tokens::kSpin3,
+		                                 feathers::tokens::kSpinCrown, 0u, 0u };
+	for (size_t n = 0; n < static_cast<size_t>(pw::Out::kCount); ++n) {
+		CAPTURE(n);
+		ui::SourceArm* arm = window->outputArmsForTest()[n].get();
+		REQUIRE(arm != nullptr);
+		CHECK(arm->parent() == window.get());
+		CHECK(arm->hue() == hues[n]);
+		CHECK(arm->hue() == pw::kOutputs[n].hue);
+		CHECK(arm->label() == std::string(pw::kOutputs[n].name));
+		CHECK(arm->width() > 0.0f);
+		CHECK(arm->x() >= block.x());
+		CHECK(arm->x() + arm->width() <= block.x() + block.width() + 0.01f);
+		CHECK(arm->y() >= block.y());
+		CHECK(arm->y() + arm->height() <= block.y() + block.height() + 0.01f);
+		// A PRESS ARMS IT, as on the card: the routing workflow from the window. A second disarms.
+		visage::MouseEvent e {};
+		e.position = { 0.5f * arm->width(), 0.5f * arm->height() };
+		e.repeat_click_count = 1;
+		arm->onMouseDown().callback(e);
+		arm->onMouseUp().callback(e);
+		CHECK(f.mod.armed());
+		CHECK(f.mod.source() == backplane::Source::output(id, n));
+		CHECK(arm->armedForTest());
+		arm->onMouseDown().callback(e);
+		arm->onMouseUp().callback(e);
+		CHECK_FALSE(f.mod.armed());
+	}
+	CHECK(geometryFindings(*window, window->minimumSize().x, window->minimumSize().y) == 0);
+	CHECK(window->minimumSize().y <= 600.0f);
+}

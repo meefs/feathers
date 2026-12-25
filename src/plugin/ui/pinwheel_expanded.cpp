@@ -319,6 +319,22 @@ int PinwheelExpanded::stateKey() const {
 }
 
 void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
+	// THE OUTPUTS' CHIPS — NO ARMS WITHOUT A STATE TO ARM AGAINST (SKLITTER's rail's rule): a chip over nothing is a control
+	// that cannot do what its arrow says.
+	for (size_t n = 0; n < outputArms_.size(); ++n) {
+		if (outputArms_[n] != nullptr) {
+			removeChild(outputArms_[n].get());
+			outputArms_[n].reset();
+		}
+		if (mod == nullptr) {
+			continue;
+		}
+		const std::string name = pw::kOutputs[n].name;
+		outputArms_[n] = std::make_unique<SourceArm>(*mod, backplane::Source::output(device_, n), name);
+		dressOutputChip(*outputArms_[n], &pw::kDescriptor, n, name);
+		addChild(outputArms_[n].get());
+	}
+	layOutOutputArms();
 	for (Knob* k : { gust_.get(), breeze_.get(), phase_.get(), doppler_.get(), air_.get(), mix_.get(), brakeTime_.get(),
 	                 crownDepth_.get() }) {
 		k->setModulation(mod, history);
@@ -538,25 +554,45 @@ void PinwheelExpanded::layOut() {
 	retrig_->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), chipCell - 4.0f, SwitchChip::kHeight);
 	phase_->setBounds(x + chipCell, y, kCell, kCellHeight);
 	x += chipCell + kCell;
-	aroundX_ = x + kGroupGap;
+	aroundX_ = x + kStripGap;
 	doppler_->setBounds(aroundX_, y, kCell, kCellHeight);
 	air_->setBounds(aroundX_ + kCell, y, kCell, kCellHeight);
-	x = aroundX_ + 2.0f * kCell + kGroupGap;
+	x = aroundX_ + 2.0f * kCell + kStripGap;
 	{
 		const float gap = 2.0f; // two boxes in one knob cell's height
 		const float top = y + 0.5f * (kCellHeight - 2.0f * ValueBox::kHeight - gap);
 		seed_->setBounds(x, top, 52.0f, ValueBox::kHeight);
 		rate_->setBounds(x, top + ValueBox::kHeight + gap, 52.0f, ValueBox::kHeight);
 	}
-	x += 52.0f + kGroupGap;
+	x += 52.0f + kStripGap;
 	{
 		const float hpTop = y + 0.5f * (kCellHeight - kPillHeight - kStackGap - SwitchChip::kHeight);
-		hpWet_->setBounds(x, hpTop, 64.0f, kPillHeight);
-		subThru_->setBounds(x, hpTop + kPillHeight + kStackGap, 64.0f, SwitchChip::kHeight);
+		hpWet_->setBounds(x, hpTop, kStripPair, kPillHeight);
+		subThru_->setBounds(x, hpTop + kPillHeight + kStackGap, kStripPair, SwitchChip::kHeight);
 	}
 	mix_->setBounds(left + width - kCell, y, kCell, kCellHeight);
 	NameChip::place(*mix_, *dub_);
+	// THE OUTPUTS: the span between HP and Mix, the chips wrapping onto as many rows as the walk asks.
+	{
+		const float from = x + kStripPair + kStripGap;
+		const float to = left + width - kCell - kStripGap;
+		outputsBlock_ = { from, y, std::max(0.0f, to - from), kCellHeight };
+	}
+	layOutOutputArms();
 	refreshGreys();
+}
+
+void PinwheelExpanded::layOutOutputArms() {
+	// THE SAME WALK EVERY HOST USES (`outputChipBoundsFor`), centred down the strip's cell.
+	const size_t rows = outputChipRowsFor(pw::kDescriptor, outputsBlock_.width());
+	const float h = static_cast<float>(rows) * kCardOutputStripHeight;
+	const visage::Bounds strip { outputsBlock_.x(), outputsBlock_.y() + 0.5f * (outputsBlock_.height() - h), outputsBlock_.width(), h };
+	const std::vector<visage::Bounds> boxes = outputChipBoundsFor(pw::kDescriptor, strip);
+	for (size_t n = 0; n < outputArms_.size() && n < boxes.size(); ++n) {
+		if (outputArms_[n] != nullptr) {
+			outputArms_[n]->setBounds(boxes[n].x(), boxes[n].y(), boxes[n].width(), boxes[n].height());
+		}
+	}
 }
 
 void PinwheelExpanded::refreshGreys() {
@@ -716,6 +752,7 @@ void PinwheelExpanded::draw(visage::Canvas& canvas) {
 	const float capY = stripY_ + 0.5f * kRowGap;
 	canvas.text("WIND & FEEDS", label, visage::Font::kLeft, kPad, capY, 5.0f * kCell, kLabelHeight);
 	canvas.text("AROUND", label, visage::Font::kLeft, aroundX_, capY, 2.0f * kCell, kLabelHeight);
+	canvas.text("OUTPUTS", label, visage::Font::kLeft, outputsBlock_.x(), capY, outputsBlock_.width(), kLabelHeight);
 }
 
 visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {

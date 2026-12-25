@@ -136,6 +136,8 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
   device reads per sample follows the petals' own edges:
   - Rotor 1, 2, 3: each rotor's petal window, 0 to 1 (1 while a petal acts), in the rotors' colours.
   - Crown: the crown ring's window, 0 to 1, in violet.
+  - The window carries the same chips as the card, in their colours, in the master strip's OUTPUTS block: press one
+    to arm it and drag onto a control to route it, so the routing workflow can be done entirely from the window.
   - Spin: rotor 1's angle, -1 to 1, a cycle a turn.
   - Speed: how fast rotor 1 turns, 0 to 1 of Top.
 - **Post FX** (SKLITTER's): a lane of devices on Pinwheel's whole output, after its Mix, on the window's right edge (a

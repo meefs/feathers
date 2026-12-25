@@ -32,6 +32,7 @@
 #include "plugin/ui/knob.h"
 #include "plugin/ui/mode_value_cell.h"
 #include "plugin/ui/pill_stack.h"
+#include "plugin/ui/source_arm.h"
 #include "plugin/ui/pinwheel_meter.h"
 #include "plugin/ui/pinwheel_view.h"
 #include "plugin/ui/switch_chip.h"
@@ -106,6 +107,9 @@ public:
 	static constexpr float kFaderWidth = 28.0f;
 	static constexpr float kFaderGap = 8.0f;
 	static constexpr float kBrakeWidth = 56.0f;
+	/// THE MASTER STRIP's GAPS AND ITS PAIRED CELLS (HP over Sub Thru): tight, so the outputs' grid of six has room.
+	static constexpr float kStripGap = 6.0f;
+	static constexpr float kStripPair = 52.0f;
 	/// THE EFFECTS COLUMN, compact: each row its caption over its three routing chips, its Depth a full knob, then its
 	/// settings as small knobs, boxes or a segmented choice, all in one knob cell's height.
 	static constexpr float kEffectLabel = 60.0f;
@@ -141,6 +145,14 @@ public:
 	[[nodiscard]] static uint32_t routeHue(int rotor);
 	/// THE CROWN's BLOCK, where its caption and frame are drawn.
 	[[nodiscard]] visage::Bounds crownForTest() const { return crownBlock_; }
+	/// THE OUTPUTS, in the window as on the card: one chip per output (Rotor 1, 2, 3, Crown, Spin, Speed), the very arm
+	/// a host's card strip builds (`SourceArm`, dressed by `dressOutputChip`, in its colour), draggable to route. Built
+	/// once the window has a modulation state to arm against (`modulationBound`); none before.
+	[[nodiscard]] const std::array<std::unique_ptr<SourceArm>, static_cast<size_t>(fx::pinwheel::Out::kCount)>&
+	outputArmsForTest() const {
+		return outputArms_;
+	}
+	[[nodiscard]] visage::Bounds outputsForTest() const { return outputsBlock_; }
 	/// THE WIDTH EFFECT e's ROW USES, from its Depth to its last cell (the rows are balanced to within a cell).
 	[[nodiscard]] float effectRowUsedForTest(fx::pinwheel::Effect e) const;
 	/// WHAT THE CROWN's EAR HEARS, as the block shows it: the pitch as a note and cents, and its confidence (the bar).
@@ -238,6 +250,10 @@ private:
 	std::array<Group, fx::pinwheel::kRotors> rotors_ {};
 	// THE NAME CHIP, Mix's child: declared after every knob, so it goes first.
 	std::unique_ptr<SwitchChip> dub_;
+	// THE OUTPUTS' CHIPS, in the master strip between HP and Mix.
+	std::array<std::unique_ptr<SourceArm>, static_cast<size_t>(fx::pinwheel::Out::kCount)> outputArms_ {};
+	visage::Bounds outputsBlock_ {};
+	void layOutOutputArms();
 };
 
 } // namespace feathers::ui
