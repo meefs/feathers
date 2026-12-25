@@ -54,7 +54,7 @@ RotorSettings rotorDefaults(int rotor) {
 	s.mass = d(RField::Mass);
 	s.drag = d(RField::Drag);
 	s.topRate = d(RField::Top);
-	s.track = d(RField::Track) >= 0.5f;
+	s.track = std::clamp(static_cast<int>(std::lround(d(RField::Track))), 0, 2);
 	s.drive = d(RField::Drive) >= 0.5f;
 	s.governor = d(RField::Governor);
 	s.steps = d(RField::Steps) >= 0.5f;
@@ -106,6 +106,9 @@ Row rowOf(const State& state) {
 	putP(Param::BrakeTime, s.brakeTime);
 	putP(Param::Retrig, on(s.retrig));
 	putP(Param::Phase, s.phase);
+	putP(Param::CrownOn, on(s.crownOn));
+	putP(Param::CrownRatio, static_cast<float>(s.crownRatio));
+	putP(Param::CrownDepth, s.crownDepth);
 	for (int k = 0; k < kRotors; ++k) {
 		const RotorSettings& r = s.rotors[static_cast<size_t>(k)];
 		const auto f = [&](RField field, float v) { put(rotorParamIndex(k, field), v); };
@@ -115,7 +118,7 @@ Row rowOf(const State& state) {
 		f(RField::Mass, r.mass);
 		f(RField::Drag, r.drag);
 		f(RField::Top, r.topRate);
-		f(RField::Track, on(r.track));
+		f(RField::Track, static_cast<float>(r.track));
 		f(RField::Drive, on(r.drive));
 		f(RField::Governor, r.governor);
 		f(RField::Steps, on(r.steps));
@@ -176,6 +179,9 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 	s.brakeTime = readP(Param::BrakeTime);
 	s.retrig = readOn(Param::Retrig);
 	s.phase = readP(Param::Phase);
+	s.crownOn = readOn(Param::CrownOn);
+	s.crownRatio = std::clamp(static_cast<int>(std::lround(readP(Param::CrownRatio))), 0, static_cast<int>(kRatios.size()) - 1);
+	s.crownDepth = readP(Param::CrownDepth);
 	for (int k = 0; k < kRotors; ++k) {
 		RotorSettings& r = s.rotors[static_cast<size_t>(k)];
 		const auto f = [&](RField field) { return read(rotorParamIndex(k, field)); };
@@ -186,7 +192,7 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 		r.mass = f(RField::Mass);
 		r.drag = f(RField::Drag);
 		r.topRate = f(RField::Top);
-		r.track = f(RField::Track) >= 0.5f;
+		r.track = std::clamp(static_cast<int>(std::lround(f(RField::Track))), 0, 2);
 		r.drive = f(RField::Drive) >= 0.5f;
 		r.governor = f(RField::Governor);
 		r.steps = f(RField::Steps) >= 0.5f;

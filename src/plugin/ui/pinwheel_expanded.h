@@ -127,6 +127,8 @@ public:
 	[[nodiscard]] visage::Bounds effectRowForTest(fx::pinwheel::Effect e) const { return effectRows_[static_cast<size_t>(e)]; }
 	/// THE COLOUR A ROUTING CHIP IS FRAMED IN: its rotor's.
 	[[nodiscard]] static uint32_t routeHue(int rotor);
+	/// THE CROWN's BLOCK, where its caption and frame are drawn.
+	[[nodiscard]] visage::Bounds crownForTest() const { return crownBlock_; }
 
 private:
 	/// ONE ROTOR's WIDGETS.
@@ -137,7 +139,7 @@ private:
 		std::unique_ptr<Knob> mass;
 		std::unique_ptr<Knob> drag;
 		std::unique_ptr<ValueBox> top;
-		std::unique_ptr<SwitchChip> track;
+		std::unique_ptr<ValueBox> track; ///< Off | Note | Pitch
 		std::unique_ptr<SwitchChip> drive;
 		std::unique_ptr<Knob> governor;
 		std::unique_ptr<ValueBox> petals;
@@ -181,6 +183,11 @@ private:
 	std::unique_ptr<PinwheelMeter> speedMeter_;
 	std::unique_ptr<SwitchChip> brake_;
 	std::unique_ptr<Knob> brakeTime_; ///< under the Brake: how hard it stops
+	// THE CROWN, under the Brake in the same column, in violet: its On, Ratio and Depth.
+	std::unique_ptr<SwitchChip> crownOn_;
+	std::unique_ptr<ValueBox> crownRatio_;
+	std::unique_ptr<Knob> crownDepth_;
+	visage::Bounds crownBlock_ {};
 	std::unique_ptr<TrigPad> trig_;
 	std::unique_ptr<SwitchChip> hits_;
 	std::unique_ptr<SwitchChip> notes_;

@@ -229,6 +229,48 @@ float PinwheelView::ringBrightness(int ring) const {
 	return r.on ? 0.35f + 0.65f * std::clamp(r.shape, 0.0f, 1.0f) : 0.0f;
 }
 
+uint32_t PinwheelView::crownColour() {
+	return tokens::kSpinCrown;
+}
+
+bool PinwheelView::crownDrawn() const {
+	return model_.live && model_.crown.on && model_.crown.hz > 0.0f && model_.crown.confidence > 0.0f;
+}
+
+int PinwheelView::crownPetals() const {
+	const int n = static_cast<int>(std::lround(model_.crown.hz / kCrownHzPerPetal));
+	return std::clamp(n, kCrownPetalsMin, kCrownPetalsMax);
+}
+
+float PinwheelView::crownBrightness() const {
+	return crownDrawn() ? std::clamp(model_.crown.confidence, 0.0f, 1.0f) : 0.0f;
+}
+
+float PinwheelView::crownInner() const {
+	return gaugeRadius() + 2.0f;
+}
+
+float PinwheelView::crownOuter() const {
+	return std::max(crownInner() + 1.0f, ringInner(0) - 1.0f);
+}
+
+void PinwheelView::drawCrown(visage::Canvas& canvas) const {
+	// A FINE VIOLET FRINGE round the gauge: many thin petals, turning with the crown, brighter the clearer the pitch.
+	if (!crownDrawn()) {
+		return;
+	}
+	const visage::Point c = centre();
+	const int n = crownPetals();
+	const float a = crownInner();
+	const float b = crownOuter();
+	const float turn = reducedMotion_ ? 0.0f : model_.crown.angle / static_cast<float>(n);
+	canvas.setColor(withAlpha(crownColour(), 0.25f + 0.75f * crownBrightness()));
+	for (int j = 0; j < n; ++j) {
+		const float t = kTwoPi * (turn + static_cast<float>(j) / static_cast<float>(n));
+		canvas.segment(c.x + a * std::cos(t), c.y + a * std::sin(t), c.x + b * std::cos(t), c.y + b * std::sin(t), 0.8f, true);
+	}
+}
+
 bool PinwheelView::scopeDrawn(int ring) const {
 	return model_.live && model_.rings[static_cast<size_t>(ring)].on;
 }
@@ -300,6 +342,10 @@ bool PinwheelView::refresh() {
 			return std::isfinite(v) ? v : 0.0f;
 		};
 		model_.live = true;
+		model_.crown.on = fieldOf(pw::Param::CrownOn) >= 0.5f;
+		model_.crown.angle = std::clamp(reading(static_cast<size_t>(pw::Reading::CrownAngle)), 0.0f, 1.0f);
+		model_.crown.hz = std::max(0.0f, reading(static_cast<size_t>(pw::Reading::PitchHz)));
+		model_.crown.confidence = std::clamp(reading(static_cast<size_t>(pw::Reading::PitchConfidence)), 0.0f, 1.0f);
 		model_.speed = std::clamp(reading(pw::rotorReading(0, pw::RotorReading::Speed)), 0.0f, static_cast<float>(pw::kMaxSpeed));
 		model_.target = std::clamp(reading(pw::rotorReading(0, pw::RotorReading::Target)), -1.0f, 64.0f);
 		model_.rung = static_cast<int>(std::lround(std::clamp(reading(pw::rotorReading(0, pw::RotorReading::Rung)), -1.0f, 5.0f)));
@@ -316,7 +362,7 @@ bool PinwheelView::refresh() {
 		}
 	}
 	const auto same = [](const Model& a, const Model& b) {
-		if (a.live != b.live || a.speed != b.speed || a.target != b.target || a.rung != b.rung || a.topHz != b.topHz
+		if (!(a.crown == b.crown) || a.live != b.live || a.speed != b.speed || a.target != b.target || a.rung != b.rung || a.topHz != b.topHz
 		    || a.secondsPerBeat != b.secondsPerBeat) {
 			return false;
 		}
@@ -499,6 +545,7 @@ void PinwheelView::draw(visage::Canvas& canvas) {
 	for (int k = 0; k < pw::kRotors; ++k) {
 		drawRing(canvas, k);
 	}
+	drawCrown(canvas);
 	drawGauge(canvas);
 	// THE HANDLES, last: modulation under and over each, as every plot handle draws it.
 	for (int k = 0; k < pw::kRotors; ++k) {

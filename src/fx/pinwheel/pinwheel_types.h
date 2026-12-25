@@ -81,6 +81,9 @@ enum class Param : int {
 	BrakeTime, ///< log2 s: how long the Brake takes to stop a rotor of the default Mass from its Top
 	Retrig,    ///< Off/On: a note snaps every rotor's angle back to its start (Phase), speeds untouched
 	Phase,     ///< 0..1 of a turn: where a retrigger lands, and an offset of the whole pattern
+	CrownOn,    ///< Off/On: the crown ring, an audio-rate spinner at the sound's own pitch
+	CrownRatio, ///< its turns per cycle of the pitch (kRatios)
+	CrownDepth, ///< 0..1: how deep its ring-modulation cuts
 	// ROTOR 1, the master: its On, then from Mass on (no Rotor, no Ratio).
 	R1On, R1Mass, R1Drag, R1Top, R1Track, R1Drive, R1Governor, R1Steps, R1Petals, R1Width, R1Edge,
 	R1SymZone, R1SymWidth, R1SymEdge, R1SymPhase, R1SymTwist,
@@ -236,6 +239,15 @@ inline constexpr const char* kTopGridNames[] = { "1/1", "1/2", "1/4", "1/8", "1/
 }
 /// KEYTRACK: with Track on, Top is the played note's pitch x Top / kTrackRefHz (middle C plays Top itself).
 inline constexpr double kTrackRefHz = 261.6255653005986;
+/// WHAT A ROTOR's TOP FOLLOWS: nothing, the played note, or the pitch the crown's ear hears in the sound.
+enum class Track : int { Off, Note, Pitch, kCount };
+inline constexpr const char* kTrackNames[] = { "Off", "Note", "Pitch" };
+/// THE CROWN: an audio-rate spinner at the heard pitch x Ratio. Its window is confidence x (1 - cos 2 pi turn) / 2, a
+/// smooth ring the clearer the pitch the deeper, and its effect a ring/AM: the sound x (1 - Crown Depth x overall x
+/// window). It sits after the five effects, self-contained (`CrownDoes`), so its effect can change on its own.
+[[nodiscard]] inline double crownWindowOf(double turn, double confidence) noexcept {
+	return std::clamp(confidence, 0.0, 1.0) * 0.5 * (1.0 - std::cos(6.283185307179586 * (turn - std::floor(turn))));
+}
 [[nodiscard]] inline double topHzOf(float rate, double secondsPerBeat, bool track, int key) noexcept {
 	const double hz = std::exp2(topRateOf(rate)) / std::max(1.0e-3, secondsPerBeat);
 	if (!track || key < 0) {
@@ -662,7 +674,7 @@ inline constexpr device::Traits kTraits {
 	.faceControls = 0,
 	.tags = kTags,
 	// THE FIVE OUTPUTS IN ONE ROW of equal cells, each printing its short name (1, 2, 3, Spin, Speed).
-	.outputGridColumns = 5,
+	.outputGridColumns = 6,
 };
 
 /// A ROTOR's OWN ROTOR CONTROLS (Mass .. Steps), its petals (Petals, Width, Edge) and its Symmetry. GATE is a gate for
@@ -685,9 +697,10 @@ inline constexpr device::Traits kTraits {
 	            "to 1/32, then on into Hz for an audio-rate buzz", .gateControl = GATE, .gateMask = MASK,          \
 	 .shortName = "Top"},                                                                                            \
 	{.key = "pinwheel_r" #N "_track", .name = "Pinwheel " #N " Track",                                               \
-	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,      \
+	 .min = 0.0, .max = 2.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kTrackNames,      \
 	 .modulatable = false, .offsetsMayLeaveRange = false,                                                            \
-	 .tooltip = "Rotor " #N "'s Top follows the note played into this lane: middle C plays Top itself",              \
+	 .tooltip = "Rotor " #N "'s Top follows a pitch: Note, the note played into this lane; Pitch, the pitch heard in " \
+	            "the sound (the crown's ear). Middle C plays Top itself",                                             \
 	 .gateControl = GATE, .gateMask = MASK, .shortName = "Track"},                                                   \
 	{.key = "pinwheel_r" #N "_drive", .name = "Pinwheel " #N " Drive",                                               \
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,      \
@@ -860,6 +873,21 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "Where a retrigger lands, 0 to 360 degrees of a turn — and, whether or not Retrig is on, how far the "
 	            "whole pattern is turned", .shortName = "Phase"},
+	{.key = "pinwheel_crown_on", .name = "Pinwheel Crown On",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
+	 .modulatable = false, .offsetsMayLeaveRange = false,
+	 .tooltip = "The crown: a ring of fine petals spinning at the sound's own pitch x Ratio, so the sound shimmers in "
+	            "step with its note — and fades when no clear pitch is heard", .shortName = "Crown"},
+	{.key = "pinwheel_crown_ratio", .name = "Pinwheel Crown Ratio",
+	 .min = 0.0, .max = static_cast<double>(kRatios.size()) - 1.0, .def = static_cast<double>(kRatioOne),
+	 .stepped = true, .unit = fx::ParamUnit::Choice, .names = kRatioNames, .modulatable = false,
+	 .offsetsMayLeaveRange = false,
+	 .tooltip = "The crown's turns for each cycle of the pitch heard: 1 at the note itself, 2 an octave up, 1/2 one down",
+	 .shortName = "Ratio"},
+	{.key = "pinwheel_crown_depth", .name = "Pinwheel Crown Depth",
+	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "How deep the crown's ring-modulation cuts — at the top a full ring, at 0 none", .shortName = "Depth"},
 	PINWHEEL_ON(1, 1.0),
 	PINWHEEL_ROTOR_BODY(1, -1, 0u, 4.0, 0.5, 0.2),
 	PINWHEEL_ON(2, 0.0),
@@ -1011,7 +1039,7 @@ struct RotorSettings {
 	float mass = static_cast<float>(kMassLog2Default);
 	float drag = 0.5f;
 	float topRate = static_cast<float>(kTopRateDefault);
-	bool track = false;
+	int track = 0; ///< `Track`: 0 Off, 1 the played note, 2 the sound's pitch
 	bool drive = false; ///< motored to its Top whatever the wind does
 	float governor = 0.0f;
 	bool steps = false;
@@ -1052,6 +1080,9 @@ struct Settings {
 	float brakeTime = static_cast<float>(kBrakeLog2Default);
 	bool retrig = false;
 	float phase = 0.0f;
+	bool crownOn = false;
+	int crownRatio = kRatioOne;
+	float crownDepth = 0.5f;
 	std::array<RotorSettings, kRotors> rotors { rotorDefaults(0), rotorDefaults(1), rotorDefaults(2) };
 	std::array<EffectSettings, kEffects> effects { effectDefaults(Effect::Repeat), effectDefaults(Effect::Crush),
 		                                           effectDefaults(Effect::Filter), effectDefaults(Effect::Gate),
@@ -1071,7 +1102,8 @@ struct Settings {
 
 /// WHETHER ANYTHING HEARS A NOTE: the Notes feed, Retrig, a rotor's Track, or the Filter's Key.
 [[nodiscard]] inline bool listensToNotes(const Settings& t) noexcept {
-	return t.feedNotes || t.retrig || t.rotors[0].track || t.rotors[1].track || t.rotors[2].track
+	const auto note = [&](int k) { return t.rotors[static_cast<size_t>(k)].track == static_cast<int>(Track::Note); };
+	return t.feedNotes || t.retrig || note(0) || note(1) || note(2)
 	       || t.effect(Effect::Filter).v[set::kKey] >= 0.5f;
 }
 
@@ -1095,14 +1127,17 @@ void setValueOf(State* state, Param param, float value);
 /// THE TURNING AS MODULATION, by index into `kOutputs`: each rotor's petal window (0..1, 1 at a petal's point); rotor
 /// 1's angle as a sine (-1..1, a cycle a turn) and its speed over its Top (0..1). Each hands the host every sample of its
 /// tick (`ModOps::renderWindow`).
-enum class Out : size_t { Rotor1, Rotor2, Rotor3, Spin, Speed, kCount };
+enum class Out : size_t { Rotor1, Rotor2, Rotor3, Crown, Spin, Speed, kCount };
 /// EACH ROTOR's COLOUR, the mock's --spin1..3 (a device file cannot read the UI's tokens: test_rack_editor holds these
 /// to `tokens::kSpin1..3`), worn by its output chip.
 inline constexpr std::array<uint32_t, kRotors> kRotorHues { 0xffE8483Fu, 0xffF2933Au, 0xff39FF6Eu };
+/// THE CROWN's COLOUR, the mock's --spin-crown (violet; `tokens::kSpinCrown`).
+inline constexpr uint32_t kCrownHue = 0xffA070FFu;
 inline constexpr device::SourceDesc kOutputs[] = {
 	{ .key = "pinwheel_rotor1", .name = "Pinwheel 1", .bipolar = false, .perVoice = false, .shortName = "1", .hue = kRotorHues[0] },
 	{ .key = "pinwheel_rotor2", .name = "Pinwheel 2", .bipolar = false, .perVoice = false, .shortName = "2", .hue = kRotorHues[1] },
 	{ .key = "pinwheel_rotor3", .name = "Pinwheel 3", .bipolar = false, .perVoice = false, .shortName = "3", .hue = kRotorHues[2] },
+	{ .key = "pinwheel_crown", .name = "Pinwheel Crown", .bipolar = false, .perVoice = false, .shortName = "Crown", .hue = kCrownHue },
 	{ .key = "pinwheel_spin", .name = "Pinwheel Spin", .bipolar = true, .perVoice = false, .shortName = "Spin" },
 	{ .key = "pinwheel_speed", .name = "Pinwheel Speed", .bipolar = false, .perVoice = false, .shortName = "Speed" },
 };
@@ -1124,6 +1159,10 @@ enum class Reading : size_t {
 	GustSeq,
 	SecondsPerBeat,
 	HaveTempo,
+	PitchHz,         ///< the crown's ear: the pitch last heard clearly (0 none yet)
+	PitchConfidence, ///< 0..1, smoothed: how clear it is now
+	CrownAngle,      ///< the crown's turn, 0..1
+	CrownWindow,     ///< the crown's window now
 	Rotors,
 	Scope = Rotors + kRotors * kRotorReadings, ///< then each rotor's kScopePoints points (`scopeReading`)
 	kCount = Scope + kRotors * kScopePoints,

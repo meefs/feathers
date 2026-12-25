@@ -93,7 +93,16 @@ public:
 		std::array<fx::pinwheel::Petal, fx::pinwheel::kPetalsMax> petal {}; ///< each petal's centre, width, Edge
 		std::array<float, fx::pinwheel::kScopePoints> scope {};              ///< its window over the last bar, oldest first
 	};
+	/// THE CROWN, read from the readings: on, its turn, the pitch heard and how clear it is.
+	struct Crown {
+		bool on = false;
+		float angle = 0.0f;
+		float hz = 0.0f;
+		float confidence = 0.0f;
+		friend bool operator==(const Crown&, const Crown&) = default;
+	};
 	struct Model {
+		Crown crown {};
 		bool live = false;
 		float speed = 0.0f;
 		float target = -1.0f;
@@ -136,6 +145,18 @@ public:
 	/// across the flower, oldest first, high while a petal acts.
 	[[nodiscard]] bool scopeDrawn(int ring) const;
 	[[nodiscard]] visage::Point scopePoint(int ring, size_t i) const;
+	/// THE CROWN's FRINGE: drawn while it is on and something is heard; its petals as dense as the pitch is high
+	/// (pitch / kCrownHzPerPetal, kCrownPetalsMin .. kCrownPetalsMax), as bright as the pitch is clear; between the gauge
+	/// and rotor 1's ring.
+	[[nodiscard]] bool crownDrawn() const;
+	[[nodiscard]] int crownPetals() const;
+	[[nodiscard]] float crownBrightness() const;
+	[[nodiscard]] float crownInner() const;
+	[[nodiscard]] float crownOuter() const;
+	static constexpr float kCrownHzPerPetal = 10.0f;
+	static constexpr int kCrownPetalsMin = 12;
+	static constexpr int kCrownPetalsMax = 96;
+	[[nodiscard]] static uint32_t crownColour();
 	[[nodiscard]] double rungSpeed(int r) const;
 	[[nodiscard]] bool laddered() const { return model_.live && model_.rung >= 0; }
 	[[nodiscard]] static uint32_t ringColour(int ring);
@@ -145,6 +166,7 @@ private:
 	void drawScope(visage::Canvas& canvas) const;
 	void drawRing(visage::Canvas& canvas, int ring) const;
 	void drawGauge(visage::Canvas& canvas) const;
+	void drawCrown(visage::Canvas& canvas) const;
 
 	const backplane::DeviceHost& host_;
 	DeviceInstanceId device_;

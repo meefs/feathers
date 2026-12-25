@@ -60,7 +60,8 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
       coast time from Top to a stop at this rotor's Mass.
     - Top, with Track beside it: the fastest the rotor turns, as a grid value: a turn every 1/1, 1/2, 1/4, 1/8, 1/16
       or 1/32 of the song's grid. Past 1/32 it runs on into Hz, for an audio-rate buzz. With no tempo it reads in Hz.
-      With Track on, Top follows the note played.
+      Track sets what Top follows: Off; Note, the note played into the lane; or Pitch, the pitch the crown's ear
+      hears in the sound, so a rotor can follow a sung or played line. Middle C plays Top itself.
     - Drive, by Top: a chip. While it is on, the rotor is motored to its Top whatever the wind does. It still spins up
       and coasts over its Mass and Drag. Under Governor and Steps it holds Top's own rung, phase-locked to the grid.
       Brake still wins.
@@ -119,9 +120,16 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
 - **The pinwheel's own sound**:
   - Air: a breath of noise on each petal's leading edge, on every rotor that is on. It is as loud as the sound's wind;
     a breeze alone makes none, so the rotors fall silent with the sound.
+- **The Crown** (violet, under the Brake): an audio-rate centre spinner at the pitch heard in the sound x Ratio.
+  - On: its chip. Off, it does nothing, and the ear does not listen unless a rotor tracks Pitch.
+  - Ratio: 1/4 to 4 turns for each cycle of the pitch; 1 at the note itself, 2 an octave up.
+  - Depth: how deep its ring cuts the sound, a note-locked shimmer. Ratio and Depth grey while it is off.
+  - The ear is a pitch follower on the input with a confidence. With no clear pitch the crown fades out rather than
+    jumping, and the pitch holds where it last was clear.
 - **Modulation out**: published every sample of each tick (`ModOps::renderWindow`), so a route to a control another
   device reads per sample follows the petals' own edges:
   - Rotor 1, 2, 3: each rotor's petal window, 0 to 1 (1 while a petal acts), in the rotors' colours.
+  - Crown: the crown ring's window, 0 to 1, in violet.
   - Spin: rotor 1's angle, -1 to 1, a cycle a turn.
   - Speed: how fast rotor 1 turns, 0 to 1 of Top.
 - **What only shapes the result**:
@@ -134,6 +142,8 @@ of petals at its own radius, rotor 1 innermost, turning at its own real speed. E
 (`petalOutlineOf`, the very curve that cuts the sound) at its own centre, width and edge from Symmetry. A petal's
 outline is a stroke whose weight is its rotor's Mass: a band between two copies of the outline offset in width, tapering
 to 1 px at the tip and at both base corners. It brightens while it acts. A ring that is off is a faint dotted circle.
+The crown is a fine violet fringe of many thin petals round the centre gauge, as dense as the pitch is high and as bright
+as it is clear, drawn only while the crown is on and something is heard.
 Behind the petals, faint, a scope draws each rotor's window over the last bar in its colour (from the readings: a
 fixed, peak-decimated history); a rotor that is off draws no trace. The centre is rotor 1's speed gauge: an arc, the
 needle its speed, Top at the arc's end, the Governor's target a diamond, and with Steps the ladder's rungs as ticks,
@@ -159,7 +169,8 @@ armable and routable).
 7. For a steady chop on any sound, even a sustained or quiet one, turn on **Drive**: the rotor is motored to its Top,
    and with Governor and Steps it holds Top's rung on the grid. Low **Mass** and high **Drag** make a rotor close to an
    LFO whose rate follows your playing; with Drive, a plain LFO at Top, synced under Steps.
-8. Turn **Top** up for an audio-rate buzz. With **Track** on, the buzz follows the note you play.
+8. Turn **Top** up for an audio-rate buzz. With **Track** at Note, the buzz follows the note you play; at Pitch, the
+   pitch you sing or play into it. Turn on the **Crown** for a shimmer locked to the note itself.
 9. Press **Brake** for a stop on cue — **Stop** short for a dead halt, long for a tape-stop wind-down — and add
    **Air** for the breath of the petals.
 
@@ -201,6 +212,15 @@ armable and routable).
   crossfaded over 3 ms: the old pattern runs on at the same rate beneath the new and fades out, in the windows (and so
   in every effect, Repeat's slices included) and in Spin, so no edge steps. The governor still pulls the turns back to
   the song's grid over its time. Doppler's delay follows the new angle at once.
+- **The crown's ear** is the YIN difference function over a copy of the sound lowpassed and decimated to about
+  12 kHz. Every 128 decimated samples, over the last 512, it takes d'(tau), the cumulative-mean-normalised difference,
+  for tau from rate / 1 kHz to rate / 50 Hz. The first dip under 0.2, followed to its minimum and refined by a parabola,
+  is the period. Its confidence is 1 - d' there while clear (and the sound above -80 dBFS RMS), otherwise 0, smoothed
+  over 30 ms. All of it is in fixed arrays.
+- **The crown** turns at min(pitch x Ratio, 0.45 x the rate), ahead in the rotors' ring, so its published window is the
+  one that cut the sound. Its window is confidence x (1 - cos 2 pi turn) / 2, and it acts after the five effects as
+  the sound x (1 - Crown Depth x overall x window). It is self-contained (`crownWindowOf`) so its effect can change on
+  its own.
 - **The effects' further settings**, each neutral at its default:
   - Repeat: repeat k is (1 - Decay)^k as loud. With Pitch p or Rev, each loop reads the slice at 2^(p / 12) samples a
     sample, linearly interpolated (backwards with Rev), lasting slice / rate, and fades in and out over the seam.

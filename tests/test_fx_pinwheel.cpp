@@ -1150,6 +1150,162 @@ TEST_CASE("Pinwheel's retrigger is crossfaded: the gated output never steps by m
 	CHECK(withNote > natural); // the retrigger did move the pattern
 }
 
+namespace {
+
+/// A SAW AT `hz`, amplitude 0.5 — harmonics to tempt an octave error.
+double sawAt(double hz, int n) {
+	const double t = hz * n / kSampleRate;
+	return 0.5 * (2.0 * (t - std::floor(t)) - 1.0);
+}
+
+} // namespace
+
+TEST_CASE("Pinwheel's crown ear hears known pitches to within a few cents, with high confidence: saws and a sine") {
+	for (const double hz : { 82.41, 110.0, 220.0, 440.0, 659.25, 880.0 }) {
+		CAPTURE(hz);
+		pw::PitchFollower ear;
+		ear.prepare(kSampleRate);
+		for (int n = 0; n < 24000; ++n) {
+			ear.push(sawAt(hz, n));
+		}
+		CHECK(ear.hz() == doctest::Approx(hz).epsilon(0.003)); // ~5 cents
+		CHECK(ear.confidence() > 0.8);
+	}
+	pw::PitchFollower ear;
+	ear.prepare(kSampleRate);
+	for (int n = 0; n < 24000; ++n) {
+		ear.push(0.3 * std::sin(2.0 * kPi * 300.0 * n / kSampleRate));
+	}
+	CHECK(ear.hz() == doctest::Approx(300.0).epsilon(0.003));
+	CHECK(ear.confidence() > 0.9);
+}
+
+TEST_CASE("Pinwheel's crown ear fades on noise and on silence, holding its last clear pitch, rather than jumping") {
+	pw::PitchFollower ear;
+	ear.prepare(kSampleRate);
+	for (int n = 0; n < 24000; ++n) {
+		ear.push(sawAt(220.0, n));
+	}
+	REQUIRE(ear.confidence() > 0.8);
+	uint32_t x = 12345u;
+	const auto noise = [&] {
+		x = x * 1664525u + 1013904223u;
+		return (static_cast<double>(x >> 8) / 16777216.0 * 2.0 - 1.0) * 0.5;
+	};
+	// THE EAR's WINDOW (its 512 decimated samples and longest lag, ~63 ms) still holds the saw at first: let it pass.
+	for (int n = 0; n < 4800; ++n) {
+		ear.push(noise());
+	}
+	const double held = ear.hz();
+	double was = ear.confidence();
+	bool fell = true;
+	for (int n = 0; n < 14400; ++n) { // 0.3 s more of white noise
+		ear.push(noise());
+		if (n % 512 == 0) {
+			fell = fell && ear.confidence() <= was + 1.0e-12; // never rising on noise
+			was = ear.confidence();
+		}
+	}
+	CHECK(fell);
+	CHECK(ear.confidence() < 0.05);
+	CHECK(ear.rawConfidenceForTest() == 0.0);
+	CHECK(ear.hz() == held); // held, not jumped
+	// SILENCE: nothing heard at all.
+	pw::PitchFollower quiet;
+	quiet.prepare(kSampleRate);
+	for (int n = 0; n < 24000; ++n) {
+		quiet.push(0.0);
+	}
+	CHECK(quiet.confidence() == 0.0);
+	CHECK(quiet.hz() == 0.0);
+}
+
+TEST_CASE("Pinwheel's crown turns at the heard pitch x Ratio and rings the sound by 1 - Depth x its window; the Crown output is that window") {
+	pw::Settings s = base();
+	only(s, pw::Effect::Gate, 0.0f); // nothing else acts
+	s.crownOn = true;
+	s.crownRatio = 4; // 2: an octave up
+	s.crownDepth = 0.5f;
+	auto e = made(s);
+	double worstRing = 0.0;
+	double worstOut = 0.0;
+	int minima = 0;
+	std::array<float, kTick> w {};
+	std::vector<float> windows;
+	for (int b = 0; b < 48000 / kTick; ++b) {
+		e->tick();
+		REQUIRE(e->renderWindow(static_cast<size_t>(pw::Out::Crown), w.data()));
+		for (int i = 0; i < kTick; ++i) {
+			const int n = b * kTick + i;
+			const float in = static_cast<float>(sawAt(220.0, n));
+			float l = in;
+			float r = in;
+			e->processStereo(&l, &r, 1);
+			worstOut = std::max(worstOut, std::fabs(static_cast<double>(w[static_cast<size_t>(i)]) - e->lastCrownForTest()));
+			worstRing = std::max(worstRing, std::fabs(static_cast<double>(l) - static_cast<double>(in) * (1.0 - 0.5 * e->lastCrownForTest())));
+			if (n >= 24000) {
+				windows.push_back(w[static_cast<size_t>(i)]);
+			}
+		}
+	}
+	CHECK(worstOut == 0.0);
+	CHECK(worstRing < 1e-6);
+	CHECK(e->crownHzForTest() == doctest::Approx(440.0).epsilon(0.003));
+	// THE WINDOW, RESTATED: confidence x (1 - cos 2 pi turn) / 2 — on a sound with noise in it, so the confidence is
+	// well under 1 and a window that ignored it would show.
+	pw::Settings n = s;
+	auto g = made(n);
+	uint32_t x = 99u;
+	double worstWindow = 0.0;
+	double lowest = 1.0;
+	for (int i = 0; i < 48000; ++i) {
+		x = x * 1664525u + 1013904223u;
+		const float in = static_cast<float>(sawAt(220.0, i) + 0.25 * (static_cast<double>(x >> 8) / 16777216.0 * 2.0 - 1.0));
+		float l = in;
+		float r = in;
+		if (i % kTick == 0) {
+			g->tick();
+		}
+		g->processStereo(&l, &r, 1);
+		const double c = static_cast<double>(static_cast<float>(g->lastCrownConfidenceForTest()));
+		const double want = c * 0.5 * (1.0 - std::cos(2.0 * kPi * g->lastCrownAngleForTest()));
+		worstWindow = std::max(worstWindow, std::fabs(g->lastCrownForTest() - want));
+		if (i > 24000 && c > 0.0) {
+			lowest = std::min(lowest, c);
+		}
+	}
+	CHECK(worstWindow < 1e-6);
+	CHECK(lowest < 0.95); // the noise does make it doubt
+	// THE RING's RATE, counted: its window's troughs over the last half second, 440 a second.
+	for (size_t i = 1; i + 1 < windows.size(); ++i) {
+		minima += windows[i] < windows[i - 1] && windows[i] <= windows[i + 1] ? 1 : 0;
+	}
+	CHECK(std::abs(minima - 220) <= 3);
+	CHECK(*std::max_element(windows.begin(), windows.end()) > 0.8f); // a clear pitch: a deep ring
+}
+
+TEST_CASE("Pinwheel's Track Pitch moves a rotor's Top with the pitch heard in the sound: Top x pitch / middle C") {
+	pw::Settings s = base();
+	rot(s, 0).track = static_cast<int>(pw::Track::Pitch);
+	auto e = made(s);
+	Capture cap;
+	e->setReadingsSink(device::ReadingsSink { &cap, &Capture::publish });
+	std::vector<float> l(24000), r(24000);
+	for (int n = 0; n < 24000; ++n) {
+		l[static_cast<size_t>(n)] = r[static_cast<size_t>(n)] = static_cast<float>(sawAt(220.0, n));
+	}
+	runTicked(*e, l, r);
+	REQUIRE(cap.values.size() == static_cast<size_t>(pw::Reading::kCount));
+	CHECK(cap.values[static_cast<size_t>(pw::Reading::PitchHz)] == doctest::Approx(220.0).epsilon(0.003));
+	CHECK(cap.values[pw::rotorReading(0, pw::RotorReading::TopHz)] == doctest::Approx(2.0 * 220.0 / pw::kTrackRefHz).epsilon(0.004));
+	// THE EAR SLEEPS WHILE NOTHING HEARS IT: no crown, no Pitch track.
+	pw::Settings q = base();
+	auto f = made(q);
+	std::vector<float> l2 = l, r2 = r;
+	runTicked(*f, l2, r2);
+	CHECK(f->earForTest().hz() == 0.0);
+}
+
 TEST_CASE("Pinwheel's Repeat Decay, Pitch and Reverse: each repeat (1 - Decay)^k as loud, read at 2^(Pitch / 12) a sample, backwards with Reverse") {
 	const int slice = 1000;
 	const int seam = static_cast<int>(std::lround(pw::kRepeatSeamSeconds * kSampleRate));
@@ -1882,8 +2038,9 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		{ 4, "pinwheel_rate" }, { 5, "pinwheel_poisson" }, { 6, "pinwheel_trig" }, { 7, "pinwheel_wind" },
 		{ 8, "pinwheel_gust" }, { 9, "pinwheel_breeze" }, { 10, "pinwheel_depth" }, { 11, "pinwheel_brake" },
 		{ 12, "pinwheel_brake_time" }, { 13, "pinwheel_retrig" }, { 14, "pinwheel_phase" },
+		{ 15, "pinwheel_crown_on" }, { 16, "pinwheel_crown_ratio" }, { 17, "pinwheel_crown_depth" },
 	};
-	int at = 15;
+	int at = 18;
 	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "edge",
 		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_twist" };
 	for (int k = 0; k < 3; ++k) {
@@ -1940,6 +2097,10 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 	st.settings.brakeTime = -1.5f;
 	st.settings.retrig = true;
 	st.settings.phase = 0.6f;
+	st.settings.crownOn = true;
+	st.settings.crownRatio = 5;
+	st.settings.crownDepth = 0.25f;
+	st.settings.rotors[1].track = 2;
 	st.settings.rotors[2].on = true;
 	st.settings.rotors[2].clutch = 0.3f;
 	st.settings.rotors[2].mass = 1.5f;

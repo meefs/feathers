@@ -10834,3 +10834,91 @@ TEST_CASE("Pinwheel grouped into a Chain draws as it does in the lane: no veil, 
 	CHECK_FALSE(card->deviceHost()->containersEnabled());
 	CHECK(card->disabledVeilForTest().isVisible());
 }
+
+TEST_CASE("Pinwheel's crown is violet, the mock's --spin-crown: its fringe, its output chip and its block in the window") {
+	namespace pw = fx::pinwheel;
+	CHECK(ui::PinwheelView::crownColour() == feathers::tokens::kSpinCrown);
+	CHECK(pw::kCrownHue == feathers::tokens::kSpinCrown);
+	const size_t crown = static_cast<size_t>(pw::Out::Crown);
+	CHECK(pw::kOutputs[crown].hue == feathers::tokens::kSpinCrown);
+	ui::ModState mod;
+	ui::SourceArm arm(mod, backplane::Source::output(DeviceInstanceId { 1 }, crown), pw::kOutputs[crown].name);
+	ui::dressOutputChip(arm, &pw::kDescriptor, crown, pw::kOutputs[crown].name);
+	CHECK(arm.hue() == feathers::tokens::kSpinCrown);
+}
+
+TEST_CASE("Pinwheel's crown fringe: as dense as the pitch is high, as bright as it is clear, between the gauge and rotor 1; none while off or unheard") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	PinwheelPicture pic(f, id);
+	ui::PinwheelView& view = *pic.view;
+	pic.host.set(pw::Reading::PitchHz, 440.0f);
+	pic.host.set(pw::Reading::PitchConfidence, 0.7f);
+	pic.host.set(pw::Reading::CrownAngle, 0.3f);
+	(void)view.refresh();
+	CHECK_FALSE(view.crownDrawn()); // the crown is off
+	CHECK(view.crownBrightness() == 0.0f);
+	pinwheelSet(f, id, pw::Param::CrownOn, 1.0f);
+	(void)view.refresh();
+	REQUIRE(view.crownDrawn());
+	CHECK(view.crownPetals() == 44); // 440 Hz / 10
+	CHECK(view.crownBrightness() == doctest::Approx(0.7f));
+	CHECK(view.crownInner() > view.gaugeRadius());
+	CHECK(view.crownOuter() <= view.ringInner(0));
+	CHECK(view.crownOuter() > view.crownInner());
+	pic.host.set(pw::Reading::PitchHz, 80.0f);
+	pic.host.set(pw::Reading::PitchConfidence, 0.2f);
+	(void)view.refresh();
+	CHECK(view.crownPetals() == ui::PinwheelView::kCrownPetalsMin); // 8 clamped up
+	CHECK(view.crownBrightness() == doctest::Approx(0.2f));
+	pic.host.set(pw::Reading::PitchHz, 3000.0f);
+	(void)view.refresh();
+	CHECK(view.crownPetals() == ui::PinwheelView::kCrownPetalsMax);
+	pic.host.set(pw::Reading::PitchConfidence, 0.0f);
+	(void)view.refresh();
+	CHECK_FALSE(view.crownDrawn()); // nothing clear: faded out
+}
+
+TEST_CASE("Pinwheel's window seats the crown under the Brake, beside the Depth fader; its Ratio and Depth grey while it is off; each rotor's Track a three-way box") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	const visage::Frame* depth = window->depthFaderForTest();
+	const visage::Frame* brake = window->widgetForTest(pw::Param::Brake);
+	const visage::Frame* stop = window->widgetForTest(pw::Param::BrakeTime);
+	const visage::Bounds block = window->crownForTest();
+	CHECK(block.x() >= depth->x() + depth->width());
+	CHECK(block.y() >= stop->y() + stop->height());
+	CHECK(block.y() + block.height() <= window->viewForTest()->y() + window->viewForTest()->height());
+	for (const pw::Param p : { pw::Param::CrownOn, pw::Param::CrownRatio, pw::Param::CrownDepth }) {
+		CAPTURE(pw::kParamDescs[static_cast<size_t>(p)].name);
+		const visage::Frame* w = window->widgetForTest(p);
+		REQUIRE(w != nullptr);
+		CHECK(w->x() >= block.x());
+		CHECK(w->x() + w->width() <= block.x() + block.width() + 0.01f);
+		CHECK(w->y() >= block.y());
+		CHECK(w->y() + w->height() <= block.y() + block.height() + 0.01f);
+	}
+	CHECK(brake->x() >= depth->x() + depth->width());
+	CHECK(dynamic_cast<const ui::SwitchChip*>(window->widgetForTest(pw::Param::CrownOn)) != nullptr);
+	CHECK_FALSE(pinwheelHeard(window->widgetForTest(pw::Param::CrownRatio)));
+	CHECK_FALSE(pinwheelHeard(window->widgetForTest(pw::Param::CrownDepth)));
+	CHECK(pinwheelHeard(window->widgetForTest(pw::Param::CrownOn)));
+	pinwheelSet(f, id, pw::Param::CrownOn, 1.0f);
+	(void)window->updateContent();
+	CHECK(pinwheelHeard(window->widgetForTest(pw::Param::CrownRatio)));
+	CHECK(pinwheelHeard(window->widgetForTest(pw::Param::CrownDepth)));
+	for (int k = 0; k < pw::kRotors; ++k) {
+		auto* track = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::rotorParam(k, pw::RField::Track)));
+		REQUIRE(track != nullptr);
+		CHECK(pw::kParamDescs[static_cast<size_t>(pw::rotorParam(k, pw::RField::Track))].names.size() == 3u);
+	}
+	ui::DeviceControl track(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::rotorParam(0, pw::RField::Track)), nullptr, nullptr);
+	CHECK(track.textAt(2.0) == "Pitch");
+	CHECK(window->minimumSize().y <= 600.0f);
+}

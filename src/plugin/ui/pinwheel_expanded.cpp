@@ -92,6 +92,9 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	brake_->setPresentation(SwitchChip::Presentation::Pad);
 	brake_->setFaceDiameter(kKnobDiameter);
 	brakeTime_ = knob(pw::Param::BrakeTime, "Stop");
+	crownOn_ = chip(pw::Param::CrownOn, "Crown");
+	crownRatio_ = box(pw::Param::CrownRatio, "Ratio");
+	crownDepth_ = knob(pw::Param::CrownDepth, "Depth");
 	trig_ = std::make_unique<TrigPad>(control(pw::Param::Trig),
 	                                  [&host, id](uint32_t& fires) { return pinwheelGustFires(host, id, fires); });
 	hits_ = chip(pw::Param::FeedHits, "Hits");
@@ -164,7 +167,8 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 			const DeviceControl* adapter = &control(f(pw::RField::Top));
 			g.top->setReadoutFormatter([adapter](double at) { return adapter->textAt(at); });
 		}
-		g.track = chip(f(pw::RField::Track), "Track");
+		g.track = box(f(pw::RField::Track), "Track");
+		g.track->setCompact(true);
 		g.drive = chip(f(pw::RField::Drive), "Drive");
 		g.governor = knob(f(pw::RField::Governor), "");
 		g.petals = box(f(pw::RField::Petals), "Petals");
@@ -183,7 +187,8 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	}
 	dub_ = NameChip::attach(*mix_, control(pw::Param::Dub), "Mix");
 	for (visage::Frame* fr : std::initializer_list<visage::Frame*> {
-	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), brakeTime_.get(), trig_.get(),
+	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), brakeTime_.get(),
+	         crownOn_.get(), crownRatio_.get(), crownDepth_.get(), trig_.get(),
 	         hits_.get(), notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), retrig_.get(), phase_.get(),
 	         doppler_.get(), air_.get(),
 	         seed_.get(), rate_.get(), hpWet_.get(), subThru_.get(), mix_.get() }) {
@@ -213,7 +218,8 @@ int PinwheelExpanded::stateKey() const {
 }
 
 void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
-	for (Knob* k : { gust_.get(), breeze_.get(), phase_.get(), doppler_.get(), air_.get(), mix_.get(), brakeTime_.get() }) {
+	for (Knob* k : { gust_.get(), breeze_.get(), phase_.get(), doppler_.get(), air_.get(), mix_.get(), brakeTime_.get(),
+	                 crownDepth_.get() }) {
 		k->setModulation(mod, history);
 	}
 	for (EffectRow& row : effects_) {
@@ -316,10 +322,21 @@ void PinwheelExpanded::layOut() {
 		x += PinwheelMeter::kWidth + kFaderGap;
 		depthFader_->setBounds(x, y0, kFaderWidth, kFlower);
 		x += kFaderWidth + kFaderGap;
-		// THE BRAKE, BY THE DEPTH FADER, its Stop (Brake Time) under it, the pair centred on the flower's middle.
-		const float pair = 2.0f * kCellHeight + kStackGap;
-		brake_->setBounds(x, y0 + 0.5f * (kFlower - pair), kBrakeWidth, kCellHeight);
-		brakeTime_->setBounds(x + 0.5f * (kBrakeWidth - kCell), y0 + 0.5f * (kFlower - pair) + kCellHeight + kStackGap, kCell, kCellHeight);
+		// THE BRAKE, BY THE DEPTH FADER, its Stop (Brake Time) under it; then THE CROWN in violet: caption, On, Ratio, Depth.
+		const float crown = kLabelHeight + SwitchChip::kHeight + ValueBox::kHeight + kCellHeight + 3.0f * kStackGap + 6.0f;
+		const float column = 2.0f * kCellHeight + kStackGap + kRowGap + crown;
+		float cy = y0 + 0.5f * (kFlower - column);
+		brake_->setBounds(x, cy, kBrakeWidth, kCellHeight);
+		cy += kCellHeight + kStackGap;
+		brakeTime_->setBounds(x + 0.5f * (kBrakeWidth - kCell), cy, kCell, kCellHeight);
+		cy += kCellHeight + kRowGap;
+		crownBlock_ = { x - 2.0f, cy - 2.0f, kBrakeWidth + 4.0f, crown + 2.0f };
+		cy += kLabelHeight + kStackGap;
+		crownOn_->setBounds(x + 2.0f, cy, kBrakeWidth - 4.0f, SwitchChip::kHeight);
+		cy += SwitchChip::kHeight + kStackGap;
+		crownRatio_->setBounds(x + 2.0f, cy, kBrakeWidth - 4.0f, ValueBox::kHeight);
+		cy += ValueBox::kHeight + kStackGap;
+		crownDepth_->setBounds(x + 0.5f * (kBrakeWidth - kCell), cy, kCell, kCellHeight);
 	}
 
 	// THE ROTORS' GROUPS, side by side. Row a its law: Clutch (2, 3), Mass, Drag, Top over Track, Drive, Governor·Steps;
@@ -401,6 +418,10 @@ void PinwheelExpanded::layOut() {
 void PinwheelExpanded::refreshGreys() {
 	// GREYED, each because a control on this face would wake it.
 	rate_->setEnabled(pinwheelClockHeard(host_, device_));
+	// THE CROWN's RATIO AND DEPTH, heard while it is on (its On chip beside them wakes them).
+	const bool crown = host_.fieldAt(device_, static_cast<size_t>(pw::Param::CrownOn)) >= 0.5f;
+	crownRatio_->setEnabled(crown);
+	crownDepth_->setActive(crown);
 	const bool filtering = host_.fieldAt(device_, static_cast<size_t>(pw::Param::HpWet)) > static_cast<float>(fx::kWetHighpassLog2Min);
 	subThru_->setEnabled(filtering && host_.fieldAt(device_, static_cast<size_t>(pw::Param::Mix)) > 0.0f);
 	hpWet_->setReadout(control(pw::Param::HpWet).text());
@@ -499,6 +520,16 @@ void PinwheelExpanded::draw(visage::Canvas& canvas) {
 		canvas.setColor(withAlpha(hue, on ? 0.95f : 0.45f));
 		canvas.roundedRectangleBorder(c.x() - 1.0f, c.y() - 1.0f, c.width() + 2.0f, c.height() + 2.0f, 3.0f, 1.0f);
 	}
+	// THE CROWN's BLOCK, framed and captioned in violet.
+	{
+		const bool on = host_.fieldAt(device_, static_cast<size_t>(pw::Param::CrownOn)) >= 0.5f;
+		const uint32_t hue = PinwheelView::crownColour();
+		canvas.setColor(withAlpha(hue, on ? 0.6f : 0.25f));
+		canvas.roundedRectangleBorder(crownBlock_.x(), crownBlock_.y(), crownBlock_.width(), crownBlock_.height(), 4.0f, 1.0f);
+		canvas.setColor(withAlpha(hue, on ? 1.0f : 0.5f));
+		canvas.text("CROWN", label, visage::Font::kLeft, crownBlock_.x() + 4.0f, crownBlock_.y() + 2.0f, crownBlock_.width() - 8.0f,
+		            kLabelHeight);
+	}
 	canvas.setColor(withAlpha(kLine, plot::kCoarseAlpha));
 	canvas.segment(kPad, stripY_, width() - kPad, stripY_, plot::kLineWidth, true);
 	canvas.setColor(kMuted);
@@ -523,6 +554,9 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 	case pw::Param::Depth: return depthFader_.get();
 	case pw::Param::Brake: return brake_.get();
 	case pw::Param::BrakeTime: return brakeTime_.get();
+	case pw::Param::CrownOn: return crownOn_.get();
+	case pw::Param::CrownRatio: return crownRatio_.get();
+	case pw::Param::CrownDepth: return crownDepth_.get();
 	case pw::Param::Doppler: return doppler_.get();
 	case pw::Param::Air: return air_.get();
 	case pw::Param::HpWet: return hpWet_.get();

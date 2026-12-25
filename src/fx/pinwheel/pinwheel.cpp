@@ -313,6 +313,7 @@ void Pinwheel::prepare(double sampleRate) noexcept {
 	slowStep_ = stepFor(kOnsetSlowSeconds, sampleRate_);
 	slowFall_ = stepFor(kOnsetSlowFallSeconds, sampleRate_);
 	fadeLength_ = std::max(1, static_cast<int>(std::lround(kRetrigFadeSeconds * sampleRate_)));
+	ear_.prepare(sampleRate_);
 	minHitSamples_ = static_cast<uint64_t>(std::max(1L, std::lround(kMinHitSeconds * sampleRate_)));
 	quietLimit_ = static_cast<uint64_t>(std::lround(kQuietSeconds * sampleRate_));
 	poisson_.setSampleRate(sampleRate_);
@@ -322,6 +323,10 @@ void Pinwheel::prepare(double sampleRate) noexcept {
 
 void Pinwheel::reset() noexcept {
 	rotors_ = {};
+	ear_.reset();
+	crownTheta_ = 0.0;
+	crownHz_ = 0.0;
+	lastCrown_ = 0.0;
 	pendingRetrig_ = false;
 	fadeLeft_ = 0;
 	fadeTheta_ = {};
@@ -434,7 +439,25 @@ void Pinwheel::kick() noexcept {
 
 Pinwheel::RotorLaw Pinwheel::lawOf(int k) const noexcept {
 	const RotorSettings& r = target_.rotors[static_cast<size_t>(k)];
-	return { massOf(r.mass), dragOf(r.drag), topHzOf(r.topRate, secondsPerBeat(), r.track, key_) };
+	double top = topHzOf(r.topRate, secondsPerBeat(), r.track == static_cast<int>(Track::Note), key_);
+	// TRACKING THE SOUND's PITCH: Top x the pitch last heard clearly over middle C (held while none is clear).
+	if (r.track == static_cast<int>(Track::Pitch) && ear_.hz() > 0.0) {
+		top = std::min(top * ear_.hz() / kTrackRefHz, 4000.0);
+	}
+	return { massOf(r.mass), dragOf(r.drag), top };
+}
+
+bool Pinwheel::earNeeded() const noexcept {
+	// THE EAR LISTENS ONLY WHILE SOMETHING HEARS IT: the crown, or a rotor tracking the sound's pitch.
+	if (target_.crownOn) {
+		return true;
+	}
+	for (const RotorSettings& r : target_.rotors) {
+		if (r.track == static_cast<int>(Track::Pitch)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void Pinwheel::stepRotor(RotorState& r, const RotorSettings& rs, const RotorLaw& law, double drive, double kick,
@@ -594,6 +617,20 @@ void Pinwheel::advance(int n) noexcept {
 		a.spin = static_cast<float>(spin);
 		a.speed = static_cast<float>(rotors_[0].s);
 		a.turn = static_cast<float>(spinTurn);
+		// THE CROWN: an audio-rate spinner at the heard pitch x Ratio, its window as deep as the pitch is clear.
+		if (target_.crownOn && ear_.hz() > 0.0) {
+			crownHz_ = std::min(ear_.hz() * ratioOf(target_.crownRatio), 0.45 * sampleRate_);
+			crownTheta_ += crownHz_ / sampleRate_;
+			crownTheta_ -= std::floor(crownTheta_);
+			a.crown = static_cast<float>(crownWindowOf(crownTheta_, ear_.confidence()));
+			a.crownConfidence = static_cast<float>(ear_.confidence());
+		}
+		else {
+			crownHz_ = 0.0;
+			a.crown = 0.0f;
+			a.crownConfidence = 0.0f;
+		}
+		a.crownAngle = static_cast<float>(crownTheta_);
 		beatsHead_ += bps;
 		++pending_;
 		++advanced_;
@@ -611,6 +648,7 @@ void Pinwheel::tick() noexcept {
 		for (int k = 0; k < kRotors; ++k) {
 			window_[static_cast<size_t>(Out::Rotor1) + static_cast<size_t>(k)][si] = a.window[static_cast<size_t>(k)];
 		}
+		window_[static_cast<size_t>(Out::Crown)][si] = a.crown;
 		window_[static_cast<size_t>(Out::Spin)][si] = a.spin;
 		window_[static_cast<size_t>(Out::Speed)][si] = std::clamp(a.speed, 0.0f, 1.0f);
 	}
@@ -711,6 +749,7 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 	const EffectSettings& fl = target_.effect(Effect::Filter);
 	const EffectSettings& pn = target_.effect(Effect::Pan);
 	const EffectSettings& gt = target_.effect(Effect::Gate);
+	const bool ear = earNeeded();
 	const auto filterType = static_cast<FilterType>(std::clamp(static_cast<int>(std::lround(fl.v[set::kType])), 0, 3));
 	const int slice = repeatSliceOf(static_cast<int>(std::lround(rep.v[set::kSlice])), spb, sampleRate_);
 	const int decimation = scopeDecimationOf(spb, sampleRate_);
@@ -842,6 +881,20 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			}
 		}
 
+		// THE CROWN's RING, after the five: the sound x (1 - Crown Depth x overall x its window).
+		lastCrown_ = a.crown;
+		lastCrownAngle_ = a.crownAngle;
+		lastCrownConfidence_ = a.crownConfidence;
+		if (target_.crownOn) {
+			const double g = 1.0 - std::clamp(static_cast<double>(target_.crownDepth), 0.0, 1.0) * overall * a.crown;
+			wl *= g;
+			wr *= g;
+		}
+		// THE EAR, on the sound as it came.
+		if (ear) {
+			ear_.push(0.5 * (static_cast<double>(xl) + static_cast<double>(xr)));
+		}
+
 		// AIR: a breath on each leading edge of every rotor that is on, falling over its own pass's share.
 		const double own = ownLevelOf(env_);
 		double breath = 0.0;
@@ -922,6 +975,10 @@ void Pinwheel::publish() noexcept {
 	v[static_cast<size_t>(Reading::SecondsPerBeat)] = static_cast<float>(secondsPerBeat());
 	v[static_cast<size_t>(Reading::HaveTempo)] = clock_.haveTempo() ? 1.0f : 0.0f;
 	const Ahead& last = ring_[static_cast<size_t>((read_ - 1) & (kRing - 1))];
+	v[static_cast<size_t>(Reading::PitchHz)] = static_cast<float>(ear_.hz());
+	v[static_cast<size_t>(Reading::PitchConfidence)] = static_cast<float>(ear_.confidence());
+	v[static_cast<size_t>(Reading::CrownAngle)] = target_.crownOn ? last.crownAngle : 0.0f;
+	v[static_cast<size_t>(Reading::CrownWindow)] = target_.crownOn ? last.crown : 0.0f;
 	for (int k = 0; k < kRotors; ++k) {
 		const RotorSettings& rs = target_.rotors[static_cast<size_t>(k)];
 		const RotorState& r = rotors_[static_cast<size_t>(k)];

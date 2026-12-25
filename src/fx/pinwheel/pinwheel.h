@@ -26,6 +26,7 @@
 #include "dsp/random_events.h"
 #include "fx/dyn/meter_ramp.h"
 #include "fx/note_onsets.h"
+#include "fx/pinwheel/pinwheel_pitch.h"
 #include "fx/pinwheel/pinwheel_types.h"
 
 #include <array>
@@ -158,6 +159,12 @@ public:
 	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const FilterDoes& filterForTest() const noexcept { return filter_; }
 	[[nodiscard]] const GateDoes& gateForTest() const noexcept { return gate_; }
+	/// THE CROWN's EAR, the rate the crown turns at, and its window on the last sample the sound read.
+	[[nodiscard]] const PitchFollower& earForTest() const noexcept { return ear_; }
+	[[nodiscard]] double crownHzForTest() const noexcept { return crownHz_; }
+	[[nodiscard]] double lastCrownForTest() const noexcept { return lastCrown_; }
+	[[nodiscard]] double lastCrownAngleForTest() const noexcept { return lastCrownAngle_; }
+	[[nodiscard]] double lastCrownConfidenceForTest() const noexcept { return lastCrownConfidence_; }
 	/// HOW MANY RETRIGGERS HAVE LANDED, and each rotor's effective angle (0..1) on the sample the last one did.
 	[[nodiscard]] uint32_t retrigsForTest() const noexcept { return retrigs_; }
 	[[nodiscard]] double retrigAngleForTest(int k) const noexcept { return retrigAngles_[static_cast<size_t>(k)]; }
@@ -175,6 +182,9 @@ private:
 		float spin = 0.0f;                    ///< sin(2 pi rotor 1's turn)
 		float speed = 0.0f;                   ///< rotor 1's, in its Top's
 		float turn = 0.0f;                    ///< rotor 1's turn, 0..1
+		float crown = 0.0f;                   ///< the crown's window, 0 off
+		float crownAngle = 0.0f;              ///< the crown's turn, 0..1
+		float crownConfidence = 0.0f;         ///< the ear's confidence it was made with
 	};
 	static constexpr int kRing = 4096;
 	static constexpr int kMonoChunk = 256;
@@ -226,6 +236,14 @@ private:
 	int read_ = 0;
 	int pending_ = 0;
 	uint64_t advanced_ = 0;
+	// THE CROWN: the ear on the sound, and the crown's own turn.
+	PitchFollower ear_ {};
+	double crownTheta_ = 0.0;
+	double crownHz_ = 0.0;
+	double lastCrown_ = 0.0;
+	double lastCrownAngle_ = 0.0;
+	double lastCrownConfidence_ = 0.0;
+	[[nodiscard]] bool earNeeded() const noexcept;
 	// RETRIG: a note's reset, waiting for the rotors' next sample; the crossfade from the old pattern.
 	bool pendingRetrig_ = false;
 	int fadeLeft_ = 0;
