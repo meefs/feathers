@@ -16,7 +16,7 @@ param windmill windmill_drag unit=percent min=0 max=1 stepped=0
 param windmill windmill_top unit=log_hertz min=-1 max=9.965784284662087 stepped=0
 param windmill windmill_track unit=choice choice=Off|On
 param windmill windmill_governor unit=percent min=0 max=1 stepped=0
-param windmill windmill_steps unit=choice choice=Off|On
+param windmill windmill_steps unit=choice choice=Governor|Steps
 param windmill windmill_triplet unit=choice choice=Off|On
 param windmill windmill_brake unit=choice choice=Off|On
 param windmill windmill_sails unit=number min=2 max=8 stepped=1

@@ -95,6 +95,9 @@ enum class Shade : int { Gate, Filter, kCount };
 inline constexpr const char* kShadeNames[] = { "Gate", "Filter" };
 inline constexpr const char* kOffOnNames[] = { "Off", "On" };
 inline constexpr const char* kMixDubNames[] = { "Mix", "Dub" };
+/// THE GOVERNOR's NAME CHIP: Governor (its one Clock rate) or Steps (the ladder) — a named two-way choice, so the chip
+/// prints the live value, as Mix/Dub does, and the knob keeps its name.
+inline constexpr const char* kStepsNames[] = { "Governor", "Steps" };
 inline constexpr int16_t kFeedClockControl = static_cast<int16_t>(Param::FeedClock);
 inline constexpr int16_t kStepsControl = static_cast<int16_t>(Param::Steps);
 inline constexpr int16_t kShadeControl = static_cast<int16_t>(Param::Shade);
@@ -327,13 +330,16 @@ inline constexpr const char* kTags[] = { "modulation", "tremolo", "chopper", "ro
 inline constexpr device::Traits kTraits {
 	.tag = "windmill",
 	.name = "Windmill",
-	.hasCard = false,
-	.hasExpanded = false,
+	.hasCard = true,     // the hand-written card (`plugin/ui/windmill_card.h`): the mill as the hero
+	.hasExpanded = true, // the window (`plugin/ui/windmill_expanded.h`, registered in `expanded_views.cpp`) offers every control
 	.perVoiceControl = -1,
 	.enableControl = static_cast<int>(Param::Enabled),
 	.amountControl = -1,
 	.faceControls = 0,
 	.tags = kTags,
+	// THE THREE OUTPUTS IN ONE ROW of equal cells, each printing its short name (Chop, Spin, Speed): the card's foot is
+	// then one row, and the mill keeps the room.
+	.outputGridColumns = 3,
 };
 
 inline constexpr fx::ParamDesc kParamDescs[] = {
@@ -407,10 +413,11 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	            "pass every Clock step; at the top the sails are locked to it, every chop on a line",
 	 .shortName = "Governor"},
 	{.key = "windmill_steps", .name = "Windmill Steps",
-	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kStepsNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,
-	 .tooltip = "The Governor holds the sails to a ladder of grid rates instead of the one Clock: 1/1 up to 1/32, as far "
-	            "as Top, the rung the wind would spin them to — play harder and it climbs. Heard with the Governor up",
+	 .tooltip = "Governor or Steps: the Governor holds the sails to the one Clock rate; Steps, to a ladder of grid rates — "
+	            "1/1 up to 1/32, as far as Top — the rung the wind would spin them to: play harder and it climbs. Heard with "
+	            "the Governor up",
 	 .shortName = "Steps"},
 	{.key = "windmill_triplet", .name = "Windmill Triplet",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
@@ -560,16 +567,17 @@ void setValueOf(State* state, Param param, float value);
 /// sample of its tick (`ModOps::renderWindow`).
 enum class Out : size_t { Chop, Spin, Speed, kCount };
 inline constexpr device::SourceDesc kOutputs[] = {
-	{ .key = "windmill_chop", .name = "Windmill Chop", .bipolar = false, .perVoice = false },
-	{ .key = "windmill_spin", .name = "Windmill Spin", .bipolar = true, .perVoice = false },
-	{ .key = "windmill_speed", .name = "Windmill Speed", .bipolar = false, .perVoice = false },
+	{ .key = "windmill_chop", .name = "Windmill Chop", .bipolar = false, .perVoice = false, .shortName = "Chop" },
+	{ .key = "windmill_spin", .name = "Windmill Spin", .bipolar = true, .perVoice = false, .shortName = "Spin" },
+	{ .key = "windmill_speed", .name = "Windmill Speed", .bipolar = false, .perVoice = false, .shortName = "Speed" },
 };
 static_assert(std::size(kOutputs) == static_cast<size_t>(Out::kCount));
 
 /// THE READINGS, once a block, for the picture: the rotor's turn (0..1), its speed (in Top's), the governor's target
 /// speed (in Top's, -1 none), the wind (0..kWindMax plus breeze), the rung Steps is on (-1 none), the sails, how open
-/// they are now, gusts so far (mod 65536), Top (Hz), and the pass rate (Hz).
-enum class Reading : size_t { Turn, Speed, Target, Wind, Rung, Sails, Open, GustSeq, TopHz, PassHz, kCount };
+/// they are now, gusts so far (mod 65536), Top (Hz), the pass rate (Hz), and the beat's length (seconds) the ladder's
+/// rungs are counted in.
+enum class Reading : size_t { Turn, Speed, Target, Wind, Rung, Sails, Open, GustSeq, TopHz, PassHz, SecondsPerBeat, kCount };
 
 extern const device::AudioOps kAudioOps;
 extern const device::ModOps kModOps;

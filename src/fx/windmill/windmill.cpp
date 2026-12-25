@@ -586,6 +586,7 @@ void Windmill::publish() noexcept {
 	v[static_cast<size_t>(Reading::GustSeq)] = static_cast<float>(gusts_ % 65536u);
 	v[static_cast<size_t>(Reading::TopHz)] = static_cast<float>(topHzOf(target_.top, target_.track, key_));
 	v[static_cast<size_t>(Reading::PassHz)] = a.passHz;
+	v[static_cast<size_t>(Reading::SecondsPerBeat)] = static_cast<float>(secondsPerBeat());
 	sink_.publish(sink_.context, v.data(), v.size());
 }
 

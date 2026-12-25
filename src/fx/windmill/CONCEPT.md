@@ -32,7 +32,7 @@ rhythm.
   - Governor: a mill's centrifugal governor holding the sails to a steady speed. At 0 the wind alone decides. As it
     rises, the speed is pulled towards one sail pass per Clock step. At its top the sails are locked to the grid,
     each chop landing on a line; the wind then only chooses the rung (with Steps) and blows the Whoosh.
-  - Steps: the Governor's name chip. On, its target is no longer the one Clock rate but the rung of the grid ladder
+  - Steps: the Governor's name chip, reading Governor and, pressed, Steps (as Mix's reads Dub). On, its target is no longer the one Clock rate but the rung of the grid ladder
     nearest the speed the wind would spin it to: 1/1, 1/2, 1/4, 1/8, 1/16 or 1/32, with Triplet their triplets,
     up to Top. The mill climbs from rung to rung over Mass, so a heavy mill slides between rates and a light one
     snaps. The rates count sail passes, not turns, so changing Sails never changes the rhythm.
@@ -49,7 +49,8 @@ rhythm.
   - Circle: how far the sound circles your head as the mill turns, later and duller in the far ear, as Marble
     Run's Binaural places a marble.
   - Doppler: how far the sail tips bend the pitch as they come and go.
-- **Modulation out**: the mill publishes its turning for routes to other devices:
+- **Modulation out**: the mill publishes its turning for routes to other devices (on the card, one row of three chips,
+  Chop, Spin and Speed):
   - Windmill Chop: how open the sails are, 0 to 1, the same shape that cuts the sound, sample by sample.
   - Windmill Spin: the sails' angle, -1 to 1, one cycle per sail pass.
   - Windmill Speed: how fast it turns, 0 to 1 of Top.
@@ -63,8 +64,12 @@ rhythm.
   - Seed: the gusts' spread and the wind's turbulence.
 
 The picture is the windmill seen from the front, drawn from the engine. Its sails stand at the engine's own angle.
-Streaks of wind blow in from the side, as many and as fast as the wind. A speed gauge under the mill shows the
-speed, with Top and the Governor's target marked on it.
+Each sail darkens while it covers the sound. Streaks of wind blow in from the side, as many and as fast as the wind.
+A speed gauge under the mill shows the speed on a log scale, with Top and the Governor's target marked on it, and
+with Steps the ladder's rungs, the one held lit. The card's controls are Shade and Top above the picture, Wind, Cut,
+the Governor (its Steps chip) and Mix (its Dub chip) under it, then the Trig, Hits, Notes and an Edge pill; the
+window has every control in labelled groups (Wind, Around You, The Mill's Sound, The Mill, Sails) and the master
+strip (Seed and the Clock, HP and Sub Thru, Mix).
 
 ## Main usage story
 1. Put Windmill on a pad, a vocal or a guitar, around half Mix.

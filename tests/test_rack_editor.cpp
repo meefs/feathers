@@ -91,6 +91,10 @@
 #include "plugin/ui/candle_card.h"
 #include "plugin/ui/candle_expanded.h"
 #include "fx/candle/candle_types.h"
+#include "plugin/ui/celestial.h" // reducedMotionRequested
+#include "plugin/ui/windmill_card.h"
+#include "plugin/ui/windmill_expanded.h"
+#include "fx/windmill/windmill_types.h"
 #include "rack/rack_bridge.h"
 #include "rack/rack_engine.h"
 
@@ -9855,4 +9859,418 @@ TEST_CASE("Candle's window offers every control its card offers, in every Wick (
 			CHECK((windowFace.count(p) + windowGesture.count(p)) >= 1);
 		}
 	}
+}
+
+//--------------------------------------------------------------------------------------------------//
+// WINDMILL — the card and window geometry the UI guide asks for, every gate's hidden control and every greyed one by   //
+// the rule that wakes it, the window's superset of the card, and the picture's model read from the engine's readings. //
+//--------------------------------------------------------------------------------------------------//
+
+namespace {
+
+/// A HOST THAT ANSWERS THE READINGS A CASE GIVES IT (Candle's, for Windmill's readings), the rest from a rack bridge.
+struct WindmillReadingHost final : backplane::DeviceHost {
+	rack::RackBridge& rest;
+	std::vector<float> readings = std::vector<float>(static_cast<size_t>(fx::windmill::Reading::kCount), 0.0f);
+	explicit WindmillReadingHost(rack::RackBridge& r) : rest(r) {}
+	void set(fx::windmill::Reading r, float v) { readings[static_cast<size_t>(r)] = v; }
+	const backplane::Axes& axes() const noexcept override { return rest.axes(); }
+	backplane::DeviceView devices() const noexcept override { return rest.devices(); }
+	float fieldAt(DeviceInstanceId d, size_t c) const override { return rest.fieldAt(d, c); }
+	void setField(DeviceInstanceId d, size_t c, float v) override { rest.setField(d, c, v); }
+	size_t fieldsPresentAt(DeviceInstanceId d) const override { return rest.fieldsPresentAt(d); }
+	double sampleRate() const noexcept override { return rest.sampleRate(); }
+	size_t readingCountAt(DeviceInstanceId) const noexcept override { return readings.size(); }
+	float readingAt(DeviceInstanceId, size_t i) const noexcept override { return i < readings.size() ? readings[i] : 0.0f; }
+	float routeAmount(backplane::Source s, backplane::Destination d) const override { return rest.routeAmount(s, d); }
+	void setRouteAmount(backplane::Source s, backplane::Destination d, float a) override { rest.setRouteAmount(s, d, a); }
+	bool routedElsewhere(backplane::Destination d, backplane::Source except) const override {
+		return rest.routedElsewhere(d, except);
+	}
+	void beginRouteGesture() override { rest.beginRouteGesture(); }
+	void endRouteGesture() override { rest.endRouteGesture(); }
+	void forEachRouteFrom(backplane::Source s, void* ctx, void (*f)(void*, backplane::Destination)) const override {
+		rest.forEachRouteFrom(s, ctx, f);
+	}
+	std::string destinationName(backplane::Destination d) const override { return rest.destinationName(d); }
+};
+
+/// WHETHER A WINDMILL CONTROL's GATE IS OPEN, restated from its declaration's mask.
+bool windmillLive(rack::RackBridge& bridge, DeviceInstanceId id, fx::windmill::Param p) {
+	const device::ParamDesc& d = fx::windmill::kParamDescs[static_cast<size_t>(p)];
+	if (d.gateControl < 0) {
+		return true;
+	}
+	const int v = static_cast<int>(std::lround(bridge.fieldAt(id, static_cast<size_t>(d.gateControl))));
+	return ((d.gateMask >> v) & 1u) != 0;
+}
+
+ui::WindmillCard* windmillCardOf(Fixture& f, DeviceInstanceId id) {
+	return dynamic_cast<ui::WindmillCard*>(f.editor.cardOfDeviceForTest(id));
+}
+
+void windmillSet(Fixture& f, DeviceInstanceId id, fx::windmill::Param p, float v) {
+	f.bridge.setField(id, static_cast<size_t>(p), v);
+	f.bridge.drain();
+}
+
+} // namespace
+
+TEST_CASE("Windmill's card: inside itself, nothing overlapping, the mill the biggest thing, every card control shown, folded or open") {
+	namespace wml = fx::windmill;
+	for (const int shade : { 0, 1 }) {
+		for (const bool fold : { false, true }) {
+			CAPTURE(shade);
+			CAPTURE(fold);
+			Fixture f;
+			const DeviceInstanceId id = f.add(wml::kTraits.tag);
+			REQUIRE(id != kNoInstance);
+			windmillSet(f, id, wml::Param::Shade, static_cast<float>(shade));
+			f.editor.syncCards();
+			f.editor.setBounds(0, 0, rack::RackEditor::kWidth, kEditorHeight);
+			f.editor.resized();
+			ui::WindmillCard* card = windmillCardOf(f, id);
+			REQUIRE(card != nullptr);
+			if (fold) {
+				card->setFolded(true);
+			}
+			card->updateContent();
+			card->resized();
+			CHECK(geometryFindings(*card, card->width(), card->height()) == 0);
+			if (fold) {
+				continue;
+			}
+			const ui::WindmillView* view = card->viewForTest();
+			REQUIRE(view != nullptr);
+			for (const visage::Frame* child : card->children()) {
+				if (child != view && child->isVisible()) {
+					CHECK(child->width() * child->height() < view->width() * view->height());
+				}
+			}
+			// THE OUTPUTS FOOT (Chop, Spin, Speed in a grid of three) comes out of the unit's 336 px: one row of it, so
+			// the mill keeps the room Wax's candle has.
+			CHECK(view->height() >= 120.0f);
+			CHECK(card->outputRows() == 1u);
+			auto* seg = dynamic_cast<ui::SegmentedControl*>(card->widgetForTest(wml::Param::Shade));
+			REQUIRE(seg != nullptr);
+			CHECK(seg->labelsFit());
+			for (const wml::Param p : { wml::Param::Wind, wml::Param::Cut, wml::Param::Governor, wml::Param::Mix }) {
+				CAPTURE(static_cast<int>(p));
+				CHECK(dynamic_cast<ui::Knob*>(card->widgetForTest(p)) != nullptr);
+				CHECK(card->widgetForTest(p)->isVisible());
+			}
+			for (const wml::Param p : { wml::Param::Shade, wml::Param::Top, wml::Param::Trig, wml::Param::FeedHits,
+			                            wml::Param::FeedNotes, wml::Param::Edge, wml::Param::Steps, wml::Param::Dub }) {
+				CAPTURE(static_cast<int>(p));
+				CHECK(card->widgetForTest(p)->isVisible());
+			}
+			CHECK(dynamic_cast<ui::FaderPill*>(card->widgetForTest(wml::Param::Edge)) != nullptr);
+			CHECK(dynamic_cast<ui::TrigPad*>(card->widgetForTest(wml::Param::Trig)) != nullptr);
+			// THE NAME CHIPS ARE THEIR KNOBS' CHILDREN, over the caption line.
+			CHECK(card->widgetForTest(wml::Param::Steps)->parent() == card->widgetForTest(wml::Param::Governor));
+			CHECK(card->widgetForTest(wml::Param::Dub)->parent() == card->widgetForTest(wml::Param::Mix));
+			CHECK(card->widgetForTest(wml::Param::Breeze) == nullptr); // the window's
+		}
+	}
+	// TOP's READOUT FITS ITS BOX over its whole range.
+	Fixture f;
+	const DeviceInstanceId id = f.add(wml::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	f.editor.syncCards();
+	f.editor.setBounds(0, 0, rack::RackEditor::kWidth, kEditorHeight);
+	f.editor.resized();
+	ui::WindmillCard* card = windmillCardOf(f, id);
+	REQUIRE(card != nullptr);
+	auto* box = dynamic_cast<ui::ValueBox*>(card->widgetForTest(wml::Param::Top));
+	REQUIRE(box != nullptr);
+	const device::ParamDesc& d = wml::kParamDescs[static_cast<size_t>(wml::Param::Top)];
+	float widest = 0.0f;
+	for (int i = 0; i <= 64; ++i) {
+		windmillSet(f, id, wml::Param::Top, static_cast<float>(d.min + (d.max - d.min) * i / 64.0));
+		const std::string text = box->readout();
+		const std::u32string wide(text.begin(), text.end());
+		widest = std::max(widest, ui::font(ui::kKnobReadoutSize).stringWidth(wide));
+	}
+	CHECK(widest > 0.0f);
+	CHECK(widest <= box->width() - 4.0f);
+}
+
+TEST_CASE("Windmill's Steps chip greys while the Governor is at 0, on the card and in the window, and reads Governor or Steps") {
+	namespace wml = fx::windmill;
+	Fixture f;
+	const DeviceInstanceId id = f.add(wml::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	f.editor.syncCards();
+	f.editor.setBounds(0, 0, rack::RackEditor::kWidth, kEditorHeight);
+	f.editor.resized();
+	ui::WindmillCard* card = windmillCardOf(f, id);
+	REQUIRE(card != nullptr);
+	ui::WidgetRegistry registry;
+	ui::WindmillExpanded window(f.bridge, registry, id);
+	window.setBounds(0, 0, window.minimumSize().x, window.minimumSize().y);
+	window.resized();
+	const auto chips = [&] {
+		return std::array<ui::SwitchChip*, 2> { dynamic_cast<ui::SwitchChip*>(card->widgetForTest(wml::Param::Steps)),
+		                                        dynamic_cast<ui::SwitchChip*>(window.widgetForTest(wml::Param::Steps)) };
+	};
+	const auto refresh = [&] {
+		card->updateContent();
+		(void)window.updateContent();
+	};
+	refresh();
+	for (ui::SwitchChip* c : chips()) {
+		REQUIRE(c != nullptr);
+		CHECK_FALSE(c->enabled()); // Governor 0: Steps is not heard
+		CHECK(c->isVisible());     // but there, for the knob beside it to wake
+		CHECK(c->caption() == "Governor");
+	}
+	windmillSet(f, id, wml::Param::Governor, 0.5f);
+	refresh();
+	for (ui::SwitchChip* c : chips()) {
+		CHECK(c->enabled());
+	}
+	windmillSet(f, id, wml::Param::Steps, 1.0f);
+	refresh();
+	for (ui::SwitchChip* c : chips()) {
+		CHECK(c->caption() == "Steps");
+	}
+	windmillSet(f, id, wml::Param::Governor, 0.0f);
+	refresh();
+	for (ui::SwitchChip* c : chips()) {
+		CHECK_FALSE(c->enabled());
+	}
+}
+
+TEST_CASE("Windmill's window: the Clock box greys unless the Clock feed gusts or the Governor holds the one Clock rate (not Steps)") {
+	namespace wml = fx::windmill;
+	Fixture f;
+	const DeviceInstanceId id = f.add(wml::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	ui::WindmillExpanded window(f.bridge, registry, id);
+	window.setBounds(0, 0, window.minimumSize().x, window.minimumSize().y);
+	window.resized();
+	auto* clockBox = dynamic_cast<ui::ValueBox*>(window.widgetForTest(wml::Param::Rate));
+	REQUIRE(clockBox != nullptr);
+	(void)window.updateContent();
+	CHECK_FALSE(clockBox->enabled()); // nothing reads the Clock
+	windmillSet(f, id, wml::Param::FeedClock, 1.0f);
+	(void)window.updateContent();
+	CHECK(clockBox->enabled()); // the Clock feed gusts every step
+	windmillSet(f, id, wml::Param::FeedClock, 0.0f);
+	windmillSet(f, id, wml::Param::Governor, 0.4f);
+	(void)window.updateContent();
+	CHECK(clockBox->enabled()); // the Governor's one rate
+	windmillSet(f, id, wml::Param::Steps, 1.0f);
+	(void)window.updateContent();
+	CHECK_FALSE(clockBox->enabled()); // Steps' ladder, not the Clock
+	windmillSet(f, id, wml::Param::FeedClock, 1.0f);
+	(void)window.updateContent();
+	CHECK(clockBox->enabled());
+}
+
+TEST_CASE("Windmill's window: Sub Thru greys while HP is at its bottom or Mix at 0; HP prints its corner") {
+	namespace wml = fx::windmill;
+	Fixture f;
+	const DeviceInstanceId id = f.add(wml::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	ui::WindmillExpanded window(f.bridge, registry, id);
+	window.setBounds(0, 0, window.minimumSize().x, window.minimumSize().y);
+	window.resized();
+	auto* sub = dynamic_cast<ui::SwitchChip*>(window.widgetForTest(wml::Param::SubThru));
+	REQUIRE(sub != nullptr);
+	REQUIRE(dynamic_cast<ui::FaderPill*>(window.widgetForTest(wml::Param::HpWet)) != nullptr);
+	(void)window.updateContent();
+	CHECK_FALSE(sub->enabled()); // no filter
+	windmillSet(f, id, wml::Param::HpWet, 7.0f);
+	(void)window.updateContent();
+	CHECK(sub->enabled());
+	windmillSet(f, id, wml::Param::Mix, 0.0f);
+	(void)window.updateContent();
+	CHECK_FALSE(sub->enabled()); // no wet for it to give back to
+}
+
+TEST_CASE("Windmill's window: every control, inside it, nothing overlapping, each where its gate says, by Shade, Steps and Clock") {
+	namespace wml = fx::windmill;
+	for (int state = 0; state < 8; ++state) {
+		const bool filter = (state & 1) != 0;
+		const bool steps = (state & 2) != 0;
+		const bool clock = (state & 4) != 0;
+		CAPTURE(state);
+		Fixture f;
+		const DeviceInstanceId id = f.add(wml::kTraits.tag);
+		REQUIRE(id != kNoInstance);
+		windmillSet(f, id, wml::Param::Shade, filter ? 1.0f : 0.0f);
+		windmillSet(f, id, wml::Param::Steps, steps ? 1.0f : 0.0f);
+		windmillSet(f, id, wml::Param::FeedClock, clock ? 1.0f : 0.0f);
+		ui::WidgetRegistry registry;
+		ui::WindmillExpanded window(f.bridge, registry, id);
+		const visage::Point size = window.minimumSize();
+		window.setBounds(0, 0, size.x, size.y);
+		window.resized();
+		(void)window.updateContent();
+		CHECK(geometryFindings(window, size.x, size.y) == 0);
+		for (size_t p = 0; p < static_cast<size_t>(wml::Param::kCount); ++p) {
+			const auto param = static_cast<wml::Param>(p);
+			if (param == wml::Param::Enabled) {
+				continue; // the window header's chip, not the body (the guide)
+			}
+			CAPTURE(wml::kParamDescs[p].name);
+			visage::Frame* w = window.widgetForTest(param);
+			REQUIRE(w != nullptr);
+			CHECK(w->isVisible() == windmillLive(f.bridge, id, param));
+		}
+		// THE THREE GATES, by name: Poisson with the Clock feed, Triplet with Steps, Reso with the Filter.
+		CHECK(window.widgetForTest(wml::Param::Poisson)->isVisible() == clock);
+		CHECK(window.widgetForTest(wml::Param::Triplet)->isVisible() == steps);
+		CHECK(window.widgetForTest(wml::Param::Reso)->isVisible() == filter);
+		auto* seg = dynamic_cast<ui::SegmentedControl*>(window.widgetForTest(wml::Param::Shade));
+		REQUIRE(seg != nullptr);
+		CHECK(seg->labelsFit());
+		// MIX IS THE LAST SLOT of the master strip.
+		const visage::Frame* mix = window.widgetForTest(wml::Param::Mix);
+		for (const visage::Frame* child : window.children()) {
+			if (child == mix || !child->isVisible()) {
+				continue;
+			}
+			CHECK(child->y() < mix->y() + mix->height());
+			const bool sameRow = child->y() < mix->y() + mix->height() && child->y() + child->height() > mix->y();
+			if (sameRow) {
+				CHECK(child->x() + child->width() <= mix->x() + 0.01f);
+			}
+		}
+	}
+}
+
+TEST_CASE("Windmill's window offers every control its card offers (the tooltips suite's rule, headless)") {
+	namespace wml = fx::windmill;
+	const auto collect = [](const visage::Frame* root, std::set<size_t>& face, std::set<size_t>& gesture) {
+		std::vector<const visage::Frame*> stack { root };
+		std::vector<ui::ControlFace::Offered> list;
+		while (!stack.empty()) {
+			const visage::Frame* f = stack.back();
+			stack.pop_back();
+			if (!f->isVisible()) {
+				continue;
+			}
+			if (const auto* cf = dynamic_cast<const ui::ControlFace*>(f)) {
+				list.clear();
+				cf->offeredControls(list);
+				for (const auto& o : list) {
+					for (size_t i = 0; i < std::size(wml::kParamDescs); ++i) {
+						if (o.control != nullptr && &o.control->desc() == &wml::kParamDescs[i]) {
+							(o.road == ui::ControlFace::Road::Face ? face : gesture).insert(i);
+						}
+					}
+				}
+			}
+			for (const visage::Frame* c : f->children()) {
+				stack.push_back(c);
+			}
+		}
+	};
+	for (const int shade : { 0, 1 }) {
+		CAPTURE(shade);
+		Fixture f;
+		const DeviceInstanceId id = f.add(wml::kTraits.tag);
+		REQUIRE(id != kNoInstance);
+		windmillSet(f, id, wml::Param::Shade, static_cast<float>(shade));
+		f.editor.syncCards();
+		f.editor.setBounds(0, 0, rack::RackEditor::kWidth, kEditorHeight);
+		f.editor.resized();
+		ui::WindmillCard* card = windmillCardOf(f, id);
+		REQUIRE(card != nullptr);
+		card->updateContent();
+		card->resized();
+		ui::WidgetRegistry registry;
+		std::unique_ptr<ui::ExpandedView> window = ui::makeExpandedView(f.bridge, nullptr, registry, id, wml::kDescriptor);
+		REQUIRE(window != nullptr); // registered
+		REQUIRE(dynamic_cast<ui::WindmillExpanded*>(window.get()) != nullptr);
+		window->setBounds(0, 0, window->minimumSize().x, window->minimumSize().y);
+		window->resized();
+		(void)window->updateContent();
+		std::set<size_t> cardFace, cardGesture, windowFace, windowGesture;
+		collect(card, cardFace, cardGesture);
+		collect(window.get(), windowFace, windowGesture);
+		CHECK(cardFace.size() >= 12); // not vacuous: Shade, Top, the knobs, the name chips, the pad, the chips, Edge
+		const size_t enable = static_cast<size_t>(wml::Param::Enabled);
+		for (const size_t p : cardFace) {
+			CAPTURE(wml::kParamDescs[p].name);
+			if (p != enable) {
+				CHECK(windowFace.count(p) == 1);
+			}
+		}
+		for (const size_t p : cardGesture) {
+			CAPTURE(wml::kParamDescs[p].name);
+			CHECK((windowFace.count(p) + windowGesture.count(p)) >= 1);
+		}
+	}
+}
+
+TEST_CASE("Windmill's picture reads the engine's readings: the sails at the turn, the gauge's speed and target, the Steps ladder, the wind") {
+	namespace wml = fx::windmill;
+	Fixture f;
+	const DeviceInstanceId id = f.add(wml::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	WindmillReadingHost host(f.bridge);
+	ui::WindmillView view(host, id);
+	view.setBounds(0, 0, 400, 240);
+	host.readings.assign(host.readings.size(), 0.0f);
+	host.set(wml::Reading::Turn, 0.125f);
+	host.set(wml::Reading::Sails, 4.0f);
+	host.set(wml::Reading::Speed, 0.25f);
+	host.set(wml::Reading::Target, 0.5f);
+	host.set(wml::Reading::Wind, 0.5f);
+	host.set(wml::Reading::Rung, 3.0f);
+	host.set(wml::Reading::TopHz, 16.0f);
+	host.set(wml::Reading::PassHz, 4.0f);
+	host.set(wml::Reading::SecondsPerBeat, 0.5f);
+	host.set(wml::Reading::Open, 0.25f);
+	CHECK(view.refresh());
+	const ui::WindmillView::Model& m = view.modelForTest();
+	CHECK(m.live);
+	CHECK(m.sails == 4);
+	CHECK(m.open == 0.25f);
+	// THE SAILS AT THE ENGINE's TURN: a quarter turn apart, the first at 2 pi x 0.125 (unless the motion is reduced).
+	if (!ui::reducedMotionRequested()) {
+		CHECK(view.sailAngle(0) == doctest::Approx(2.0 * 3.14159265358979 * 0.125).epsilon(1e-5));
+		CHECK(view.sailAngle(1) - view.sailAngle(0) == doctest::Approx(2.0 * 3.14159265358979 / 4.0).epsilon(1e-5));
+	}
+	// THE GAUGE is log: Top at log2(64) / log2(80) of the way, the target an octave above the speed.
+	const float span = view.gaugeRight() - view.gaugeLeft();
+	CHECK(view.gaugeX(1.0) == doctest::Approx(view.gaugeLeft() + span * std::log2(64.0) / std::log2(80.0)).epsilon(1e-5));
+	CHECK(view.gaugeX(0.5) - view.gaugeX(0.25) == doctest::Approx(span / std::log2(80.0)).epsilon(1e-4));
+	CHECK(view.gaugeX(0.0) == view.gaugeLeft());
+	// THE LADDER at 120 BPM under 16 Hz: 0.5, 1, 2, 4, 8, 16 Hz are 1/32 .. 1 of Top, all shown.
+	CHECK(view.laddered());
+	for (int r = 0; r < 6; ++r) {
+		CAPTURE(r);
+		CHECK(view.rungSpeed(r) == doctest::Approx(0.5 * std::exp2(r) / 16.0).epsilon(1e-6));
+	}
+	// TRIPLET (the device's own field): the rungs x 3/2, and 24 Hz is past Top: not a rung.
+	windmillSet(f, id, wml::Param::Triplet, 1.0f);
+	CHECK(view.rungSpeed(4) == doctest::Approx(12.0 / 16.0).epsilon(1e-6));
+	CHECK(view.rungSpeed(5) < 0.0);
+	// NO LADDER without Steps (the engine says -1).
+	host.set(wml::Reading::Rung, -1.0f);
+	(void)view.refresh();
+	CHECK_FALSE(view.laddered());
+	CHECK(view.rungSpeed(2) < 0.0);
+	// THE WIND's STREAKS: none in a calm, more as it blows.
+	const int some = view.streakCount();
+	host.set(wml::Reading::Wind, 1.2f);
+	(void)view.refresh();
+	CHECK(view.streakCount() > some);
+	host.set(wml::Reading::Wind, 0.0f);
+	(void)view.refresh();
+	CHECK(view.streakCount() == 0);
+	// SPUN PAST THE EYE, a blur.
+	CHECK_FALSE(view.blurred());
+	host.set(wml::Reading::PassHz, 40.0f);
+	(void)view.refresh();
+	CHECK(view.blurred() == !ui::reducedMotionRequested());
+	// THE HUB AND SAILS FIT ABOVE THE GAUGE.
+	CHECK(view.hub().y + view.sailLength() <= view.height() - ui::WindmillView::kGaugeHeight + 0.01f);
+	CHECK(view.hub().y - view.sailLength() >= 0.0f);
 }

@@ -60,9 +60,11 @@
 #include "plugin/ui/pond_expanded.h"
 #include "plugin/ui/marble_expanded.h"
 #include "plugin/ui/candle_expanded.h"
+#include "plugin/ui/windmill_expanded.h"
 #include "fx/pond/pond_types.h"
 #include "fx/marble/marble_types.h"
 #include "fx/candle/candle_types.h"
+#include "fx/windmill/windmill_types.h"
 #include "fx/balance/balance_types.h"
 
 #include <memory>
@@ -225,6 +227,12 @@ const Entry* entryFor(const device::Descriptor& desc) {
 		  [](backplane::DeviceHost& h, ParamBridge*, WidgetRegistry& r, DeviceInstanceId s, Notifier* n)
 		      -> std::unique_ptr<ExpandedView> {
 			  return std::make_unique<CandleExpanded>(h, r, s, n);
+		  } },
+		// WINDMILL'S WINDOW: the mill large, the controls in labelled groups, Mix last (`windmill_expanded.h`).
+		{ fx::windmill::kTraits.tag,
+		  [](backplane::DeviceHost& h, ParamBridge*, WidgetRegistry& r, DeviceInstanceId s, Notifier* n)
+		      -> std::unique_ptr<ExpandedView> {
+			  return std::make_unique<WindmillExpanded>(h, r, s, n);
 		  } },
 		// STEREO BALANCE'S WINDOW: the card's picture large, every control, HP Wet and Sub Thru (`balance_expanded.h`).
 		{ fx::balance::kTraits.tag,

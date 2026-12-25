@@ -14,6 +14,8 @@ feathers_register_device(
 	DESCRIPTOR fx::windmill::kDescriptor
 	CODEC_INCLUDE device_codecs/windmill.h
 	CODEC_REG feathers::codecs::kWindmillCodec
+	CARD_INCLUDE plugin/ui/cards/windmill.h
+	CARD_REG feathers::ui::cards::kWindmillCard
 	INCLUDES fx/windmill/windmill_types.h
 	TARGET feathers-fx
 	SOURCES src/fx/windmill/windmill_types.cpp
