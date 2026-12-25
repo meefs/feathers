@@ -11055,3 +11055,39 @@ TEST_CASE("Pinwheel's effect rows are balanced: no row uses more than a cell mor
 	ui::DeviceControl hz(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterHz), nullptr, nullptr);
 	CHECK(hz.text() == "500 Hz");
 }
+
+TEST_CASE("Pinwheel's picture draws each petal leaning as the sound reads it: Asym's skew, the very outline that cuts") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	pinwheelSet(f, id, 0, pw::RField::SymZone, static_cast<float>(pw::SymZone::Asym));
+	pinwheelSet(f, id, 0, pw::RField::SymAsym, 1.3f);
+	pinwheelSet(f, id, 0, pw::RField::Edge, 0.6f);
+	PinwheelPicture pic(f, id);
+	ui::PinwheelView& view = *pic.view;
+	(void)view.refresh();
+	const pw::Symmetry sym = pw::symmetryOf(static_cast<int>(pw::SymZone::Asym), 1.3f);
+	REQUIRE(sym.asym > 0.0);
+	bool leaned = false;
+	for (int j = 0; j < 4; ++j) {
+		CAPTURE(j);
+		const pw::Petal p = pw::petalOf(j, 4, pw::petalWidthOf(0.5f), 0.6f, sym);
+		CHECK(view.modelForTest().rings[0].petal[static_cast<size_t>(j)].skew == p.skew);
+		leaned = leaned || p.skew != 0.0;
+		for (int i = -8; i <= 8; ++i) {
+			const float x = static_cast<float>(i) / 8.0f;
+			const double u = x <= p.skew ? (x + 1.0) / (p.skew + 1.0) : (1.0 - x) / (1.0 - p.skew); // restated
+			const float want = view.ringInner(0) + static_cast<float>(pw::petalOutlineOf(u, p.edge)) * (view.ringOuter(0) - view.ringInner(0));
+			CHECK(view.outlineRadius(0, j, x) == doctest::Approx(want).epsilon(1e-5));
+		}
+	}
+	CHECK(leaned);
+	// AT COORDINATE 0: symmetric, exactly.
+	pinwheelSet(f, id, 0, pw::RField::SymAsym, 0.0f);
+	(void)view.refresh();
+	for (int j = 0; j < 4; ++j) {
+		CHECK(view.modelForTest().rings[0].petal[static_cast<size_t>(j)].skew == 0.0);
+		CHECK(view.outlineRadius(0, j, -0.5f) == view.outlineRadius(0, j, 0.5f));
+	}
+}

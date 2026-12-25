@@ -60,7 +60,7 @@ inline constexpr int kEffects = 5;
 
 /// A ROTOR's CONTROLS. Rotor 1 (the master) has no Clutch or Ratio of its own (`rotorParam` answers kNoParam for them).
 enum class RField : int { On, Clutch, Ratio, Mass, Drag, Top, Track, Drive, Governor, Steps, Petals, Width, Edge,
-	                      SymZone, SymWidth, SymEdge, SymPhase, SymTwist, kCount };
+	                      SymZone, SymWidth, SymEdge, SymPhase, SymAsym, SymTwist, kCount };
 /// AN EFFECT's CONTROLS: its Depth, up to two settings, and a route chip a rotor.
 enum class Effect : int { Repeat, Crush, Filter, Gate, Pan, kCount };
 inline constexpr const char* kEffectNames[] = { "Repeat", "Crush", "Filter", "Gate", "Pan" };
@@ -86,12 +86,12 @@ enum class Param : int {
 	CrownDepth, ///< 0..1: how deep its ring-modulation cuts
 	// ROTOR 1, the master: its On, then from Mass on (no Rotor, no Ratio).
 	R1On, R1Mass, R1Drag, R1Top, R1Track, R1Drive, R1Governor, R1Steps, R1Petals, R1Width, R1Edge,
-	R1SymZone, R1SymWidth, R1SymEdge, R1SymPhase, R1SymTwist,
+	R1SymZone, R1SymWidth, R1SymEdge, R1SymPhase, R1SymAsym, R1SymTwist,
 	// ROTORS 2 AND 3: clutched to rotor 1 at a Ratio, from rigid (1) to free on their own Mass, Drag, Top and governor (0).
 	R2On, R2Clutch, R2Ratio, R2Mass, R2Drag, R2Top, R2Track, R2Drive, R2Governor, R2Steps, R2Petals, R2Width, R2Edge,
-	R2SymZone, R2SymWidth, R2SymEdge, R2SymPhase, R2SymTwist,
+	R2SymZone, R2SymWidth, R2SymEdge, R2SymPhase, R2SymAsym, R2SymTwist,
 	R3On, R3Clutch, R3Ratio, R3Mass, R3Drag, R3Top, R3Track, R3Drive, R3Governor, R3Steps, R3Petals, R3Width, R3Edge,
-	R3SymZone, R3SymWidth, R3SymEdge, R3SymPhase, R3SymTwist,
+	R3SymZone, R3SymWidth, R3SymEdge, R3SymPhase, R3SymAsym, R3SymTwist,
 	// THE EFFECTS, in their order in the chain: Repeat, Crush, Filter, Gate, Pan.
 	RepeatDepth, RepeatSlice, RepeatDecay, RepeatPitch, RepeatReverse, RepeatR1, RepeatR2, RepeatR3,
 	CrushDepth, CrushBalance, CrushJitter, CrushTone, CrushR1, CrushR2, CrushR3,
@@ -471,14 +471,15 @@ inline constexpr double kFilterDepthDefault = 3.0;
 //   - WIDTH: each petal's width about the rotor's.   - EDGE: each petal's own Edge about the rotor's.
 //   - PHASE: each petal pushed off its even place.   - TWIST: all three together (the meta zone), never repeating.
 // AT 0 EVERY PETAL IS THE SAME AND EVENLY SPACED, exactly: the coordinate within kSymDeadZone of 0 is no difference.
-enum class SymZone : int { Width, Edge, Phase, Twist, kCount };
-inline constexpr const char* kSymZoneNames[] = { "Width", "Edge", "Phase", "Twist" };
+enum class SymZone : int { Width, Edge, Phase, Asym, Twist, kCount };
+inline constexpr const char* kSymZoneNames[] = { "Width", "Edge", "Phase", "Asym", "Twist" };
 inline constexpr double kSymCoordMax = 8388608.0;
 inline constexpr double kSymDeadZone = 1.0e-4;
 inline constexpr double kSymFadeIn = 0.5;
 inline constexpr double kSymWidthSpan = 0.8; ///< a petal's width at most 1 +- this x the rotor's
 inline constexpr double kSymEdgeSpan = 1.0;  ///< a petal's Edge at most +- a half of this from the rotor's
 inline constexpr double kSymPhaseSpan = 0.8; ///< a petal moved at most +- a half of this of its spacing
+inline constexpr double kSymAsymSpan = 0.8;  ///< a petal's peak moved at most this far toward a side (of its half-width)
 inline constexpr double kPhi = 1.618033988749895;
 inline constexpr double kPhiPowHalf = 1.272019649514069;      // phi^0.5
 inline constexpr double kPhiPowHalfDown = 0.7861513777574233; // phi^-0.5
@@ -492,6 +493,7 @@ struct Symmetry {
 	double width = 0.0;
 	double edge = 0.0;
 	double phase = 0.0;
+	double asym = 0.0;
 };
 [[nodiscard]] inline Symmetry symmetryOf(int zone, double coord) noexcept {
 	Symmetry s;
@@ -504,10 +506,13 @@ struct Symmetry {
 	case SymZone::Width: s.width = amount(kPhiPowHalfDown, 0.25); break;
 	case SymZone::Edge: s.edge = amount(kPhiPowHalfDown, 0.25); break;
 	case SymZone::Phase: s.phase = amount(kPhiPowHalfDown, 0.25); break;
+	case SymZone::Asym: s.asym = amount(kPhiPowHalfDown, 0.25); break;
 	default:
+		// TWIST: all four at once, each at its own golden rate, so turning it never comes back.
 		s.width = amount(kPhiPowHalf, 0.1);
 		s.edge = amount(kPhi, 0.3);
 		s.phase = amount(kPhiPowThreeHalves, 0.7);
+		s.asym = amount(kPhi * kPhi, 0.5);
 		break;
 	}
 	return s;
@@ -522,6 +527,7 @@ struct Petal {
 	double centre = 0.0;
 	double width = 0.5;
 	float edge = 0.2f;
+	double skew = 0.0; ///< Asym: where its peak sits across it, -1 (its leading side) .. 1 (its trailing side); 0 centred
 };
 [[nodiscard]] inline Petal petalOf(int petal, int petals, double width, float edge, const Symmetry& s) noexcept {
 	const int n = std::max(1, petals);
@@ -529,7 +535,22 @@ struct Petal {
 	p.centre = (static_cast<double>(petal) + 0.5 + kSymPhaseSpan * s.phase * (petalTriangleOf(petal, 4) - 0.5)) / n;
 	p.width = std::clamp(width * (1.0 + kSymWidthSpan * s.width * (2.0 * petalTriangleOf(petal, 1) - 1.0)), kWidthMin, 1.0);
 	p.edge = static_cast<float>(std::clamp(static_cast<double>(edge) + kSymEdgeSpan * s.edge * (petalTriangleOf(petal, 3) - 0.5), 0.0, 1.0));
+	// ASYM: power 5, whose sequence is tri(5 (j + 1) phi) — none of Width's (1), Edge's (2) or Phase's (3); not power 2,
+	// which is power 1's (1 / phi^2 = 1 - 1 / phi). Both signs, so petals lean both ways.
+	p.skew = kSymAsymSpan * s.asym * (2.0 * petalTriangleOf(petal, 5) - 1.0);
 	return p;
+}
+/// ASYM — HOW FAR ACROSS A LEANING PETAL x IS: x from -1 (the side the reader meets first) to 1, the peak moved to x = k
+/// (the skew), each side mapped onto the symmetric outline's 0..1 — [-1, k] stretched or squeezed onto its rise, [k, 1]
+/// onto its fall — so the petal's width is unchanged and one side is steeper, the other longer. At k = 0 it is 1 - |x|
+/// exactly. A sharp attack and a slow release (k < 0, a plucked chop) or a swell that cuts off (k > 0).
+[[nodiscard]] inline double skewedAcrossOf(double x, double k) noexcept {
+	const double xc = std::clamp(x, -1.0, 1.0);
+	const double kc = std::clamp(k, -0.95, 0.95);
+	if (kc == 0.0) {
+		return 1.0 - std::fabs(xc);
+	}
+	return xc <= kc ? (xc + 1.0) / (kc + 1.0) : (1.0 - xc) / (1.0 - kc);
 }
 /// A ROTOR's WINDOW at its turn's fraction `turn`: the largest of its petals' outlines there. Petal j covers the turn
 /// within its width x 1/Petals of its centre, its outline across that (`petalOutlineOf`), its steep parts floored at its
@@ -539,12 +560,20 @@ struct Petal {
 	double best = 0.0;
 	for (int j = 0; j < n; ++j) {
 		const Petal& p = ps[static_cast<size_t>(j)];
-		const double d = std::fabs((turn - p.centre) - std::floor(turn - p.centre + 0.5)) * n; // in passes
+		const double signedD = ((turn - p.centre) - std::floor(turn - p.centre + 0.5)) * n; // in passes, - before its centre
+		const double d = std::fabs(signedD);
 		const double half = 0.5 * p.width;
 		if (d >= half) {
 			continue;
 		}
-		best = std::max(best, petalOutlineOf(1.0 - d / half, p.edge, sideFloorOf(p.width, passHz)));
+		if (p.skew == 0.0) {
+			best = std::max(best, petalOutlineOf(1.0 - d / half, p.edge, sideFloorOf(p.width, passHz)));
+			continue;
+		}
+		// LEANING: the side the reader is on, compressed or stretched about the moved peak, its own steep part floored.
+		const double x = signedD / half;
+		const double side = x <= p.skew ? 1.0 + p.skew : 1.0 - p.skew; // this side's share of the petal, of 2
+		best = std::max(best, petalOutlineOf(skewedAcrossOf(x, p.skew), p.edge, sideFloorOf(p.width * side, passHz)));
 	}
 	return best;
 }
@@ -748,7 +777,8 @@ inline constexpr device::Traits kTraits {
 	 .min = 0.0, .max = static_cast<double>(static_cast<int>(SymZone::kCount) - 1), .def = 0.0, .stepped = true,   \
 	 .unit = fx::ParamUnit::Choice, .names = kSymZoneNames, .modulatable = false, .offsetsMayLeaveRange = false,   \
 	 .tooltip = "How rotor " #N "'s petals differ from each other: Width, Edge, Phase (how far each is pushed off "  \
-	            "its even place) or Twist, all three — each zone its own coordinate; at 0 every petal is alike",    \
+	            "its even place), Asym (how each leans) or Twist, all four — each zone its own coordinate; at 0 "   \
+	            "every petal is alike",                                                                             \
 	 .shortName = "Symmetry", .modeCell = true},                                                                     \
 	{.key = "pinwheel_r" #N "_sym_width", .name = "Pinwheel " #N " Symmetry Width",                                  \
 	 .min = -kSymCoordMax, .max = kSymCoordMax, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number,        \
@@ -768,10 +798,16 @@ inline constexpr device::Traits kTraits {
 	 .tooltip = "Phase: each petal pushed off its even place round the ring; 0 evenly spaced",                       \
 	 .zones = 0, .modSpan = 1.0, .gateControl = rotorControl(N - 1, RField::SymZone),                               \
 	 .gateMask = (1u << static_cast<unsigned>(SymZone::Phase)), .shortName = "Phase"},                              \
+	{.key = "pinwheel_r" #N "_sym_asym", .name = "Pinwheel " #N " Symmetry Asym",                                    \
+	 .min = -kSymCoordMax, .max = kSymCoordMax, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number,        \
+	 .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,                                                \
+	 .tooltip = "Asym: each petal leans — a sharp attack and a slow release, or a swell that cuts off, each its own way; " \
+	            "0 all symmetric", .zones = 0, .modSpan = 1.0, .gateControl = rotorControl(N - 1, RField::SymZone),   \
+	 .gateMask = (1u << static_cast<unsigned>(SymZone::Asym)), .shortName = "Asym"},                                \
 	{.key = "pinwheel_r" #N "_sym_twist", .name = "Pinwheel " #N " Symmetry Twist",                                  \
 	 .min = -kSymCoordMax, .max = kSymCoordMax, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number,        \
 	 .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,                                                \
-	 .tooltip = "Twist: width, outline and place together, at golden rates, so turning it never comes back; 0 alike", \
+	 .tooltip = "Twist: width, outline, place and lean together, at golden rates, so it never comes back; 0 alike",  \
 	 .zones = 0, .modSpan = 1.0, .gateControl = rotorControl(N - 1, RField::SymZone),                               \
 	 .gateMask = (1u << static_cast<unsigned>(SymZone::Twist)), .shortName = "Twist"}
 

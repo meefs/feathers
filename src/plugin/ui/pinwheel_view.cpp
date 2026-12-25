@@ -224,8 +224,10 @@ float PinwheelView::strokeWidthAt(int ring, float x) const {
 float PinwheelView::outlineRadius(int ring, int petal, float x) const {
 	const Ring& r = model_.rings[static_cast<size_t>(ring)];
 	const float a = ringInner(ring);
-	const double u = 1.0 - std::fabs(std::clamp(static_cast<double>(x), -1.0, 1.0));
-	const float edge = r.petal[static_cast<size_t>(std::clamp(petal, 0, pw::kPetalsMax - 1))].edge;
+	const pw::Petal& p = r.petal[static_cast<size_t>(std::clamp(petal, 0, pw::kPetalsMax - 1))];
+	// ACROSS THE PETAL as the sound reads it (`skewedAcrossOf`): x = -1 the side the reader meets first.
+	const double u = pw::skewedAcrossOf(static_cast<double>(x), p.skew);
+	const float edge = p.edge;
 	return a + static_cast<float>(pw::petalOutlineOf(u, edge)) * (ringOuter(ring) - a);
 }
 
@@ -332,7 +334,8 @@ bool PinwheelView::refresh() {
 		r.own = own(k);
 		r.petals = std::clamp(static_cast<int>(std::lround(f(pw::RField::Petals))), pw::kPetalsMin, pw::kPetalsMax);
 		const int zone = std::clamp(static_cast<int>(std::lround(f(pw::RField::SymZone))), 0, static_cast<int>(pw::SymZone::kCount) - 1);
-		const pw::RField coord[] = { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymTwist };
+		const pw::RField coord[] = { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymAsym,
+			                         pw::RField::SymTwist };
 		const pw::Symmetry sym = pw::symmetryOf(zone, f(coord[zone]));
 		const double width = pw::petalWidthOf(f(pw::RField::Width));
 		const float edge = f(pw::RField::Edge);
@@ -388,7 +391,8 @@ bool PinwheelView::refresh() {
 				return false;
 			}
 			for (size_t j = 0; j < x.petal.size(); ++j) {
-				if (x.petal[j].centre != y.petal[j].centre || x.petal[j].width != y.petal[j].width || x.petal[j].edge != y.petal[j].edge) {
+				if (x.petal[j].centre != y.petal[j].centre || x.petal[j].width != y.petal[j].width || x.petal[j].edge != y.petal[j].edge
+				    || x.petal[j].skew != y.petal[j].skew) {
 					return false;
 				}
 			}

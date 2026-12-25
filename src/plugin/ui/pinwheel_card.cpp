@@ -143,7 +143,8 @@ std::unique_ptr<ModeValueCell> pinwheelSymCell(const backplane::DeviceHost& host
 		                                            return d.gateControl < 0
 		                                                   || device::relevantFor(d, h->fieldAt(id, static_cast<size_t>(d.gateControl)));
 	                                            });
-	for (const pw::RField f : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymTwist }) {
+	for (const pw::RField f : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymAsym,
+	                           pw::RField::SymTwist }) {
 		const pw::Param p = pw::rotorParam(rotor, f);
 		auto box = std::make_unique<ValueBox>(control(p), "");
 		box->setCompact(true);
@@ -395,7 +396,8 @@ visage::Frame* PinwheelCard::widgetForTest(pw::Param p) const {
 	if (is(pw::RField::Petals)) return petals_.get();
 	if (is(pw::RField::Edge)) return edge_.get();
 	if (is(pw::RField::SymZone)) return sym_.get();
-	for (const pw::RField f : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymTwist }) {
+	for (const pw::RField f : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymAsym,
+	                           pw::RField::SymTwist }) {
 		if (is(f)) {
 			return sym_->boxFor(static_cast<size_t>(p));
 		}

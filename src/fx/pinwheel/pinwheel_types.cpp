@@ -41,7 +41,8 @@ float defOf(int p) {
 	return p == kNoParam ? 0.0f : static_cast<float>(kParamDescs[static_cast<size_t>(p)].def);
 }
 
-constexpr std::array<RField, 4> kSymFields { RField::SymWidth, RField::SymEdge, RField::SymPhase, RField::SymTwist };
+constexpr std::array<RField, 5> kSymFields { RField::SymWidth, RField::SymEdge, RField::SymPhase, RField::SymAsym,
+	                                         RField::SymTwist };
 
 } // namespace
 

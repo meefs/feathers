@@ -170,10 +170,12 @@ pw::Symmetry symmetryRestated(int zone, double c) {
 	if (zone == 0) s.width = amt(1.0 / std::sqrt(phi), 0.25);
 	if (zone == 1) s.edge = amt(1.0 / std::sqrt(phi), 0.25);
 	if (zone == 2) s.phase = amt(1.0 / std::sqrt(phi), 0.25);
-	if (zone == 3) {
+	if (zone == 3) s.asym = amt(1.0 / std::sqrt(phi), 0.25);
+	if (zone == 4) {
 		s.width = amt(std::sqrt(phi), 0.1);
 		s.edge = amt(phi, 0.3);
 		s.phase = amt(phi * std::sqrt(phi), 0.7);
+		s.asym = amt(phi * phi, 0.5);
 	}
 	return s;
 }
@@ -190,12 +192,18 @@ double windowRestated(double turn, int petals, double width, double edge, const 
 		const double centre = (j + 0.5 + pw::kSymPhaseSpan * sym.phase * (tri((j + 1) / std::pow(phi, 4)) - 0.5)) / petals;
 		const double w = std::clamp(width * (1.0 + pw::kSymWidthSpan * sym.width * (2.0 * tri((j + 1) / phi) - 1.0)), pw::kWidthMin, 1.0);
 		const double e = std::clamp(edge + pw::kSymEdgeSpan * sym.edge * (tri((j + 1) / std::pow(phi, 3)) - 0.5), 0.0, 1.0);
-		const double d = std::fabs(wrapHalf(turn - centre)) * petals;
+		const double k = pw::kSymAsymSpan * sym.asym * (2.0 * tri((j + 1) / std::pow(phi, 5)) - 1.0);
+		const double sd = wrapHalf(turn - centre) * petals;
+		const double d = std::fabs(sd);
 		if (d >= 0.5 * w) {
 			continue;
 		}
-		const double floorU = pw::kMinEdgeSeconds * passHz / (0.5 * w);
-		best = std::max(best, outlineRestated(1.0 - d / (0.5 * w), static_cast<float>(e), floorU));
+		// LEANING, RESTATED: the peak at x = k, each side mapped onto 0..1 over its own share, its floor at that share.
+		const double x = sd / (0.5 * w);
+		const double side = x <= k ? 1.0 + k : 1.0 - k;
+		const double u = k == 0.0 ? 1.0 - d / (0.5 * w) : (x <= k ? (x + 1.0) / (k + 1.0) : (1.0 - x) / (1.0 - k));
+		const double floorU = pw::kMinEdgeSeconds * passHz / (0.5 * w * (k == 0.0 ? 1.0 : side));
+		best = std::max(best, outlineRestated(u, static_cast<float>(e), floorU));
 	}
 	return best;
 }
@@ -795,8 +803,67 @@ TEST_CASE("Pinwheel's partial Clutch does not phase-lock: it drifts around the b
 	CHECK(pw::clutchPhaseWeightOf(1.0) == 1.0);
 }
 
+TEST_CASE("Pinwheel's Asym leans a petal: its peak moves to x = k, its sides take (1 + k) and (1 - k) of it, its width unchanged; at 0 symmetric, exactly") {
+	// THE MAP, restated: [-1, k] onto 0..1, [k, 1] onto 1..0.
+	for (const double k : { -0.6, -0.2, 0.3, 0.7 }) {
+		CAPTURE(k);
+		CHECK(pw::skewedAcrossOf(k, k) == 1.0);           // the peak
+		CHECK(pw::skewedAcrossOf(-1.0, k) == 0.0);        // the leading corner
+		CHECK(pw::skewedAcrossOf(1.0, k) == 0.0);         // the trailing corner
+		CHECK(pw::skewedAcrossOf(k - 0.5 * (1.0 + k), k) == doctest::Approx(0.5).epsilon(1e-12)); // halfway up its side
+		CHECK(pw::skewedAcrossOf(k + 0.5 * (1.0 - k), k) == doctest::Approx(0.5).epsilon(1e-12)); // halfway down
+		for (const double x : { -0.9, -0.4, 0.1, 0.5, 0.95 }) {
+			const double want = x <= k ? (x + 1.0) / (k + 1.0) : (1.0 - x) / (1.0 - k);
+			CHECK(pw::skewedAcrossOf(x, k) == doctest::Approx(want).epsilon(1e-12));
+		}
+	}
+	for (const double x : { -1.0, -0.37, 0.0, 0.5, 1.0 }) {
+		CHECK(pw::skewedAcrossOf(x, 0.0) == 1.0 - std::fabs(x)); // exact at 0
+	}
+	// THE WINDOW OF ONE LEANING PETAL: its peak where x = k, its rise and fall in the ratio (1 + k) : (1 - k), its width
+	// as before; a pluck (k < 0) rises fast and falls slowly.
+	for (const double k : { -0.6, 0.5 }) {
+		CAPTURE(k);
+		std::array<pw::Petal, pw::kPetalsMax> ps {};
+		ps[0] = pw::Petal { 0.5, 0.6, 0.0f, k };
+		const int steps = 200000;
+		int rise = 0, fall = 0, covered = 0;
+		double peakAt = 0.0, peak = -1.0;
+		for (int i = 0; i < steps; ++i) {
+			const double turn = static_cast<double>(i) / steps;
+			const double w = pw::ringWindowOf(turn, 1, ps, 1.0);
+			if (w > 0.0) {
+				++covered;
+				if (turn < 0.5 + k * 0.3) {
+					++rise;
+				}
+				else {
+					++fall;
+				}
+			}
+			if (w > peak) {
+				peak = w;
+				peakAt = turn;
+			}
+		}
+		CHECK(peakAt == doctest::Approx(0.5 + k * 0.3).epsilon(1e-4)); // the centre + k x half-width
+		CHECK(static_cast<double>(covered) / steps == doctest::Approx(0.6).epsilon(1e-3)); // the width unchanged
+		CHECK(static_cast<double>(rise) / static_cast<double>(fall) == doctest::Approx((1.0 + k) / (1.0 - k)).epsilon(5e-3));
+	}
+	// THE SAME PETAL AT k = 0: the symmetric window, to the bit.
+	std::array<pw::Petal, pw::kPetalsMax> a {}, b {};
+	a[0] = pw::Petal { 0.5, 0.6, 0.4f, 0.0 };
+	b[0] = a[0];
+	for (int i = 0; i < 1000; ++i) {
+		const double turn = i / 1000.0;
+		const double u = pw::acrossOf(turn + 0.0, 0.6);
+		const double want = u < 0.0 ? 0.0 : pw::petalOutlineOf(u, 0.4f, pw::sideFloorOf(0.6, 1.0));
+		CHECK(pw::ringWindowOf(turn, 1, a, 1.0) == want);
+	}
+}
+
 TEST_CASE("Pinwheel's window is the petals' outline across each, at their Symmetry: 0 alike and even, each zone by value") {
-	for (const int zone : { 0, 1, 2, 3 }) {
+	for (const int zone : { 0, 1, 2, 3, 4 }) {
 		for (const double coord : { 0.0, 0.7, 3.3 }) {
 			CAPTURE(zone);
 			CAPTURE(coord);
@@ -827,22 +894,33 @@ TEST_CASE("Pinwheel's window is the petals' outline across each, at their Symmet
 			CHECK(worst < 1e-5);
 			// AT 0, EVERY PETAL ALIKE AND EVEN, exactly; past it, the zone's own differ and the rest do not.
 			const pw::Petal p0 = e->petalForTest(0, 0);
-			bool widths = false, edges = false, centres = false;
+			bool widths = false, edges = false, centres = false, skews = false;
+			bool leansBoth = false;
+			double lo = 0.0, hi = 0.0;
 			for (int j = 0; j < 5; ++j) {
 				const pw::Petal p = e->petalForTest(0, j);
 				widths = widths || p.width != p0.width;
 				edges = edges || p.edge != p0.edge;
 				centres = centres || p.centre != (j + 0.5) / 5.0;
+				skews = skews || p.skew != 0.0;
+				lo = std::min(lo, p.skew);
+				hi = std::max(hi, p.skew);
 			}
+			leansBoth = lo < 0.0 && hi > 0.0;
 			if (coord == 0.0) {
 				CHECK_FALSE(widths);
 				CHECK_FALSE(edges);
 				CHECK_FALSE(centres);
+				CHECK_FALSE(skews); // symmetric, exactly
 			}
 			else {
-				CHECK(widths == (zone == 0 || zone == 3));
-				CHECK(edges == (zone == 1 || zone == 3));
-				CHECK(centres == (zone == 2 || zone == 3));
+				CHECK(widths == (zone == 0 || zone == 4));
+				CHECK(edges == (zone == 1 || zone == 4));
+				CHECK(centres == (zone == 2 || zone == 4));
+				CHECK(skews == (zone == 3 || zone == 4)); // Twist includes Asym
+				if (zone == 3) {
+					CHECK(leansBoth); // petals lean both ways
+				}
 			}
 		}
 	}
@@ -2139,7 +2217,7 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 	};
 	int at = 18;
 	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "edge",
-		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_twist" };
+		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_asym", "sym_twist" };
 	for (int k = 0; k < 3; ++k) {
 		const std::string r = "pinwheel_r" + std::to_string(k + 1) + "_";
 		keys.push_back({ at++, r + "on" });

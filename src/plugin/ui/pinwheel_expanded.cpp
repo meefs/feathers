@@ -715,7 +715,8 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 		if (is(pw::RField::Width)) return g.width.get();
 		if (is(pw::RField::Edge)) return g.edge.get();
 		if (is(pw::RField::SymZone)) return g.sym.get();
-		for (const pw::RField f : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymTwist }) {
+		for (const pw::RField f : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymAsym,
+	                           pw::RField::SymTwist }) {
 			if (is(f)) return g.sym->boxFor(static_cast<size_t>(p));
 		}
 	}

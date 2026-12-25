@@ -80,10 +80,12 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     function. At the bottom the petal is round, a smooth swell. At the top it is a lotus, an ogee: sides that bow out
     low on the petal, then curve in to meet at a sharp point. The bow rises steeply off the side, a hard chop, so stabs
     stay stabs. Every steep part lasts at least about 0.3 ms, so the point never clicks.
-  - Symmetry: a house mode cell with four zones (Width, Edge, Phase, Twist), each with its own unbounded coordinate.
-    At 0 every petal is identical and evenly spaced, exactly. Moving the coordinate varies the petals one from
-    another on phi triangles, as Murmuration's Motion and Disperser's Twist do. Width varies their widths, Edge their
-    outlines, Phase their spacing, and Twist all three at once at incommensurate rates. The sound and the picture use
+  - Symmetry: a house mode cell with five zones (Width, Edge, Phase, Asym, Twist), each with its own unbounded
+    coordinate. At 0 every petal is identical, symmetric and evenly spaced, exactly. Moving the coordinate varies the
+    petals one from another on phi triangles, as Murmuration's Motion and Disperser's Twist do. Width varies their
+    widths, Edge their outlines, Phase their spacing, and Asym how each leans: one side steeper, the other longer, so
+    the chop's attack and release differ — a sharp attack with a slow release (a plucked chop) or a swell that cuts
+    off — each petal its own way. Twist moves all four at once at incommensurate rates. The sound and the picture use
     the same per-petal values.
 - **The effects**, a column left of the picture, one of each, acting in this order:
   - Repeat (Depth, Slice, Decay, Pitch, Rev): each petal catches a slice of the sound as it arrives and rolls it while
@@ -143,7 +145,7 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
 
 The picture is an abstract line-art flower, face on, centred, with no stem, drawn from the engine. Each rotor is a ring
 of petals at its own radius, rotor 1 innermost, turning at its own real speed. Each petal is drawn by its outline
-(`petalOutlineOf`, the very curve that cuts the sound) at its own centre, width and edge from Symmetry. A petal's
+(`petalOutlineOf`, the very curve that cuts the sound) at its own centre, width, edge and lean from Symmetry. A petal's
 outline is a stroke whose weight is its rotor's Mass: a band between two copies of the outline offset in width, tapering
 to 1 px at the tip and at both base corners. It brightens while it acts. A ring that is off is a faint dotted circle.
 The crown is a fine violet fringe of many thin petals in a band of its own round the centre gauge, inside rotor 1's
@@ -207,10 +209,16 @@ armable and routable).
   1 - ((1 - u + tau)^m - tau^m) / ((1 + tau)^m - tau^m), m = kLotusSpire, tau the tip's rounding. Both steep parts are
   floored at about 0.3 ms. A rotor's window is the largest over its petals.
 - **Symmetry** gives each zone's amount as fade x (0.4 + 0.6 x tri(coord x rate + offset)), fading in over the first
-  half unit and exactly 0 at 0. Width, Edge and Phase use rate phi^-1/2; Twist uses phi^1/2, phi and phi^3/2 for
-  width, edge and phase. Petal j takes the triangle tri((j + 1) / phi^p) (p = 1 width, 3 edge, 4 phase; not 2, whose triangles are the same
-  as 1's, since 1 / phi^2 = 1 - 1 / phi): its centre
-  (j + 1/2 + 0.8 phase (t - 1/2)) / P, its width w (1 + 0.8 width (2t - 1)), its edge E + edge (t - 1/2).
+  half unit and exactly 0 at 0. Width, Edge, Phase and Asym use rate phi^-1/2; Twist uses phi^1/2, phi, phi^3/2 and
+  phi^2 for width, edge, phase and asym. Petal j takes the triangle tri((j + 1) / phi^p) (p = 1 width, 3 edge, 4
+  phase, 5 asym — since phi^-n is an integer plus F(n) phi, these are tri(F(n) (j + 1) phi) for F = 1, 2, 3, 5, four
+  distinct sequences; not 2, whose triangles are 1's, since 1 / phi^2 = 1 - 1 / phi): its centre
+  (j + 1/2 + 0.8 phase (t - 1/2)) / P, its width w (1 + 0.8 width (2t - 1)), its edge E + edge (t - 1/2), and its skew
+  k = 0.8 asym (2t - 1), both signs.
+- **Asym's lean** maps x across the petal (-1 the side the reader meets first, 1 the other) onto the symmetric
+  outline's 0..1 with the peak moved to x = k: [-1, k] onto its rise, [k, 1] onto its fall, u = (x + 1) / (k + 1) or
+  (1 - x) / (1 - k). The petal's width is unchanged; its sides take (1 + k) and (1 - k) of it, each side's steep part
+  floored at its own share. At k = 0 it is the symmetric outline, to the bit (`skewedAcrossOf`).
 - **Retrig and Phase.** A rotor's effective angle is its turns plus an offset: Phase for rotor 1 and a free rotor,
   Ratio x Phase for a clutched one. A retrigger (a note, Retrig on) lands on the rotors' next computed sample, as a
   Notes gust does. It sets rotor 1's turns and every unlocked rotor's to 0; a locked rotor follows rotor 1. The jump is

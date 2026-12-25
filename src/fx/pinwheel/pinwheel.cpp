@@ -526,7 +526,7 @@ void Pinwheel::advance(int n) noexcept {
 		laws[static_cast<size_t>(k)] = lawOf(k);
 		// EACH ROTOR's PETALS, Symmetry and all, once a call: the same per-petal values the picture draws.
 		const RotorSettings& rs = target_.rotors[static_cast<size_t>(k)];
-		const Symmetry sym = symmetryOf(rs.symZone, rs.sym[static_cast<size_t>(std::clamp(rs.symZone, 0, 3))]);
+		const Symmetry sym = symmetryOf(rs.symZone, rs.sym[static_cast<size_t>(std::clamp(rs.symZone, 0, static_cast<int>(SymZone::kCount) - 1))]);
 		const double width = petalWidthOf(rs.width);
 		for (int j = 0; j < kPetalsMax; ++j) {
 			petals_[static_cast<size_t>(k)][static_cast<size_t>(j)] = petalOf(j, rs.petals, width, rs.edge, sym);
