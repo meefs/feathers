@@ -57,7 +57,6 @@ SpinnerSettings spinnerDefaults(int spinner) {
 	s.edge = d(Field::Edge);
 	s.does = static_cast<int>(std::lround(d(Field::Does)));
 	s.depth = d(Field::Depth);
-	s.reso = d(Field::Reso);
 	return s;
 }
 
@@ -78,7 +77,7 @@ Row rowOf(const State& state) {
 	put(Param::Breeze, s.breeze);
 	put(Param::Mass, s.mass);
 	put(Param::Drag, s.drag);
-	put(Param::Top, s.top);
+	put(Param::Top, s.topRate);
 	put(Param::Track, on(s.track));
 	put(Param::Governor, s.governor);
 	put(Param::Steps, on(s.steps));
@@ -98,10 +97,15 @@ Row rowOf(const State& state) {
 		f(Field::Edge, sp.edge);
 		f(Field::Does, static_cast<float>(sp.does));
 		f(Field::Depth, sp.depth);
-		f(Field::Reso, sp.reso);
 	}
 	put(Param::Doppler, s.doppler);
 	put(Param::Air, s.air);
+	put(Param::FilterCutoff, s.filterCutoff);
+	put(Param::FilterReso, s.filterReso);
+	put(Param::CrushBalance, s.crushBalance);
+	put(Param::RepeatSlice, static_cast<float>(s.repeatSlice));
+	put(Param::PanSpread, s.panSpread);
+	put(Param::GateFloor, s.gateFloor);
 	put(Param::HpWet, s.hpWet);
 	put(Param::SubThru, on(s.subThru));
 	put(Param::Mix, s.mix);
@@ -132,7 +136,7 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 	s.breeze = read(Param::Breeze);
 	s.mass = read(Param::Mass);
 	s.drag = read(Param::Drag);
-	s.top = read(Param::Top);
+	s.topRate = read(Param::Top);
 	s.track = readOn(Param::Track);
 	s.governor = read(Param::Governor);
 	s.steps = readOn(Param::Steps);
@@ -153,10 +157,15 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 		sp.edge = f(Field::Edge);
 		sp.does = std::clamp(fi(Field::Does), 0, static_cast<int>(Does::kCount) - 1);
 		sp.depth = f(Field::Depth);
-		sp.reso = f(Field::Reso);
 	}
 	s.doppler = read(Param::Doppler);
 	s.air = read(Param::Air);
+	s.filterCutoff = read(Param::FilterCutoff);
+	s.filterReso = read(Param::FilterReso);
+	s.crushBalance = read(Param::CrushBalance);
+	s.repeatSlice = std::clamp(readInt(Param::RepeatSlice), 0, static_cast<int>(kSliceBeats.size()) - 1);
+	s.panSpread = read(Param::PanSpread);
+	s.gateFloor = read(Param::GateFloor);
 	s.hpWet = read(Param::HpWet);
 	s.subThru = readOn(Param::SubThru);
 	s.mix = read(Param::Mix);

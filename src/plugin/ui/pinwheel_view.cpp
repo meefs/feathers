@@ -204,6 +204,22 @@ float PinwheelView::petalAngle(int ring, int petal) const {
 	return kTwoPi * (turn + static_cast<float>(petal) / static_cast<float>(std::max(1, r.petals))) - 0.5f * kTwoPi * 0.5f;
 }
 
+float PinwheelView::ringFill(int ring) const {
+	const Ring& r = model_.rings[static_cast<size_t>(ring)];
+	if (!r.on) {
+		return 0.0f;
+	}
+	const double u = (std::log2(std::max(1.0e-6, r.mass)) - pw::kMassLog2Min) / (pw::kMassLog2Max - pw::kMassLog2Min);
+	return kMaxFill * static_cast<float>(std::clamp(u, 0.0, 1.0));
+}
+
+float PinwheelView::outlineRadius(int ring, float x) const {
+	const Ring& r = model_.rings[static_cast<size_t>(ring)];
+	const float a = ringInner(ring);
+	const double u = 1.0 - std::fabs(std::clamp(static_cast<double>(x), -1.0, 1.0));
+	return a + static_cast<float>(pw::petalOutlineOf(u, r.edge)) * (ringOuter(ring) - a);
+}
+
 float PinwheelView::ringBrightness(int ring) const {
 	const Ring& r = model_.rings[static_cast<size_t>(ring)];
 	return r.on ? 0.35f + 0.65f * std::clamp(r.shape, 0.0f, 1.0f) : 0.0f;
@@ -244,6 +260,10 @@ bool PinwheelView::refresh() {
 		r.free = static_cast<int>(std::lround(fieldOf(pw::spinnerParam(k, pw::Field::Rotor)))) == static_cast<int>(pw::Rotor::Free);
 		r.petals = std::clamp(static_cast<int>(std::lround(fieldOf(pw::spinnerParam(k, pw::Field::Petals)))), pw::kPetalsMin, pw::kPetalsMax);
 		r.width = pw::petalWidthOf(fieldOf(pw::spinnerParam(k, pw::Field::Width)));
+		r.edge = fieldOf(pw::spinnerParam(k, pw::Field::Edge));
+		// ITS ROTOR's MASS: the spin's, or a Free ring's own (the spin's shifted by its offset).
+		const double spin = pw::massOf(fieldOf(pw::Param::Mass));
+		r.mass = r.free ? spin * pw::offsetScaleOf(fieldOf(pw::spinnerParam(k, pw::Field::MassOff))) : spin;
 	}
 	const size_t count = host_.readingCountAt(device_);
 	if (count < static_cast<size_t>(pw::Reading::kCount)) {
@@ -276,7 +296,7 @@ bool PinwheelView::refresh() {
 			const Ring& x = a.rings[k];
 			const Ring& y = b.rings[k];
 			if (x.on != y.on || x.free != y.free || x.angle != y.angle || x.shape != y.shape || x.speed != y.speed
-			    || x.petals != y.petals || x.width != y.width) {
+			    || x.petals != y.petals || x.width != y.width || x.edge != y.edge || x.mass != y.mass) {
 				return false;
 			}
 		}
@@ -325,22 +345,29 @@ void PinwheelView::drawRing(visage::Canvas& canvas, int k) const {
 		}
 		return;
 	}
-	// THE PETALS: each an outline from the ring's inner edge, swelling to its half-width at the middle, to a tip at the
-	// outer edge, as wide (round the ring) as Width says of its share.
-	canvas.setColor(withAlpha(hue, ringBrightness(k)));
+	// THE PETALS: each drawn by its outline (`outlineRadius`, the curve that cuts the sound) across its share of the
+	// ring at Width, filled the more solidly the heavier its rotor, and outlined brighter while it acts.
 	const float half = 0.5f * static_cast<float>(r.width) * kTwoPi / static_cast<float>(r.petals);
-	const float mid = 0.5f * (a + b);
+	const float fill = ringFill(k);
+	const auto at = [&](float rad, float ang) { return visage::Point { c.x + rad * std::cos(ang), c.y + rad * std::sin(ang) }; };
 	for (int j = 0; j < r.petals; ++j) {
 		const float t = petalAngle(k, j);
-		const auto at = [&](float rad, float ang) { return visage::Point { c.x + rad * std::cos(ang), c.y + rad * std::sin(ang) }; };
-		const visage::Point base = at(a, t);
-		const visage::Point tip = at(b, t);
-		const visage::Point l = at(mid, t - half);
-		const visage::Point rr = at(mid, t + half);
-		canvas.segment(base.x, base.y, l.x, l.y, 1.2f, true);
-		canvas.segment(l.x, l.y, tip.x, tip.y, 1.2f, true);
-		canvas.segment(tip.x, tip.y, rr.x, rr.y, 1.2f, true);
-		canvas.segment(rr.x, rr.y, base.x, base.y, 1.2f, true);
+		std::array<visage::Point, 2 * kOutlineSteps + 1> pts {};
+		for (int i = 0; i <= 2 * kOutlineSteps; ++i) {
+			const float x = -1.0f + static_cast<float>(i) / static_cast<float>(kOutlineSteps);
+			pts[static_cast<size_t>(i)] = at(outlineRadius(k, x), t + x * half);
+		}
+		if (fill > 0.0f) {
+			canvas.setColor(withAlpha(hue, fill));
+			const visage::Point base = at(a, t);
+			for (size_t i = 0; i + 1 < pts.size(); ++i) {
+				canvas.triangle(base.x, base.y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y);
+			}
+		}
+		canvas.setColor(withAlpha(hue, ringBrightness(k)));
+		for (size_t i = 0; i + 1 < pts.size(); ++i) {
+			canvas.segment(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, 1.2f, true);
+		}
 	}
 	// A FREE RING's OWN SPEED: a tick on its rim, on the gauge's scale.
 	if (r.free) {

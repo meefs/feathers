@@ -94,11 +94,13 @@ LowBand svfStep(Svf& f, double x, double g, double k) {
 // WHAT A PETAL DOES.                                                                                //
 //--------------------------------------------------------------------------------------------------//
 
-void FilterDoes::process(double& l, double& r, double shape, const SpinnerSettings& s, double sampleRate) noexcept {
-	// A RESONANT LOWPASS closing as the petal covers, the sound blended into it: an open petal is the sound itself.
-	const double hz = std::min(shadeHzOf(shape, s.depth), 0.45 * sampleRate);
+void FilterDoes::process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all,
+                         double sampleRate) noexcept {
+	// A RESONANT LOWPASS closing as the petal covers (the EFFECTS row's Cutoff and Reso), the sound blended into it: an open
+	// petal is the sound itself.
+	const double hz = std::min(shadeHzOf(shape, s.depth, all.filterCutoff), 0.45 * sampleRate);
 	const double g = std::tan(std::numbers::pi * hz / sampleRate);
-	const double k = shadeDampingOf(s.reso);
+	const double k = shadeDampingOf(all.filterReso);
 	const double blend = shadeBlendOf(shape, s.depth);
 	const LowBand a = svfStep(svf[0], l, g, k);
 	const LowBand b = svfStep(svf[1], r, g, k);
@@ -106,13 +108,14 @@ void FilterDoes::process(double& l, double& r, double shape, const SpinnerSettin
 	r += blend * (b.low - r);
 }
 
-void PanDoes::process(double& l, double& r, double shape, const SpinnerSettings& s) noexcept {
+void PanDoes::process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all) noexcept {
 	// EACH PASS THROWS THE OTHER WAY: the side flips on every leading edge.
 	if (shape > 0.0 && !covering) {
 		dir = -dir;
 	}
 	covering = shape > 0.0;
-	const double p = dir * std::clamp(static_cast<double>(s.depth), 0.0, 1.0) * shape;
+	const double p = dir * std::clamp(static_cast<double>(s.depth), 0.0, 1.0) * shape
+	                 * std::clamp(static_cast<double>(all.panSpread), 0.0, 1.0);
 	if (p == 0.0) {
 		return;
 	}
@@ -124,17 +127,20 @@ void PanDoes::process(double& l, double& r, double shape, const SpinnerSettings&
 	r = g.right * fr;
 }
 
-void CrushDoes::process(double& l, double& r, double shape, const SpinnerSettings& s) noexcept {
+void CrushDoes::process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all) noexcept {
 	const double a = std::clamp(static_cast<double>(s.depth), 0.0, 1.0) * shape;
 	if (a <= 0.0) {
 		left = 0;
 		return;
 	}
 	if (--left <= 0) {
-		left = crushHoldOf(a);
-		const double step = crushStepOf(a);
-		heldL = step * std::round(l / step);
-		heldR = step * std::round(r / step);
+		// THE EFFECTS ROW's BALANCE: how much of the amount is bits, how much rate.
+		left = crushHoldOf(a * crushRateShareOf(all.crushBalance));
+		// NO BIT REDUCTION ASKED (the balance all rate): the held value is the sound as it came, not on any grid.
+		const double bits = a * crushBitsShareOf(all.crushBalance);
+		const double step = crushStepOf(bits);
+		heldL = bits > 0.0 ? step * std::round(l / step) : l;
+		heldR = bits > 0.0 ? step * std::round(r / step) : r;
 	}
 	const double blend = std::min(1.0, kCrushBlend * a);
 	l += blend * (heldL - l);
@@ -152,7 +158,7 @@ void RepeatDoes::reset() noexcept {
 	quiet = kRepeatLine;
 }
 
-void RepeatDoes::process(double& l, double& r, double shape, double passHz, const SpinnerSettings& s,
+void RepeatDoes::process(double& l, double& r, double shape, int sliceSamples, const SpinnerSettings& s,
                          double sampleRate) noexcept {
 	constexpr int mask = kRepeatLine - 1;
 	write = (write + 1) & mask;
@@ -163,7 +169,7 @@ void RepeatDoes::process(double& l, double& r, double shape, double passHz, cons
 	if (shape > 0.0 && (!covering || t >= kRepeatHold)) {
 		start = write;
 		t = 0;
-		slice = repeatSliceOf(passHz, sampleRate);
+		slice = std::max(2, sliceSamples);
 	}
 	covering = shape > 0.0;
 	if (!covering) {
@@ -183,6 +189,7 @@ void RepeatDoes::process(double& l, double& r, double shape, double passHz, cons
 		repR = at(lineR, slice + i) + u * (repR - at(lineR, slice + i));
 	}
 	++t;
+	lastRoll = repL;
 	const double mixIn = std::clamp(static_cast<double>(s.depth), 0.0, 1.0) * shape;
 	l += mixIn * (repL - l);
 	r += mixIn * (repR - r);
@@ -308,7 +315,7 @@ void Pinwheel::kick() noexcept {
 }
 
 Pinwheel::RotorLaw Pinwheel::mainLaw() const noexcept {
-	return { massOf(target_.mass), dragOf(target_.drag), topHzOf(target_.top, target_.track, key_) };
+	return { massOf(target_.mass), dragOf(target_.drag), topHzOf(target_.topRate, secondsPerBeat(), target_.track, key_) };
 }
 
 Pinwheel::RotorLaw Pinwheel::freeLaw(int k) const noexcept {
@@ -399,8 +406,9 @@ void Pinwheel::advance(int n) noexcept {
 			const double phase = free ? frac(petals * free_[ks].theta) : frac(petals * ratio * main_.theta);
 			const double passHz = petals * (free ? free_[ks].turnHz : ratio * main_.turnHz);
 			const double width = petalWidthOf(sp.width);
-			a.shape[ks] = static_cast<float>(petalShapeOf(phase, width, edgeOf(sp.edge, width, passHz)));
+			a.shape[ks] = static_cast<float>(petalShapeOf(phase, width, sp.edge, passHz));
 			a.passHz[ks] = static_cast<float>(passHz);
+			a.phase[ks] = static_cast<float>(phase);
 		}
 		a.spin = static_cast<float>(std::sin(kTwoPi * frac(main_.theta)));
 		a.speed = static_cast<float>(main_.s);
@@ -494,6 +502,8 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 
 	const double doppler = std::clamp(static_cast<double>(target_.doppler), 0.0, 1.0) * kDopplerSeconds * sampleRate_;
 	const double air = std::clamp(static_cast<double>(target_.air), 0.0, 1.0);
+	// THE REPEAT SLICE, on the grid (the EFFECTS row's), every spinner on Repeat.
+	const int slice = repeatSliceOf(target_.repeatSlice, spb, sampleRate_);
 	int spinnersOn = 0;
 	for (const SpinnerSettings& sp : target_.spinners) {
 		spinnersOn += sp.on ? 1 : 0;
@@ -578,21 +588,23 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			const SpinnerSettings& sp = target_.spinners[ks];
 			const double shape = a.shape[ks];
 			lastShape_[ks] = shape;
+			lastPhase_[ks] = a.phase[ks];
+			lastPassHz_[ks] = a.passHz[ks];
 			if (!sp.on) {
 				prevShape_[ks] = 0.0f;
 				continue;
 			}
 			switch (static_cast<Does>(sp.does)) {
 			case Does::Gate: {
-				const double g = gateGainOf(shape, sp.depth);
+				const double g = gateGainOf(shape, sp.depth, target_.gateFloor);
 				wl *= g;
 				wr *= g;
 				break;
 			}
-			case Does::Filter: filter_[ks].process(wl, wr, shape, sp, sampleRate_); break;
-			case Does::Pan: pan_[ks].process(wl, wr, shape, sp); break;
-			case Does::Crush: crush_[ks].process(wl, wr, shape, sp); break;
-			default: repeat_[ks].process(wl, wr, shape, a.passHz[ks], sp, sampleRate_); break;
+			case Does::Filter: filter_[ks].process(wl, wr, shape, sp, target_, sampleRate_); break;
+			case Does::Pan: pan_[ks].process(wl, wr, shape, sp, target_); break;
+			case Does::Crush: crush_[ks].process(wl, wr, shape, sp, target_); break;
+			default: repeat_[ks].process(wl, wr, shape, slice, sp, sampleRate_); break;
 			}
 			// AIR: a breath on each leading edge, falling over its own pass's share.
 			if (shape > 0.0 && prevShape_[ks] == 0.0f) {
@@ -671,6 +683,7 @@ void Pinwheel::publish() noexcept {
 	v[static_cast<size_t>(Reading::TurnHz)] = static_cast<float>(main_.turnHz);
 	v[static_cast<size_t>(Reading::SecondsPerBeat)] = static_cast<float>(secondsPerBeat());
 	v[static_cast<size_t>(Reading::GustSeq)] = static_cast<float>(gusts_ % 65536u);
+	v[static_cast<size_t>(Reading::HaveTempo)] = clock_.haveTempo() ? 1.0f : 0.0f;
 	const Ahead& last = ring_[static_cast<size_t>((read_ - 1) & (kRing - 1))];
 	for (int k = 0; k < kSpinners; ++k) {
 		const SpinnerSettings& sp = target_.spinners[static_cast<size_t>(k)];
@@ -731,12 +744,32 @@ const OpsPinwheel* asWheel(const void* storage) noexcept {
 	return static_cast<const OpsPinwheel*>(storage);
 }
 
-bool formatText(size_t control, double value, const device::TextView&, char* out, size_t size) {
+bool formatText(size_t control, double value, const device::TextView& view, char* out, size_t size) {
 	const auto say = [&](const char* text) {
 		std::snprintf(out, size, "%s", text);
 		return true;
 	};
+	const auto reading = [&](Reading r, float otherwise) {
+		const auto i = static_cast<size_t>(r);
+		if (view.reading == nullptr || view.readingCount == nullptr || view.readingCount(view.host) <= i) {
+			return otherwise;
+		}
+		const float v = view.reading(view.host, i);
+		return std::isfinite(v) ? v : otherwise;
+	};
 	switch (static_cast<Param>(control)) {
+	case Param::Top: {
+		// ON THE GRID, ITS STEP (with a tempo); PAST IT, OR WITH NO TEMPO, ITS HZ.
+		const double rate = topRateOf(static_cast<float>(value));
+		const bool tempo = reading(Reading::HaveTempo, 0.0f) >= 0.5f;
+		if (tempo && rate <= kTopGridMax) {
+			return say(kTopGridNames[static_cast<size_t>(std::lround(rate - kTopRateMin))]);
+		}
+		const double spb = std::max(1.0e-3, static_cast<double>(reading(Reading::SecondsPerBeat, static_cast<float>(kFallbackSecondsPerBeat))));
+		const double hz = std::exp2(rate) / spb;
+		std::snprintf(out, size, hz < 10.0 ? "%.2f Hz" : (hz < 100.0 ? "%.1f Hz" : "%.0f Hz"), hz);
+		return true;
+	}
 	case Param::HpWet: return value <= fx::kWetHighpassLog2Min + 1.0e-6 ? say("Off") : false;
 	default: return false;
 	}

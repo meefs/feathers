@@ -65,12 +65,23 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	breeze_ = knob(pw::Param::Breeze, "Breeze");
 	mass_ = box(pw::Param::Mass, "Mass");
 	top_ = box(pw::Param::Top, "Top");
+	{
+		// TOP READS ON THE GRID (1/1 .. 1/32), THEN IN HZ: the device's own text.
+		const DeviceControl* adapter = &control(pw::Param::Top);
+		top_->setReadoutFormatter([adapter](double at) { return adapter->textAt(at); });
+	}
 	track_ = chip(pw::Param::Track, "Track");
 	governor_ = knob(pw::Param::Governor, "");
 	triplet_ = chip(pw::Param::Triplet, "Triplet");
 	brake_ = chip(pw::Param::Brake, "Brake");
 	doppler_ = knob(pw::Param::Doppler, "Doppler");
 	air_ = knob(pw::Param::Air, "Air");
+	cutoff_ = knob(pw::Param::FilterCutoff, "Cutoff");
+	reso_ = knob(pw::Param::FilterReso, "Reso");
+	balance_ = knob(pw::Param::CrushBalance, "Bits/Rate");
+	slice_ = box(pw::Param::RepeatSlice, "Slice");
+	spread_ = knob(pw::Param::PanSpread, "Spread");
+	floor_ = knob(pw::Param::GateFloor, "Floor");
 	seed_ = box(pw::Param::Seed, "Seed");
 	rate_ = box(pw::Param::Rate, "Clock");
 	hpWet_ = std::make_unique<FaderPill>(control(pw::Param::HpWet), "HP");
@@ -83,7 +94,6 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 		const auto f = [&](pw::Field field) { return pw::spinnerParam(k, field); };
 		g.depth = knob(f(pw::Field::Depth), "");
 		g.does = box(f(pw::Field::Does), "Does");
-		g.reso = std::make_unique<FaderPill>(control(f(pw::Field::Reso)), "Reso");
 		g.width = knob(f(pw::Field::Width), "Width");
 		g.edge = knob(f(pw::Field::Edge), "Edge");
 		g.petals = box(f(pw::Field::Petals), "Petals");
@@ -95,7 +105,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 		}
 		// SPINNER k's ON IS ITS DEPTH's NAME: a chip reading its number, lit while it is on.
 		g.on = NameChip::attach(*g.depth, control(f(pw::Field::On)), kNumbers[k]);
-		for (visage::Frame* fr : std::initializer_list<visage::Frame*> { g.depth.get(), g.does.get(), g.reso.get(), g.width.get(),
+		for (visage::Frame* fr : std::initializer_list<visage::Frame*> { g.depth.get(), g.does.get(), g.width.get(),
 		                                                                 g.edge.get(), g.petals.get(), g.rotor.get(), g.ratio.get(),
 		                                                                 g.offsets[0].get(), g.offsets[1].get(), g.offsets[2].get() }) {
 			addChild(fr);
@@ -107,8 +117,8 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	for (visage::Frame* fr : std::initializer_list<visage::Frame*> {
 	         view_.get(), windFader_.get(), dragFader_.get(), windMeter_.get(), speedMeter_.get(), trig_.get(), hits_.get(),
 	         notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), mass_.get(), top_.get(), track_.get(),
-	         governor_.get(), triplet_.get(), brake_.get(), doppler_.get(), air_.get(), seed_.get(), rate_.get(), hpWet_.get(),
-	         subThru_.get(), mix_.get() }) {
+	         governor_.get(), triplet_.get(), brake_.get(), doppler_.get(), air_.get(), cutoff_.get(), reso_.get(), balance_.get(),
+	         slice_.get(), spread_.get(), floor_.get(), seed_.get(), rate_.get(), hpWet_.get(), subThru_.get(), mix_.get() }) {
 		addChild(fr);
 	}
 }
@@ -137,15 +147,14 @@ int PinwheelExpanded::stateKey() const {
 		key |= (isLive(p) ? 1 : 0) << bit++;
 	}
 	for (int k = 0; k < pw::kSpinners; ++k) {
-		for (const pw::Field f : { pw::Field::Ratio, pw::Field::Reso }) {
-			key |= (isLive(pw::spinnerParam(k, f)) ? 1 : 0) << bit++;
-		}
+		key |= (isLive(pw::spinnerParam(k, pw::Field::Ratio)) ? 1 : 0) << bit++;
 	}
 	return key;
 }
 
 void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
-	for (Knob* k : { gust_.get(), breeze_.get(), governor_.get(), doppler_.get(), air_.get(), mix_.get() }) {
+	for (Knob* k : { gust_.get(), breeze_.get(), governor_.get(), doppler_.get(), air_.get(), cutoff_.get(), reso_.get(),
+	                 balance_.get(), spread_.get(), floor_.get(), mix_.get() }) {
 		k->setModulation(mod, history);
 	}
 	for (Group& g : spinners_) {
@@ -162,7 +171,8 @@ void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
 visage::Point PinwheelExpanded::minimumSize() const {
 	const float groups = kLabelHeight + 2.0f * kCellHeight + kStackGap + kRowGap;
 	const float rows = kLabelHeight + kCellHeight + kRowGap;
-	const float h = kPad + kFlower + kRowGap + groups + rows + kCellHeight + kPad;
+	const float effects = 2.0f * kLabelHeight + kCellHeight + kRowGap;
+	const float h = kPad + kFlower + kRowGap + groups + 2.0f * rows + effects + kCellHeight + kPad;
 	return { kPad * 2.0f + kContentWidth, h };
 }
 
@@ -208,11 +218,7 @@ void PinwheelExpanded::layOut() {
 		groups_[static_cast<size_t>(k)] = { gx - 4.0f, groupsTop - 2.0f, kGroupWidth + 8.0f, b + kCellHeight - groupsTop + 4.0f };
 		g.depth->setBounds(gx, a, kCell, kCellHeight);
 		NameChip::place(*g.depth, *g.on);
-		{
-			const float top = a + 0.5f * (kCellHeight - ValueBox::kHeight - kStackGap - kPillHeight);
-			g.does->setBounds(gx + kCell + 3.0f, top, kCell - 6.0f, ValueBox::kHeight);
-			g.reso->setBounds(gx + kCell + 3.0f, top + ValueBox::kHeight + kStackGap, kCell - 6.0f, kPillHeight);
-		}
+		g.does->setBounds(gx + kCell + 3.0f, a + 0.5f * (kCellHeight - ValueBox::kHeight), kCell - 6.0f, ValueBox::kHeight);
 		g.width->setBounds(gx + 2.0f * kCell, a, kCell, kCellHeight);
 		g.edge->setBounds(gx + 3.0f * kCell, a, kCell, kCellHeight);
 		g.petals->setBounds(gx + 3.0f, b + 0.5f * (kCellHeight - ValueBox::kHeight), kCell - 6.0f, ValueBox::kHeight);
@@ -229,7 +235,6 @@ void PinwheelExpanded::layOut() {
 				                        pw3, kPillHeight);
 			}
 		}
-		g.reso->setVisible(isLive(pw::spinnerParam(k, pw::Field::Reso)));
 		g.ratio->setVisible(isLive(pw::spinnerParam(k, pw::Field::Ratio)));
 		const pw::Field offsets[] = { pw::Field::MassOff, pw::Field::DragOff, pw::Field::TopOff };
 		for (size_t o = 0; o < 3; ++o) {
@@ -238,12 +243,13 @@ void PinwheelExpanded::layOut() {
 	}
 	y = groupsTop + kLabelHeight + 2.0f * kCellHeight + kStackGap + kRowGap;
 
-	// THE CAPTIONED ROW: WIND & FEEDS, the MAIN ROTOR, AROUND.
+	// WIND & FEEDS, and AROUND.
 	rowY_ = y;
 	y += kLabelHeight;
 	const auto pairTop = [&](float rowY) { return rowY + 0.5f * kCellHeight - 0.5f * kStackGap - SwitchChip::kHeight; };
 	const auto pairLow = [&](float rowY) { return rowY + 0.5f * kCellHeight + 0.5f * kStackGap; };
 	const auto boxY = [&](float rowY) { return rowY + (kCellHeight - ValueBox::kHeight) * 0.5f; };
+	const auto chipY = [&](float rowY) { return rowY + (kCellHeight - SwitchChip::kHeight) * 0.5f; };
 	trig_->setBounds(left + 0.5f * (kCell - TrigPad::kDiameter), y + 0.5f * (kCellHeight - TrigPad::kDiameter), TrigPad::kDiameter,
 	                 TrigPad::kDiameter);
 	hits_->setBounds(left + kCell + 4.0f, pairTop(y), kCell - 8.0f, SwitchChip::kHeight);
@@ -253,21 +259,46 @@ void PinwheelExpanded::layOut() {
 	poisson_->setVisible(isLive(pw::Param::Poisson));
 	gust_->setBounds(left + 3.0f * kCell, y, kCell, kCellHeight);
 	breeze_->setBounds(left + 4.0f * kCell, y, kCell, kCellHeight);
-	rotorX_ = left + 5.0f * kCell + kGroupGap;
-	mass_->setBounds(rotorX_, boxY(y), kCell - 6.0f, ValueBox::kHeight);
-	{
-		const float top = y + 0.5f * (kCellHeight - ValueBox::kHeight - kStackGap - SwitchChip::kHeight);
-		top_->setBounds(rotorX_ + kCell, top, kCell - 6.0f, ValueBox::kHeight);
-		track_->setBounds(rotorX_ + kCell + 4.0f, top + ValueBox::kHeight + kStackGap, kCell - 8.0f, SwitchChip::kHeight);
-	}
-	governor_->setBounds(rotorX_ + 2.0f * kCell, y, kCell, kCellHeight);
-	NameChip::place(*governor_, *steps_);
-	triplet_->setBounds(rotorX_ + 3.0f * kCell + 4.0f, pairTop(y), kCell - 8.0f, SwitchChip::kHeight);
-	brake_->setBounds(rotorX_ + 3.0f * kCell + 4.0f, pairLow(y), kCell - 8.0f, SwitchChip::kHeight);
-	triplet_->setVisible(isLive(pw::Param::Triplet));
-	aroundX_ = rotorX_ + 4.0f * kCell + kGroupGap;
+	aroundX_ = left + 5.0f * kCell + kGroupGap;
 	doppler_->setBounds(aroundX_, y, kCell, kCellHeight);
 	air_->setBounds(aroundX_ + kCell, y, kCell, kCellHeight);
+	y += kCellHeight + kRowGap;
+
+	// SPIN: only what you would play — Mass, Top (Track beside it), Governor·Steps (Triplet beside it), Brake.
+	spinY_ = y;
+	y += kLabelHeight;
+	mass_->setBounds(left, boxY(y), kCell - 6.0f, ValueBox::kHeight);
+	{
+		const float top = y + 0.5f * (kCellHeight - ValueBox::kHeight - kStackGap - SwitchChip::kHeight);
+		top_->setBounds(left + kCell, top, kCell - 6.0f, ValueBox::kHeight);
+		track_->setBounds(left + kCell + 4.0f, top + ValueBox::kHeight + kStackGap, kCell - 8.0f, SwitchChip::kHeight);
+	}
+	governor_->setBounds(left + 2.0f * kCell, y, kCell, kCellHeight);
+	NameChip::place(*governor_, *steps_);
+	triplet_->setBounds(left + 3.0f * kCell + 4.0f, chipY(y), kCell - 8.0f, SwitchChip::kHeight);
+	triplet_->setVisible(isLive(pw::Param::Triplet));
+	brake_->setBounds(left + 4.0f * kCell + 4.0f, chipY(y), kCell - 8.0f, SwitchChip::kHeight);
+	y += kCellHeight + kRowGap;
+
+	// EFFECTS: each effect's shared setting, under its own caption.
+	effectsY_ = y;
+	y += 2.0f * kLabelHeight;
+	float ex = left;
+	effectX_[0] = ex;
+	cutoff_->setBounds(ex, y, kCell, kCellHeight);
+	reso_->setBounds(ex + kCell, y, kCell, kCellHeight);
+	ex += 2.0f * kCell + kGroupGap;
+	effectX_[1] = ex;
+	balance_->setBounds(ex, y, kCell, kCellHeight);
+	ex += kCell + kGroupGap;
+	effectX_[2] = ex;
+	slice_->setBounds(ex + 3.0f, boxY(y), kCell - 6.0f, ValueBox::kHeight);
+	ex += kCell + kGroupGap;
+	effectX_[3] = ex;
+	spread_->setBounds(ex, y, kCell, kCellHeight);
+	ex += kCell + kGroupGap;
+	effectX_[4] = ex;
+	floor_->setBounds(ex, y, kCell, kCellHeight);
 	y += kCellHeight + kRowGap;
 
 	// THE MASTER STRIP: Seed and the Clock in one cell, HP and Sub Thru in one cell, and Mix, the one reached for most, last.
@@ -294,6 +325,14 @@ void PinwheelExpanded::refreshGreys() {
 	const bool filtering = host_.fieldAt(device_, static_cast<size_t>(pw::Param::HpWet)) > static_cast<float>(fx::kWetHighpassLog2Min);
 	subThru_->setEnabled(filtering && host_.fieldAt(device_, static_cast<size_t>(pw::Param::Mix)) > 0.0f);
 	hpWet_->setReadout(control(pw::Param::HpWet).text());
+	// EACH EFFECT's SHARED SETTING, heard only while some spinner that is on uses it.
+	const auto heard = [&](pw::Does d) { return pinwheelEffectHeard(host_, device_, d); };
+	cutoff_->setActive(heard(pw::Does::Filter));
+	reso_->setActive(heard(pw::Does::Filter));
+	balance_->setActive(heard(pw::Does::Crush));
+	slice_->setEnabled(heard(pw::Does::Repeat));
+	spread_->setActive(heard(pw::Does::Pan));
+	floor_->setActive(heard(pw::Does::Gate));
 	for (int k = 0; k < pw::kSpinners; ++k) {
 		Group& g = spinners_[static_cast<size_t>(k)];
 		const bool on = pinwheelSpinnerOn(host_, device_, k);
@@ -304,7 +343,6 @@ void PinwheelExpanded::refreshGreys() {
 		g.petals->setEnabled(on);
 		g.ratio->setEnabled(on);
 		g.rotor->setEnabled(on);
-		g.reso->setActive(on);
 		for (auto& o : g.offsets) {
 			o->setActive(on);
 		}
@@ -353,8 +391,17 @@ void PinwheelExpanded::draw(visage::Canvas& canvas) {
 	}
 	canvas.setColor(kMuted);
 	canvas.text("WIND & FEEDS", label, visage::Font::kLeft, kPad, rowY_, 5.0f * kCell, kLabelHeight);
-	canvas.text("MAIN ROTOR", label, visage::Font::kLeft, rotorX_, rowY_, 4.0f * kCell, kLabelHeight);
 	canvas.text("AROUND", label, visage::Font::kLeft, aroundX_, rowY_, 2.0f * kCell, kLabelHeight);
+	canvas.text("SPIN", label, visage::Font::kLeft, kPad, spinY_, 5.0f * kCell, kLabelHeight);
+	canvas.text("EFFECTS", label, visage::Font::kLeft, kPad, effectsY_, 5.0f * kCell, kLabelHeight);
+	static constexpr const char* kEffects[] = { "FILTER", "CRUSH", "REPEAT", "PAN", "GATE" };
+	static constexpr pw::Does kEffectDoes[] = { pw::Does::Filter, pw::Does::Crush, pw::Does::Repeat, pw::Does::Pan, pw::Does::Gate };
+	for (size_t i = 0; i < 5; ++i) {
+		canvas.setColor(withAlpha(kMuted, pinwheelEffectHeard(host_, device_, kEffectDoes[i]) ? 1.0f : 0.5f));
+		canvas.text(kEffects[i], label, visage::Font::kLeft, effectX_[i], effectsY_ + kLabelHeight, (i == 0 ? 2.0f : 1.0f) * kCell,
+		            kLabelHeight);
+	}
+	canvas.setColor(kMuted);
 	canvas.setColor(withAlpha(kLine, plot::kCoarseAlpha));
 	canvas.segment(kPad, stripY_, width() - kPad, stripY_, plot::kLineWidth, true);
 }
@@ -380,6 +427,12 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 	case pw::Param::Brake: return brake_.get();
 	case pw::Param::Doppler: return doppler_.get();
 	case pw::Param::Air: return air_.get();
+	case pw::Param::FilterCutoff: return cutoff_.get();
+	case pw::Param::FilterReso: return reso_.get();
+	case pw::Param::CrushBalance: return balance_.get();
+	case pw::Param::RepeatSlice: return slice_.get();
+	case pw::Param::PanSpread: return spread_.get();
+	case pw::Param::GateFloor: return floor_.get();
 	case pw::Param::HpWet: return hpWet_.get();
 	case pw::Param::SubThru: return subThru_.get();
 	case pw::Param::Mix: return mix_.get();
@@ -401,7 +454,6 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 		if (is(pw::Field::Edge)) return g.edge.get();
 		if (is(pw::Field::Does)) return g.does.get();
 		if (is(pw::Field::Depth)) return g.depth.get();
-		if (is(pw::Field::Reso)) return g.reso.get();
 	}
 	return nullptr;
 }

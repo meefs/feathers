@@ -141,6 +141,8 @@ private:
 [[nodiscard]] bool pinwheelStepsHeard(const backplane::DeviceHost& host, DeviceInstanceId id);
 /// WHETHER THE CLOCK BOX IS HEARD: while the Clock feed gusts, or the Governor holds the rotors to its one rate.
 [[nodiscard]] bool pinwheelClockHeard(const backplane::DeviceHost& host, DeviceInstanceId id);
+/// WHETHER AN EFFECT's SHARED SETTING IS HEARD: some spinner that is on uses it (the spinners' Does wake it).
+[[nodiscard]] bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id, fx::pinwheel::Does does);
 /// WHETHER SPINNER k IS ON (its controls greyed while it is not: its On chip on the same face wakes them).
 [[nodiscard]] bool pinwheelSpinnerOn(const backplane::DeviceHost& host, DeviceInstanceId id, int spinner);
 /// THE THREE RINGS' WIDTH CONTROLS, for the picture's handles.

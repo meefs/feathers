@@ -57,6 +57,16 @@ bool pinwheelSpinnerOn(const backplane::DeviceHost& host, DeviceInstanceId id, i
 	return host.fieldAt(id, static_cast<size_t>(pw::spinnerParam(spinner, pw::Field::On))) >= 0.5f;
 }
 
+bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id, pw::Does does) {
+	for (int k = 0; k < pw::kSpinners; ++k) {
+		if (pinwheelSpinnerOn(host, id, k)
+		    && std::lround(host.fieldAt(id, static_cast<size_t>(pw::spinnerParam(k, pw::Field::Does)))) == static_cast<long>(does)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 std::array<device::Modulatable*, pw::kSpinners> pinwheelWidths(const std::function<DeviceControl&(pw::Param)>& control) {
 	std::array<device::Modulatable*, pw::kSpinners> out {};
 	for (int k = 0; k < pw::kSpinners; ++k) {
@@ -70,6 +80,11 @@ PinwheelCard::PinwheelCard(backplane::DeviceHost& host, WidgetRegistry&, DeviceI
 	controls_.resize(static_cast<size_t>(pw::Param::kCount));
 	view_ = std::make_unique<PinwheelView>(host_, device_, pinwheelWidths([this](pw::Param p) -> DeviceControl& { return control(p); }));
 	top_ = std::make_unique<ValueBox>(control(pw::Param::Top), "Top");
+	{
+		// TOP READS ON THE GRID (1/1 .. 1/32), THEN IN HZ: the device's own text.
+		const DeviceControl* adapter = &control(pw::Param::Top);
+		top_->setReadoutFormatter([adapter](double at) { return adapter->textAt(at); });
+	}
 	trig_ = std::make_unique<TrigPad>(control(pw::Param::Trig),
 	                                  [&host, id](uint32_t& fires) { return pinwheelGustFires(host, id, fires); });
 	hits_ = std::make_unique<SwitchChip>(control(pw::Param::FeedHits), "Hits");

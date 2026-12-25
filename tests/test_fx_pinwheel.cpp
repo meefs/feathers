@@ -140,17 +140,45 @@ TEST_CASE("Pinwheel's laws: a rotor balances where freeSpeedOf says, a full wind
 		CHECK(std::fabs(pw::freeAccelOf(s, 0.3, c, 0.5)) < 1e-12);
 		CHECK(pw::freeSpeedOf(0.5 * pw::kStatic, c) == 0.0);
 	}
-	CHECK(pw::petalShapeOf(0.5, 0.5, 0.1) == 1.0);
-	CHECK(pw::petalShapeOf(0.0, 0.5, 0.1) == 0.0);
-	CHECK(pw::petalShapeOf(0.70, 0.5, 0.1) == doctest::Approx(0.5).epsilon(1e-9));
-	CHECK(pw::edgeOf(1.0f, 0.5, 100.0) == doctest::Approx(pw::kMinEdgeSeconds * 100.0));
-	CHECK(pw::edgeOf(0.0f, 0.5, 1.0) == doctest::Approx(0.25));
+	// THE OUTLINE: 0 at the side, 1 at the centre, for every Edge; round a sin^2, the lotus's S-side then its taper.
+	for (const float e : { 0.0f, 0.4f, 1.0f }) {
+		CHECK(pw::petalOutlineOf(0.0, e) == 0.0);
+		CHECK(pw::petalOutlineOf(1.0, e) == doctest::Approx(1.0).epsilon(1e-12));
+	}
+	CHECK(pw::petalOutlineOf(0.5, 0.0f) == doctest::Approx(0.5).epsilon(1e-12));
+	CHECK(pw::petalOutlineOf(pw::kLotusSide, 1.0f) == doctest::Approx((1.0 - pw::kLotusTip) + pw::kLotusTip * pw::kLotusSide).epsilon(1e-12));
+	CHECK(pw::petalOutlineOf(0.5 * pw::kLotusSide, 1.0f) == doctest::Approx(0.5 * (1.0 - pw::kLotusTip) + pw::kLotusTip * 0.5 * pw::kLotusSide).epsilon(1e-12));
+	// THE LOTUS's TIP IS POINTED: its slope there is kLotusTip; the round one's is flat.
+	CHECK((1.0 - pw::petalOutlineOf(0.99, 1.0f)) / 0.01 == doctest::Approx(pw::kLotusTip).epsilon(1e-9));
+	CHECK((1.0 - pw::petalOutlineOf(0.999, 0.0f)) / 0.001 < 0.01);
+	// THE WINDOW IS THE OUTLINE across the petal; the S-side never shorter than kMinEdgeSeconds.
+	CHECK(pw::petalShapeOf(0.5, 0.5, 1.0f, 1.0) == doctest::Approx(1.0));
+	CHECK(pw::petalShapeOf(0.0, 0.5, 1.0f, 1.0) == 0.0);
+	CHECK(pw::petalShapeOf(0.6, 0.5, 0.3f, 1.0) == doctest::Approx(pw::petalOutlineOf(0.6, 0.3f)).epsilon(1e-12));
+	CHECK(pw::sideFloorOf(0.5, 100.0) == doctest::Approx(pw::kMinEdgeSeconds * 100.0 / 0.25));
+	// TOP: the grid's whole steps, rounded onto them; past 1/32, as set; in Hz over the beat.
+	CHECK(pw::topRateOf(0.4f) == 0.0);
+	CHECK(pw::topRateOf(2.6f) == 3.0);
+	CHECK(pw::topRateOf(4.3f) == doctest::Approx(4.3).epsilon(1e-6));
+	CHECK(pw::topHzOf(0.0f, 0.5, false, -1) == doctest::Approx(2.0));
+	CHECK(pw::topHzOf(2.0f, 0.4, false, -1) == doctest::Approx(10.0));
+	// THE SHARED EFFECTS: Gate's floor, Filter's cutoff (two octaves either way), Crush's balance, Repeat's slice.
+	CHECK(pw::gateGainOf(1.0, 1.0f, 0.25f) == doctest::Approx(0.25));
+	CHECK(pw::gateGainOf(0.5, 0.8f, 0.0f) == doctest::Approx(0.6));
+	CHECK(pw::shadeHzOf(1.0, 1.0f, 0.0f) == doctest::Approx(pw::kShadeOpenHz * std::exp2(-(pw::kShadeOctaves - 2.0))));
+	CHECK(pw::shadeHzOf(1.0, 1.0f, 1.0f) == doctest::Approx(pw::kShadeOpenHz * std::exp2(-(pw::kShadeOctaves + 2.0))));
+	CHECK(pw::crushBitsShareOf(0.0f) == 1.0);
+	CHECK(pw::crushRateShareOf(0.0f) == 0.0);
+	CHECK(pw::crushBitsShareOf(1.0f) == 0.0);
+	CHECK(pw::crushRateShareOf(1.0f) == 1.0);
+	CHECK(pw::crushBitsShareOf(0.5f) == 1.0);
+	CHECK(pw::crushRateShareOf(0.5f) == 1.0);
 	// THE LADDER AT 120 BPM, in turns: a turn every 4, 2, 1, 1/2, 1/4, 1/8 beats is 0.5 .. 16 turns a second.
 	CHECK(pw::rungOf(5.0, 0, 64.0, 0.5, false) == 3);
 	CHECK(pw::rungOf(6.0, 3, 64.0, 0.5, false) == 3);
 	CHECK(pw::rungOf(7.0, 3, 64.0, 0.5, false) == 4);
 	CHECK(pw::topRungOf(5.0, 0.5, false) == 3);
-	CHECK(pw::topHzOf(3.0f, true, 72) == doctest::Approx(16.0).epsilon(1e-12));
+	CHECK(pw::topHzOf(2.0f, 0.5, true, 72) == doctest::Approx(16.0).epsilon(1e-12));
 	// THE FREE OFFSETS: 0.5 is the main rotor's own; the ends a quarter and four times; Drag shifted and clamped.
 	CHECK(pw::offsetScaleOf(0.5f) == 1.0);
 	CHECK(pw::offsetScaleOf(0.0f) == doctest::Approx(0.25));
@@ -175,10 +203,10 @@ TEST_CASE("Pinwheel's laws: a rotor balances where freeSpeedOf says, a full wind
 	CHECK(pw::crushStepOf(0.0) == doctest::Approx(std::exp2(-15.0)));
 	CHECK(pw::crushHoldOf(1.0) == 16);
 	CHECK(pw::crushHoldOf(0.0) == 1);
-	// REPEAT's SLICE: a quarter of the pass, clamped.
-	CHECK(pw::repeatSliceOf(10.0, kSampleRate) == 1200);
-	CHECK(pw::repeatSliceOf(1000.0, kSampleRate) == static_cast<int>(std::lround(pw::kRepeatMinSeconds * kSampleRate)));
-	CHECK(pw::repeatSliceOf(0.5, kSampleRate) == static_cast<int>(std::lround(pw::kRepeatMaxSeconds * kSampleRate)));
+	// REPEAT's SLICE: on the grid, 1/32 at 120 BPM is 3000 samples; never more than a quarter of the line.
+	CHECK(pw::repeatSliceOf(1, 0.5, kSampleRate) == 3000);
+	CHECK(pw::repeatSliceOf(0, 0.5, kSampleRate) == 1500);
+	CHECK(pw::repeatSliceOf(4, 0.5, kSampleRate) == pw::kRepeatLine / 4);
 }
 
 TEST_CASE("Pinwheel's main rotor follows its law: a light rotor in a breeze turns at the speed the law balances at") {
@@ -272,7 +300,7 @@ TEST_CASE("Pinwheel's Gate acts by the very curve its tick publishes: every samp
 		worst = std::max({ worst, std::fabs(t.left[i] - want), std::fabs(t.right[i] - want) });
 	}
 	CHECK(worst < 1e-6);
-	CHECK(*std::max_element(t.window.begin(), t.window.end()) == 1.0f);
+	CHECK(*std::max_element(t.window.begin(), t.window.end()) > 0.999f);
 	CHECK(*std::min_element(t.window.begin(), t.window.end()) == 0.0f);
 }
 
@@ -353,7 +381,7 @@ TEST_CASE("Pinwheel's Steps: the main rotor holds its rung, and a Free spinner w
 	s.governor = 1.0f;
 	s.steps = true;
 	s.drag = 1.0f; // the free speed is the wind less the friction
-	s.top = 6.0f;  // 64 turns a second
+	s.topRate = 5.0f; // 32 turns a beat: 64 a second at the fallback 120 BPM
 	s.mass = -3.0f;
 	s.breeze = 0.1f; // 4.2 .. 6.1 turns a second free: rung 3 (4 Hz)
 	sp(s, 1).on = true;
@@ -376,7 +404,9 @@ TEST_CASE("Pinwheel's Steps: the main rotor holds its rung, and a Free spinner w
 TEST_CASE("Pinwheel's Geared rings pass at Petals x Ratio x the main rotor's turns: 1, then 2 x 3 at Ratio 2") {
 	pw::Settings s = base();
 	s.breeze = 0.5f;
+	s.topRate = 3.0f; // 1/32: 16 turns a second, so there are passes to count
 	sp(s, 0).depth = 0.0f;
+	sp(s, 0).petals = 1;
 	sp(s, 1).on = true;
 	sp(s, 1).does = static_cast<int>(pw::Does::Gate);
 	sp(s, 1).depth = 0.0f;
@@ -385,6 +415,7 @@ TEST_CASE("Pinwheel's Geared rings pass at Petals x Ratio x the main rotor's tur
 	sp(s, 2).on = true;
 	sp(s, 2).does = static_cast<int>(pw::Does::Gate);
 	sp(s, 2).depth = 0.0f;
+	sp(s, 2).petals = 1;
 	sp(s, 2).ratio = 1; // 1/3
 	auto a = made(s);
 	auto b = made(s);
@@ -402,6 +433,7 @@ TEST_CASE("Pinwheel's Free spinner has its own rotor: four times the Top settles
 	pw::Settings s = base();
 	s.breeze = 1.0f;
 	s.mass = -4.0f;
+	s.topRate = 2.0f; // 8 turns a second
 	sp(s, 1).on = true;
 	sp(s, 1).rotor = static_cast<int>(pw::Rotor::Free);
 	sp(s, 1).topOff = 1.0f;
@@ -421,9 +453,10 @@ TEST_CASE("Pinwheel's Free spinner has its own rotor: four times the Top settles
 TEST_CASE("Pinwheel's Filter: an open petal is the sound itself, exactly, and a covering one darkens it") {
 	pw::Settings s = base();
 	s.breeze = 0.4f;
+	s.topRate = 2.0f;
 	sp(s, 0).does = static_cast<int>(pw::Does::Filter);
 	sp(s, 0).depth = 1.0f;
-	sp(s, 0).reso = 0.5f;
+	s.filterReso = 0.5f;
 	auto e = made(s);
 	size_t open = 0, openExact = 0, closed = 0, closedDiffer = 0, at = 0;
 	std::array<float, kTick> w {};
@@ -493,10 +526,12 @@ TEST_CASE("Pinwheel's Pan: each pass throws the sound the other way by Depth x t
 TEST_CASE("Pinwheel's Crush: where the petal is whole the sound is held on a 3-bit grid; where it is absent, untouched") {
 	pw::Settings s = base();
 	s.breeze = 0.3f;
+	s.topRate = 1.0f;
 	sp(s, 0).does = static_cast<int>(pw::Does::Crush);
 	sp(s, 0).depth = 1.0f;
 	sp(s, 0).edge = 1.0f;
 	sp(s, 0).width = 0.8f;
+	sp(s, 0).petals = 1;
 	auto e = made(s);
 	std::array<float, kTick> w {};
 	size_t whole = 0, onGrid = 0, absent = 0, exact = 0, at = 0;
@@ -512,8 +547,9 @@ TEST_CASE("Pinwheel's Crush: where the petal is whole the sound is held on a 3-b
 		std::vector<float> r = in;
 		e->processStereo(l.data(), r.data(), kTick);
 		for (size_t i = 0; i < static_cast<size_t>(kTick); ++i) {
-			run = w[i] == 1.0f ? run + 1 : 0;
-			// WHOLE FOR A HOLD AT LEAST: the held value was taken on the 3-bit grid (before that, a finer step's may stand).
+			// THE BITS ARE WHOLE, so 3 wherever the petal is past 16 - 13 a = 3.5 (a over 0.962): there for a hold at least,
+			// the held value was taken on the 3-bit grid (before that, a finer step's may stand).
+			run = w[i] > 0.97f ? run + 1 : 0;
 			if (run > pw::crushHoldOf(1.0)) {
 				++whole;
 				onGrid += std::fabs(l[i] / 0.25 - std::round(l[i] / 0.25)) < 1e-6 ? 1 : 0;
@@ -534,7 +570,7 @@ TEST_CASE("Pinwheel's Crush: where the petal is whole the sound is held on a 3-b
 TEST_CASE("Pinwheel's Repeat: each petal's first slice is the sound itself, then it loops, every slice again to the sample") {
 	pw::Settings s = base();
 	s.breeze = 0.2f;
-	s.top = 2.0f; // slow: long petals
+	s.topRate = 1.0f; // a turn every 1/8: slow, long petals
 	sp(s, 0).does = static_cast<int>(pw::Does::Repeat);
 	sp(s, 0).depth = 1.0f;
 	sp(s, 0).edge = 1.0f;
@@ -547,6 +583,8 @@ TEST_CASE("Pinwheel's Repeat: each petal's first slice is the sound itself, then
 	int startWas = -1;
 	float prev = 0.0f;
 	std::vector<float> outHist;
+	std::vector<double> rollHist;
+	double worstMix = 0.0;
 	for (int n = 0; n < 6 * 48000; ++n) {
 		float l = static_cast<float>(step * (n % 20000));
 		float r = l;
@@ -562,17 +600,23 @@ TEST_CASE("Pinwheel's Repeat: each petal's first slice is the sound itself, then
 		startWas = startNow;
 		prev = static_cast<float>(shape);
 		outHist.push_back(l);
-		if (shape != 1.0 || tSince < 0 || n < 48000) {
+		const double roll = e->repeatForTest(0).lastRollForTest();
+		rollHist.push_back(roll);
+		// THE SOUND IS THE ROLL BLENDED IN BY DEPTH x SHAPE, every covered sample.
+		if (shape > 0.0) {
+			worstMix = std::max(worstMix, std::fabs(static_cast<double>(l) - (in + shape * (roll - in))));
+		}
+		if (shape <= 0.0 || tSince < 0 || n < 48000) {
 			continue;
 		}
 		const int slice = e->repeatForTest(0).sliceForTest();
 		if (tSince < slice) {
 			++firstAll;
-			firstExact += l == in ? 1 : 0;
+			firstExact += roll == static_cast<double>(in) ? 1 : 0;
 		}
 		else if (tSince % slice >= seam) {
 			++loopAll;
-			const bool ok = std::fabs(l - outHist[outHist.size() - 1 - static_cast<size_t>(slice)]) < 1e-6;
+			const bool ok = std::fabs(roll - rollHist[rollHist.size() - 1 - static_cast<size_t>(slice)]) < 1e-6;
 			loopExact += ok ? 1 : 0;
 		}
 	}
@@ -580,6 +624,7 @@ TEST_CASE("Pinwheel's Repeat: each petal's first slice is the sound itself, then
 	CHECK(firstExact == firstAll);
 	CHECK(loopAll > 1000);
 	CHECK(loopExact == loopAll);
+	CHECK(worstMix < 1e-6);
 }
 
 TEST_CASE("Pinwheel's Air breathes once on every petal's leading edge, every spinner on, and not at all over silence") {
@@ -686,7 +731,7 @@ TEST_CASE("Pinwheel's feeds: every hit, every note is one gust; Track moves Top 
 		pw::Settings s = base();
 		s.feedNotes = true;
 		s.track = true;
-		s.top = 3.0f;
+		s.topRate = 2.0f; // 1/16: 8 Hz at 120 BPM
 		auto e = made(s);
 		Capture cap;
 		e->setReadingsSink(device::ReadingsSink { &cap, &Capture::publish });
@@ -741,7 +786,7 @@ TEST_CASE("Pinwheel's tail: when the sound stops the output reaches exact silenc
 	s.hpWet = 7.0f;
 	s.subThru = true;
 	sp(s, 0).does = static_cast<int>(pw::Does::Filter);
-	sp(s, 0).reso = 1.0f;
+	s.filterReso = 1.0f;
 	sp(s, 1).on = true;  // Pan
 	sp(s, 2).on = true;  // Repeat
 	sp(s, 2).rotor = static_cast<int>(pw::Rotor::Free);
@@ -785,6 +830,229 @@ TEST_CASE("Pinwheel without a tick advances its own rotors, and with one never c
 	CHECK(e->pendingForTest() == 0);
 }
 
+TEST_CASE("Pinwheel's Edge is the petal's outline: every sample's window is petalOutlineOf across the petal at its phase") {
+	for (const float edge : { 0.0f, 0.5f, 1.0f }) {
+		CAPTURE(edge);
+		pw::Settings s = base();
+		s.breeze = 0.6f;
+		sp(s, 0).edge = edge;
+		sp(s, 0).width = 0.7f;
+		sp(s, 0).depth = 0.0f;
+		auto e = made(s);
+		double worst = 0.0;
+		int inside = 0;
+		for (int n = 0; n < 48000; ++n) {
+			float l = 0.0f;
+			float r = 0.0f;
+			if (n % kTick == 0) {
+				e->tick();
+			}
+			e->processStereo(&l, &r, 1);
+			const double phase = e->lastPhaseForTest(0);
+			const double u = pw::acrossOf(phase, pw::petalWidthOf(0.7f));
+			// RESTATED: the outline's own formula, its S-side floored for the pass rate.
+			double want = 0.0;
+			if (u >= 0.0) {
+				const double x = u;
+				const double round = std::pow(std::sin(0.5 * kPi * x), 2.0);
+				const double side = std::min(1.0, std::max(pw::kLotusSide, pw::kMinEdgeSeconds * e->lastPassHzForTest(0) / (0.5 * pw::petalWidthOf(0.7f))));
+				const double t = std::clamp(x / side, 0.0, 1.0);
+				const double lotus = (1.0 - pw::kLotusTip) * t * t * (3.0 - 2.0 * t) + pw::kLotusTip * x;
+				want = round + edge * (lotus - round);
+				++inside;
+			}
+			worst = std::max(worst, std::fabs(e->lastShapeForTest(0) - want));
+		}
+		CHECK(inside > 1000);
+		CHECK(worst < 1e-5);
+	}
+}
+
+TEST_CASE("Pinwheel's Top is on the grid: 1/16 plays 4 turns a beat at the song's tempo, and reads 1/16, or Hz with no tempo") {
+	pw::Settings s = base();
+	s.topRate = 1.6f; // rounds onto 1/16
+	auto e = made(s);
+	Capture cap;
+	e->setReadingsSink(device::ReadingsSink { &cap, &Capture::publish });
+	device::TransportClock clock = device::TransportClock::fromSecondsPerBeat(0.4); // 150 BPM
+	e->setTransportClock(clock);
+	runSilent(*e, 0.01);
+	REQUIRE(cap.values.size() == static_cast<size_t>(pw::Reading::kCount));
+	CHECK(cap.values[static_cast<size_t>(pw::Reading::TopHz)] == doctest::Approx(4.0 / 0.4));
+	CHECK(cap.values[static_cast<size_t>(pw::Reading::HaveTempo)] == 1.0f);
+	struct View {
+		std::vector<float>* readings;
+	} v { &cap.values };
+	device::TextView view {};
+	view.host = &v;
+	view.readingCount = [](const void* h) { return static_cast<const View*>(h)->readings->size(); };
+	view.reading = [](const void* h, size_t i) { return (*static_cast<const View*>(h)->readings)[i]; };
+	char out[32] = {};
+	REQUIRE(pw::kTextOps.format(static_cast<size_t>(pw::Param::Top), 1.6, view, out, sizeof out));
+	CHECK(std::string(out) == "1/16");
+	REQUIRE(pw::kTextOps.format(static_cast<size_t>(pw::Param::Top), 4.0, view, out, sizeof out));
+	CHECK(std::string(out) == "40.0 Hz"); // 16 turns a beat past the grid, at 150 BPM
+	// NO TEMPO: Hz, at the engine's fallback beat.
+	auto none = made(s);
+	Capture cap2;
+	none->setReadingsSink(device::ReadingsSink { &cap2, &Capture::publish });
+	runSilent(*none, 0.01);
+	CHECK(cap2.values[static_cast<size_t>(pw::Reading::HaveTempo)] == 0.0f);
+	v.readings = &cap2.values;
+	REQUIRE(pw::kTextOps.format(static_cast<size_t>(pw::Param::Top), 1.6, view, out, sizeof out));
+	CHECK(std::string(out) == "8.00 Hz");
+}
+
+TEST_CASE("Pinwheel's shared EFFECTS: Gate's floor, Pan's spread, Crush's bits against its rate, Repeat's slice on the grid") {
+	SUBCASE("gate floor") {
+		pw::Settings s = base();
+		s.breeze = 0.5f;
+		s.gateFloor = 0.25f;
+		sp(s, 0).depth = 1.0f;
+		auto e = made(s);
+		const Ticked t = runWindowed(*e, pw::Out::Spinner1, 300, 0.5f, 0.5f);
+		double worst = 0.0;
+		for (size_t i = 0; i < t.window.size(); ++i) {
+			worst = std::max(worst, std::fabs(t.left[i] - 0.5 * (1.0 - t.window[i] * 0.75)));
+		}
+		CHECK(worst < 1e-6);
+		CHECK(*std::min_element(t.left.begin(), t.left.end()) == doctest::Approx(0.125f));
+	}
+	SUBCASE("pan spread") {
+		pw::Settings s = base();
+		s.breeze = 0.5f;
+		s.panSpread = 0.5f;
+		sp(s, 0).does = static_cast<int>(pw::Does::Pan);
+		sp(s, 0).depth = 1.0f;
+		auto e = made(s);
+		const Ticked t = runWindowed(*e, pw::Out::Spinner1, 600, 0.5f, 0.5f);
+		double worst = 0.0;
+		for (size_t i = 0; i < t.window.size(); ++i) {
+			const double p = 0.5 * t.window[i]; // the throw, halved by Spread
+			const auto g = [](double q) { return std::sqrt(2.0) * std::cos(0.25 * kPi * (1.0 + q)); };
+			const double errA = std::fabs(t.left[i] - 0.5 * g(p));
+			const double errB = std::fabs(t.left[i] - 0.5 * g(-p));
+			worst = std::max(worst, std::min(errA, errB));
+		}
+		CHECK(worst < 1e-6);
+	}
+	SUBCASE("crush balance") {
+		// WHERE THE PETAL IS NEARLY WHOLE (its bits 3): bits only, every sample is the input on the 3-bit grid AT THAT
+		// SAMPLE (no hold); rate only, every sample is one of the last kCrushHold + 1 inputs as they came (a hold, no grid).
+		const auto run = [](float balance, int& whole, int& quantised, int& heldRaw) {
+			pw::Settings s = base();
+			s.breeze = 0.3f;
+			s.topRate = 1.0f;
+			s.crushBalance = balance;
+			sp(s, 0).does = static_cast<int>(pw::Does::Crush);
+			sp(s, 0).depth = 1.0f;
+			sp(s, 0).edge = 1.0f;
+			sp(s, 0).width = 0.9f;
+			sp(s, 0).petals = 1;
+			auto e = made(s);
+			whole = quantised = heldRaw = 0;
+			std::vector<float> ins;
+			int run1 = 0;
+			for (int n = 0; n < 4 * 48000; ++n) {
+				const float in = static_cast<float>(0.7 * std::sin(2.0 * kPi * 200.0 * n / kSampleRate));
+				ins.push_back(in);
+				float l = in;
+				float r = in;
+				if (n % kTick == 0) {
+					e->tick();
+				}
+				e->processStereo(&l, &r, 1);
+				run1 = e->lastShapeForTest(0) > 0.97 ? run1 + 1 : 0;
+				if (run1 <= 20) {
+					continue;
+				}
+				++whole;
+				quantised += l == static_cast<float>(0.25 * std::round(static_cast<double>(in) / 0.25)) ? 1 : 0;
+				for (size_t k = 0; k <= 16 && k < ins.size(); ++k) {
+					if (l == ins[ins.size() - 1 - k]) {
+						++heldRaw;
+						break;
+					}
+				}
+			}
+		};
+		int whole = 0, quantised = 0, heldRaw = 0;
+		run(0.0f, whole, quantised, heldRaw);
+		CHECK(whole > 1000);
+		CHECK(quantised == whole);
+		run(1.0f, whole, quantised, heldRaw);
+		CHECK(whole > 1000);
+		CHECK(heldRaw == whole);
+		CHECK(quantised < whole / 4);
+	}
+	SUBCASE("repeat slice") {
+		for (int slice = 0; slice < 5; ++slice) {
+			CAPTURE(slice);
+			pw::Settings s = base();
+			s.breeze = 0.3f;
+			s.repeatSlice = slice;
+			sp(s, 0).does = static_cast<int>(pw::Does::Repeat);
+			auto e = made(s);
+			device::TransportClock clock = device::TransportClock::fromSecondsPerBeat(0.4);
+			e->setTransportClock(clock);
+			std::vector<float> l(48000, 0.1f);
+			std::vector<float> r = l;
+			runTicked(*e, l, r);
+			CHECK(e->repeatForTest(0).sliceForTest() == pw::repeatSliceOf(slice, 0.4, kSampleRate));
+		}
+	}
+}
+
+TEST_CASE("Pinwheel's Repeat never loops one slice for ever: braked to a stop mid-petal, it catches the silence afresh") {
+	pw::Settings s = base();
+	s.breeze = 0.6f;
+	sp(s, 0).does = static_cast<int>(pw::Does::Repeat);
+	sp(s, 0).depth = 1.0f;
+	sp(s, 0).width = 1.0f; // a petal nearly all the way round: it stops under one
+	sp(s, 0).petals = 1;
+	auto e = made(s);
+	std::vector<float> l(48000);
+	uint32_t x = 7u;
+	for (float& v : l) {
+		x = x * 1664525u + 1013904223u;
+		v = static_cast<float>((static_cast<double>(x >> 8) / 16777216.0 * 2.0 - 1.0) * 0.5);
+	}
+	std::vector<float> r = l;
+	runTicked(*e, l, r);
+	// BRAKED WHILE THE SOUND STILL PLAYS, so the petal it stops under caught a slice of it.
+	s.brake = true;
+	e->setTarget(s);
+	std::vector<float> more(l.begin(), l.begin() + 24000);
+	std::vector<float> moreR = more;
+	runTicked(*e, more, moreR);
+	REQUIRE(e->mainForTest().s == 0.0);
+	// STOPPED UNDER IT WITH THE SOUND STILL COMING: the slice it loops is never older than half its line, so the line is
+	// never written over a slice still read.
+	int worstAge = 0;
+	for (int block = 0; block < 2 * 48000 / kTick; ++block) {
+		std::vector<float> bl(l.begin() + (block * kTick) % 40000, l.begin() + (block * kTick) % 40000 + kTick);
+		std::vector<float> br = bl;
+		e->tick();
+		e->processStereo(bl.data(), br.data(), kTick);
+		const pw::RepeatDoes& rd = e->repeatForTest(0);
+		worstAge = std::max(worstAge, (rd.writeForTest() - rd.startForTest()) & (pw::kRepeatLine - 1));
+	}
+	CHECK(worstAge <= pw::kRepeatHold + kTick);
+	std::vector<float> quiet(static_cast<size_t>(kSampleRate * 2), 0.0f);
+	std::vector<float> qr = quiet;
+	runTicked(*e, quiet, qr);
+	REQUIRE(e->lastShapeForTest(0) > 0.0); // stopped under the petal
+	REQUIRE(e->repeatForTest(0).covering);
+	size_t last = 0;
+	for (size_t i = 0; i < quiet.size(); ++i) {
+		if (quiet[i] != 0.0f) {
+			last = i;
+		}
+	}
+	// HALF THE LINE AFTER THE LAST SLICE BEGAN (0.34 s), the slice is caught afresh: of silence.
+	CHECK(last < static_cast<size_t>(1.0 * kSampleRate));
+}
+
 TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated") {
 	std::vector<std::pair<pw::Param, std::string>> keys {
 		{ pw::Param::Enabled, "pinwheel_enabled" }, { pw::Param::FeedHits, "pinwheel_hits" },
@@ -793,18 +1061,21 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		{ pw::Param::Trig, "pinwheel_trig" },       { pw::Param::Wind, "pinwheel_wind" },
 		{ pw::Param::Gust, "pinwheel_gust" },       { pw::Param::Breeze, "pinwheel_breeze" },
 		{ pw::Param::Mass, "pinwheel_mass" },       { pw::Param::Drag, "pinwheel_drag" },
-		{ pw::Param::Top, "pinwheel_top" },         { pw::Param::Track, "pinwheel_track" },
+		{ pw::Param::Top, "pinwheel_top_rate" },    { pw::Param::Track, "pinwheel_track" },
 		{ pw::Param::Governor, "pinwheel_governor" }, { pw::Param::Steps, "pinwheel_steps" },
 		{ pw::Param::Triplet, "pinwheel_triplet" }, { pw::Param::Brake, "pinwheel_brake" },
 		{ pw::Param::Doppler, "pinwheel_doppler" }, { pw::Param::Air, "pinwheel_air" },
+		{ pw::Param::FilterCutoff, "pinwheel_filter_cutoff" }, { pw::Param::FilterReso, "pinwheel_filter_reso" },
+		{ pw::Param::CrushBalance, "pinwheel_crush_balance" }, { pw::Param::RepeatSlice, "pinwheel_repeat_slice" },
+		{ pw::Param::PanSpread, "pinwheel_pan_spread" },  { pw::Param::GateFloor, "pinwheel_gate_floor" },
 		{ pw::Param::HpWet, "pinwheel_hp_wet" },    { pw::Param::SubThru, "pinwheel_sub_thru" },
 		{ pw::Param::Mix, "pinwheel_mix" },         { pw::Param::Dub, "pinwheel_dub" },
 		{ pw::Param::Seed, "pinwheel_seed" },
 	};
-	const char* fields[] = { "on", "rotor", "ratio", "mass", "drag", "top", "petals", "width", "edge", "does", "depth", "reso" };
+	const char* fields[] = { "on", "rotor", "ratio", "mass", "drag", "top", "petals", "width", "edge", "does", "depth" };
 	for (int k = 0; k < pw::kSpinners; ++k) {
 		for (int f = 0; f < pw::kSpinnerFields; ++f) {
-			keys.push_back({ static_cast<pw::Param>(18 + 12 * k + f), "pinwheel_s" + std::to_string(k + 1) + "_" + fields[f] });
+			keys.push_back({ static_cast<pw::Param>(18 + 11 * k + f), "pinwheel_s" + std::to_string(k + 1) + "_" + fields[f] });
 		}
 	}
 	REQUIRE(keys.size() == static_cast<size_t>(pw::Param::kCount));
@@ -819,6 +1090,11 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 	CHECK(pw::ratioOf(d.spinners[0].ratio) == 1.0);
 	CHECK_FALSE(d.spinners[1].on);
 	CHECK_FALSE(d.spinners[2].on);
+	// FOUR PETALS ON EVERY SPINNER, Top at 1/4: out of the box, sixteenths.
+	for (const pw::SpinnerSettings& spn : d.spinners) {
+		CHECK(spn.petals == 4);
+	}
+	CHECK(pw::topRateOf(d.topRate) == 0.0);
 	// AND THE ROW ROUND-TRIPS A STATE THAT IS NOTHING LIKE THE DEFAULT.
 	pw::State st;
 	st.settings.feedNotes = true;

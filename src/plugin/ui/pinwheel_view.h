@@ -80,6 +80,8 @@ public:
 		float speed = 0.0f; ///< its rotor's, in its Top's
 		int petals = 1;
 		double width = 0.5; ///< the share of a pass a petal covers (`petalWidthOf`)
+		float edge = 0.2f;  ///< its outline, round to lotus (`petalOutlineOf`)
+		double mass = 0.5;  ///< its rotor's Mass, seconds: the spin's, or a Free ring's own
 	};
 	struct Model {
 		bool live = false;
@@ -110,6 +112,13 @@ public:
 	[[nodiscard]] float petalAngle(int ring, int petal) const;
 	/// HOW BRIGHT RING k's PETALS ARE DRAWN, 0..1: dim at rest, full while acting.
 	[[nodiscard]] float ringBrightness(int ring) const;
+	/// HOW SOLIDLY RING k's PETALS ARE FILLED, 0..kMaxFill: by its rotor's Mass, log across Mass's range.
+	[[nodiscard]] float ringFill(int ring) const;
+	static constexpr float kMaxFill = 0.6f;
+	/// RING k's PETAL OUTLINE at x across a petal (-1 .. 1, 0 its centre line): the radius it is drawn at — the inner
+	/// edge plus `petalOutlineOf(1 - |x|)` of the band, the very curve that cuts the sound.
+	[[nodiscard]] float outlineRadius(int ring, float x) const;
+	static constexpr int kOutlineSteps = 16;
 	[[nodiscard]] double rungSpeed(int r) const;
 	[[nodiscard]] bool laddered() const { return model_.live && model_.rung >= 0; }
 	[[nodiscard]] static uint32_t ringColour(int ring);

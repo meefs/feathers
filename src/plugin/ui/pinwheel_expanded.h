@@ -49,21 +49,26 @@
 //        ┃ ▮  │   (square)   │  ▮ ┃            meters between: the wind coming in, the speed the main rotor reaches.
 //             └──────────────┘
 //   ┌ SPINNER 1 (red) ──────┐ ┌ SPINNER 2 (orange) ───┐ ┌ SPINNER 3 (green) ────┐   each framed and captioned in its colour
-//   │ (◯)1·Depth [Does▾] (◯)Width (◯)Edge │ …         │ …                     │   Reso under Does: Filter only
-//   │            Reso▭                     │           │                       │
+//   │ (◯)1·Depth [Does▾] (◯)Width (◯)Edge │ …         │ …                     │
 //   │ [Petals] [Geared|Free]                │           │                       │
-//   │          [Ratio]  or  Mass▭ Drag▭ Top▭│           │                       │   Ratio: Geared; the offsets: Free
+//   │          [Ratio]  or  Mass▭ Drag▭ Top▭│           │                       │   Ratio: Geared; its own rotor's: Free
 //   └───────────────────────┘ └───────────────────────┘ └───────────────────────┘
-//   WIND & FEEDS                          MAIN ROTOR                               AROUND
-//   (◉)[Hits ][Clock  ](◯)Gust(◯)Breeze   [Mass][Top  ](◯)Governor·Steps[Triplet]  (◯)Doppler (◯)Air
-//      [Notes][Poisson]                         [Track]                  [Brake  ]
+//   WIND & FEEDS                          AROUND
+//   (◉)[Hits ][Clock  ](◯)Gust(◯)Breeze   (◯)Doppler (◯)Air
+//      [Notes][Poisson]
+//   SPIN
+//   [Mass] [Top  ] (◯)Governor·Steps [Triplet] [Brake]                               Top on the grid, then Hz
+//          [Track]
+//   EFFECTS  FILTER            CRUSH          REPEAT    PAN       GATE               each greyed while no spinner that is on
+//            (◯)Cutoff (◯)Reso (◯)Bits/Rate   [Slice]   (◯)Spread (◯)Floor           uses its effect
 //   ────────────────────────────────────────────────────────────────────────────
 //   [Seed]                                                       HP ▭▭ [Sub Thru]   (◯)Mix·Dub
 //   [Clock]
 //
 // A control whose gate is closed is hidden (the honesty rule). Greyed, because a control on the same face wakes it: the
 // Clock box (unless the Clock feed gusts or the Governor holds the one Clock rate), Steps (the Governor at 0), Sub Thru
-// (no filter, or no wet), and every control of a spinner that is off (its On chip). The window is clamped, not scrolled.
+// (no filter, or no wet), every control of a spinner that is off (its On chip), and each EFFECTS setting no spinner that
+// is on uses (the spinners' Does). The window is clamped, not scrolled.
 
 namespace feathers::ui {
 
@@ -112,7 +117,6 @@ private:
 	struct Group {
 		std::unique_ptr<Knob> depth;
 		std::unique_ptr<ValueBox> does;
-		std::unique_ptr<FaderPill> reso;
 		std::unique_ptr<Knob> width;
 		std::unique_ptr<Knob> edge;
 		std::unique_ptr<ValueBox> petals;
@@ -134,8 +138,10 @@ private:
 	int laidOutKey_ = -1;
 	std::array<visage::Bounds, fx::pinwheel::kSpinners> groups_ {};
 	float rowY_ = 0.0f;
-	float rotorX_ = 0.0f;
+	float spinY_ = 0.0f;
+	float effectsY_ = 0.0f;
 	float aroundX_ = 0.0f;
+	std::array<float, 5> effectX_ {}; ///< each EFFECTS group's x: Filter, Crush, Repeat, Pan, Gate
 	float stripY_ = 0.0f;
 
 	mutable std::vector<std::unique_ptr<DeviceControl>> controls_;
@@ -159,6 +165,13 @@ private:
 	std::unique_ptr<SwitchChip> brake_;
 	std::unique_ptr<Knob> doppler_;
 	std::unique_ptr<Knob> air_;
+	// THE EFFECTS ROW: each effect's shared setting, every spinner using it.
+	std::unique_ptr<Knob> cutoff_;
+	std::unique_ptr<Knob> reso_;
+	std::unique_ptr<Knob> balance_;
+	std::unique_ptr<ValueBox> slice_;
+	std::unique_ptr<Knob> spread_;
+	std::unique_ptr<Knob> floor_;
 	std::unique_ptr<ValueBox> seed_;
 	std::unique_ptr<ValueBox> rate_;
 	std::unique_ptr<FaderPill> hpWet_;

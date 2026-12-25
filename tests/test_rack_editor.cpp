@@ -9971,6 +9971,8 @@ TEST_CASE("Pinwheel's card: inside itself, nothing overlapping, the square flowe
 				CHECK(w->y() + w->height() <= view->y() + view->height() + 0.01f);
 			}
 			CHECK(card->outputRows() == 1u);
+			// TOP READS ITS GRID STEP WITH A TEMPO, Hz WITHOUT ONE (the fixture's host gives none): 1/4 is 2 Hz at 120 BPM.
+			CHECK(dynamic_cast<ui::ValueBox*>(card->widgetForTest(pw::Param::Top))->readout() == "2.00 Hz");
 			for (const pw::Param p : { pw::Param::Wind, pw::Param::Governor, pw::spinnerParam(0, pw::Field::Depth), pw::Param::Mix }) {
 				CAPTURE(static_cast<int>(p));
 				CHECK(dynamic_cast<ui::Knob*>(card->widgetForTest(p)) != nullptr);
@@ -10100,20 +10102,58 @@ TEST_CASE("Pinwheel's window greys every control of a spinner that is off, its O
 			n += dynamic_cast<ui::ValueBox*>(at(fl))->enabled() ? 0 : 1;
 		}
 		n += dynamic_cast<ui::SegmentedControl*>(at(pw::Field::Rotor))->enabled() ? 0 : 1;
-		for (const pw::Field fl : { pw::Field::Reso, pw::Field::MassOff, pw::Field::DragOff, pw::Field::TopOff }) {
+		for (const pw::Field fl : { pw::Field::MassOff, pw::Field::DragOff, pw::Field::TopOff }) {
 			n += dynamic_cast<ui::FaderPill*>(at(fl))->active() ? 0 : 1;
 		}
 		return n;
 	};
 	CHECK(greyed(0) == 0);  // on by default
-	CHECK(greyed(1) == 11); // off by default: every one of its eleven
-	CHECK(greyed(2) == 11);
+	CHECK(greyed(1) == 10); // off by default: every one of its ten
+	CHECK(greyed(2) == 10);
 	CHECK(window.widgetForTest(pw::spinnerParam(1, pw::Field::On))->isVisible());
 	pinwheelSet(f, id, pw::spinnerParam(1, pw::Field::On), 1.0f);
 	pinwheelSet(f, id, pw::spinnerParam(0, pw::Field::On), 0.0f);
 	(void)window.updateContent();
 	CHECK(greyed(1) == 0);
-	CHECK(greyed(0) == 11);
+	CHECK(greyed(0) == 10);
+}
+
+TEST_CASE("Pinwheel's EFFECTS row greys each shared setting while no spinner that is on uses its effect") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	ui::PinwheelExpanded window(f.bridge, registry, id);
+	window.setBounds(0, 0, window.minimumSize().x, window.minimumSize().y);
+	window.resized();
+	const auto heard = [&](pw::Param p) {
+		visage::Frame* w = window.widgetForTest(p);
+		REQUIRE(w != nullptr);
+		if (auto* k = dynamic_cast<ui::Knob*>(w)) {
+			return k->active();
+		}
+		return dynamic_cast<ui::ValueBox*>(w)->enabled();
+	};
+	const auto all = [&] {
+		return std::array<bool, 6> { heard(pw::Param::FilterCutoff), heard(pw::Param::FilterReso), heard(pw::Param::CrushBalance),
+		                             heard(pw::Param::RepeatSlice), heard(pw::Param::PanSpread), heard(pw::Param::GateFloor) };
+	};
+	(void)window.updateContent();
+	// THE DEFAULT: spinner 1 on Gate; 2 (Pan) and 3 (Repeat) off.
+	CHECK(all() == std::array<bool, 6> { false, false, false, false, false, true });
+	pinwheelSet(f, id, pw::spinnerParam(1, pw::Field::On), 1.0f); // Pan on
+	pinwheelSet(f, id, pw::spinnerParam(0, pw::Field::Does), static_cast<float>(pw::Does::Filter));
+	(void)window.updateContent();
+	CHECK(all() == std::array<bool, 6> { true, true, false, false, true, false });
+	pinwheelSet(f, id, pw::spinnerParam(2, pw::Field::On), 1.0f); // Repeat on
+	pinwheelSet(f, id, pw::spinnerParam(1, pw::Field::Does), static_cast<float>(pw::Does::Crush));
+	(void)window.updateContent();
+	CHECK(all() == std::array<bool, 6> { true, true, true, true, false, false });
+	// A SPINNER ON AN EFFECT BUT OFF wakes nothing.
+	pinwheelSet(f, id, pw::spinnerParam(2, pw::Field::On), 0.0f);
+	(void)window.updateContent();
+	CHECK_FALSE(heard(pw::Param::RepeatSlice));
 }
 
 TEST_CASE("Pinwheel's window: every control, inside it, nothing overlapping, each where its gate says, by rotor and Does and Steps and Clock") {
@@ -10351,6 +10391,29 @@ TEST_CASE("Pinwheel's picture reads the engine's readings: the rings round the g
 	host.set(pw::Reading::Rung, -1.0f);
 	(void)view.refresh();
 	CHECK_FALSE(view.laddered());
+	// EACH PETAL IS DRAWN BY THE VERY OUTLINE THAT CUTS THE SOUND: at x across it, the inner edge plus petalOutlineOf.
+	for (const float edge : { 0.0f, 0.6f, 1.0f }) {
+		pinwheelSet(f, id, pw::spinnerParam(0, pw::Field::Edge), edge);
+		(void)view.refresh();
+		for (int i = -8; i <= 8; ++i) {
+			const float x = static_cast<float>(i) / 8.0f;
+			const float want = view.ringInner(0) + static_cast<float>(pw::petalOutlineOf(1.0 - std::fabs(x), edge)) * (view.ringOuter(0) - view.ringInner(0));
+			CHECK(view.outlineRadius(0, x) == doctest::Approx(want).epsilon(1e-5));
+		}
+	}
+	// WEIGHT AS FILL: heavier is more solid, by log Mass; a Free ring by its own (the spin's x its offset); off, none.
+	pinwheelSet(f, id, pw::Param::Mass, static_cast<float>(pw::kMassLog2Min));
+	(void)view.refresh();
+	CHECK(view.ringFill(0) == doctest::Approx(0.0f));
+	pinwheelSet(f, id, pw::Param::Mass, static_cast<float>(pw::kMassLog2Max));
+	(void)view.refresh();
+	CHECK(view.ringFill(0) == doctest::Approx(ui::PinwheelView::kMaxFill));
+	pinwheelSet(f, id, pw::Param::Mass, 0.5f * static_cast<float>(pw::kMassLog2Min + pw::kMassLog2Max));
+	pinwheelSet(f, id, pw::spinnerParam(1, pw::Field::MassOff), 0.0f); // a quarter: two octaves lighter
+	(void)view.refresh();
+	CHECK(view.ringFill(0) == doctest::Approx(0.5f * ui::PinwheelView::kMaxFill).epsilon(1e-4));
+	CHECK(view.ringFill(1) == doctest::Approx((0.5f - 2.0f / 7.0f) * ui::PinwheelView::kMaxFill).epsilon(1e-4));
+	CHECK(view.ringFill(2) == 0.0f);
 	// IT OFFERS EVERY RING's WIDTH AS A GESTURE.
 	std::vector<ui::ControlFace::Offered> offered;
 	view.offeredControls(offered);

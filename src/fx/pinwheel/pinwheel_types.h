@@ -67,10 +67,9 @@ enum class Field : int {
 	TopOff,  ///< 0..1, 0.5 neutral (Free only)
 	Petals,  ///< 1..8
 	Width,   ///< 0..1 (`petalWidthOf`)
-	Edge,    ///< 0..1 (`edgeOf`)
+	Edge,    ///< 0..1: the petal's outline, round to lotus (`petalOutlineOf`)
 	Does,    ///< Gate, Filter, Pan, Crush or Repeat
 	Depth,   ///< 0..1: how much
-	Reso,    ///< 0..1: the Filter's resonance (Filter only)
 	kCount,
 };
 inline constexpr int kSpinnerFields = static_cast<int>(Field::kCount);
@@ -88,7 +87,7 @@ enum class Param : int {
 	Breeze,    ///< 0..1: a steady wind of its own
 	Mass,      ///< log2(seconds): the main rotor's
 	Drag,      ///< 0..1: the main rotor's (`dragOf`)
-	Top,       ///< log2(Hz): the main rotor's fastest turn, a turn a second at 0
+	Top,       ///< log2(turns a beat): the fastest the pinwheel turns — the grid (1/1 .. 1/32), then on into Hz (`topRateOf`)
 	Track,     ///< Off/On: Top follows the played note, its distance from kTrackRefHz its transposition
 	Governor,  ///< 0..1: how hard every rotor is held to the grid's rate
 	Steps,     ///< Governor or Steps (the Governor's name chip): the target is the ladder's rung the wind would reach
@@ -97,6 +96,12 @@ enum class Param : int {
 	Spinner1,  ///< spinner 1's first control (`Field::On`); then 2's and 3's, each kSpinnerFields long
 	Doppler = Spinner1 + kSpinners * kSpinnerFields, ///< 0..1: how far the tips bend the pitch, on the main turn
 	Air,       ///< 0..1: a breath on each petal's leading edge
+	FilterCutoff, ///< 0..1, 0.5 neutral: how far a closed Filter petal closes, every spinner on Filter (the EFFECTS row)
+	FilterReso,   ///< 0..1: the Filter's resonance, every spinner on Filter
+	CrushBalance, ///< 0..1: Crush's bits (0) against its rate (1), a half both
+	RepeatSlice,  ///< Repeat's slice, on the grid (`kSliceNames`)
+	PanSpread,    ///< 0..1: how far Pan's full throw goes
+	GateFloor,    ///< 0..1: how far down a closed Gate petal cuts, 0 silence
 	HpWet,     ///< log2(Hz): the wet's highpass (`fx/wet_highpass.h`); bottom off
 	SubThru,   ///< Off/On: give back from the dry what HP took
 	Mix,       ///< dry to wet, 0..1; under Dub, how much wet beside a whole dry
@@ -180,13 +185,23 @@ inline constexpr double kMassLog2Default = -1.0;
 [[nodiscard]] inline double massOf(float log2Seconds) noexcept {
 	return std::exp2(std::clamp(static_cast<double>(log2Seconds), kMassLog2Min, kMassLog2Max));
 }
-inline constexpr double kTopLog2Min = -2.0;              // a turn every 4 s
-inline constexpr double kTopLog2Max = 9.965784284662087; // 1 kHz
-inline constexpr double kTopLog2Default = 3.0;           // 8 turns a second
-/// KEYTRACK: with Track on, Top sits at the played note's pitch x Top / kTrackRefHz (middle C plays Top itself).
+/// TOP, THE FASTEST THE PINWHEEL TURNS, in log2 turns a beat: up to kTopGridMax it is the grid itself (a turn every 1/1,
+/// 1/2, 1/4, 1/8, 1/16 or 1/32: the whole numbers -2 .. 3, the value rounded onto them), and past it it carries on,
+/// continuously, into the audio-rate buzz, read in Hz.
+inline constexpr double kTopRateMin = -2.0;    // a turn a bar (1/1)
+inline constexpr double kTopGridMax = 3.0;     // a turn every 1/32
+inline constexpr double kTopRateMax = 9.0;     // 512 turns a beat: 1 kHz at 120 BPM
+inline constexpr double kTopRateDefault = 0.0; // a turn a beat (1/4)
+inline constexpr const char* kTopGridNames[] = { "1/1", "1/2", "1/4", "1/8", "1/16", "1/32" };
+/// THE RATE PLAYED: on the grid, the nearest whole step; past it, as set.
+[[nodiscard]] inline double topRateOf(float rate) noexcept {
+	const double v = std::clamp(static_cast<double>(rate), kTopRateMin, kTopRateMax);
+	return v <= kTopGridMax ? std::round(v) : v;
+}
+/// KEYTRACK: with Track on, Top is the played note's pitch x Top / kTrackRefHz (middle C plays Top itself).
 inline constexpr double kTrackRefHz = 261.6255653005986;
-[[nodiscard]] inline double topHzOf(float log2Hz, bool track, int key) noexcept {
-	const double hz = std::exp2(std::clamp(static_cast<double>(log2Hz), kTopLog2Min, kTopLog2Max));
+[[nodiscard]] inline double topHzOf(float rate, double secondsPerBeat, bool track, int key) noexcept {
+	const double hz = std::exp2(topRateOf(rate)) / std::max(1.0e-3, secondsPerBeat);
 	if (!track || key < 0) {
 		return hz;
 	}
@@ -274,38 +289,56 @@ inline constexpr double kWidthMin = 0.05;
 [[nodiscard]] inline double petalWidthOf(float width) noexcept {
 	return kWidthMin + (1.0 - kWidthMin) * std::clamp(static_cast<double>(width), 0.0, 1.0);
 }
-/// EDGE: each edge's ramp is (1 - Edge) of the half-width (a raised cosine all across at 0), never shorter than
-/// kMinEdgeSeconds at the pass rate, so even a square stab has no step.
+/// EDGE IS THE PETAL's OUTLINE, and the picture and the sound share it: `petalOutlineOf(u)` is how far out the petal
+/// reaches (0 at the ring's inner edge, 1 at its outer) at u across it, from 0 at its side to 1 at its centre line. The
+/// picture draws exactly that radially; the sound is cut by exactly that over each pass (`petalShapeOf`).
+///   ROUND (Edge 0): sin^2(pi u / 2) — a round petal, a smooth swell, a round tip.
+///   LOTUS (Edge 1): an S-curve (smoothstep) rising off the side over kLotusSide of the way in, then a straight taper to a
+///   pointed tip, kLotusTip of the height: steep S-sides, so a hard chop.
+///   Between, the two blended by Edge.
+/// The S-side is never shorter than kMinEdgeSeconds at the pass rate, so even the hardest stab has no step.
+inline constexpr double kLotusSide = 0.05;
+inline constexpr double kLotusTip = 0.15;
 inline constexpr double kMinEdgeSeconds = 0.0003;
-[[nodiscard]] inline double edgeOf(float edge, double width, double passHz) noexcept {
-	const double half = 0.5 * width;
-	const double ramp = (1.0 - std::clamp(static_cast<double>(edge), 0.0, 1.0)) * half;
-	return std::min(half, std::max(ramp, kMinEdgeSeconds * passHz));
+[[nodiscard]] inline double petalOutlineOf(double u, float edge, double sideMin = 0.0) noexcept {
+	const double x = std::clamp(u, 0.0, 1.0);
+	const double round = std::sin(0.5 * std::numbers::pi * x) * std::sin(0.5 * std::numbers::pi * x);
+	const double side = std::min(1.0, std::max(kLotusSide, sideMin));
+	const double t = std::clamp(x / side, 0.0, 1.0);
+	const double s = t * t * (3.0 - 2.0 * t);
+	const double lotus = (1.0 - kLotusTip) * s + kLotusTip * x;
+	return round + std::clamp(static_cast<double>(edge), 0.0, 1.0) * (lotus - round);
 }
-/// THE PETAL's SHAPE at pass phase p (0..1): 1 where it covers, 0 where it does not, raised-cosine edges of ramp e.
-[[nodiscard]] inline double petalShapeOf(double phase, double width, double ramp) noexcept {
+/// THE S-SIDE's FLOOR in u, so that it lasts at least kMinEdgeSeconds at `passHz` passes a second over a petal of width w.
+[[nodiscard]] inline double sideFloorOf(double width, double passHz) noexcept {
+	const double half = 0.5 * width;
+	return half > 0.0 ? kMinEdgeSeconds * passHz / half : 1.0;
+}
+/// HOW FAR ACROSS THE PETAL pass phase p is (0..1, the petal centred on a half): 1 - |p - 1/2| / (w / 2), or -1 outside it.
+[[nodiscard]] inline double acrossOf(double phase, double width) noexcept {
 	const double d = std::fabs(phase - std::floor(phase) - 0.5);
 	const double half = 0.5 * width;
-	if (d >= half) {
-		return 0.0;
-	}
-	const double core = half - ramp;
-	if (d <= core || ramp <= 0.0) {
-		return 1.0;
-	}
-	return 0.5 + 0.5 * std::cos(std::numbers::pi * (d - core) / ramp);
+	return d >= half ? -1.0 : 1.0 - d / half;
 }
-/// GATE: the sound's gain 1 - Depth x shape.
-[[nodiscard]] inline double gateGainOf(double shape, float depth) noexcept {
-	return 1.0 - std::clamp(static_cast<double>(depth), 0.0, 1.0) * shape;
+/// THE PETAL's WINDOW at pass phase p: its outline there, 0 outside it.
+[[nodiscard]] inline double petalShapeOf(double phase, double width, float edge, double passHz) noexcept {
+	const double u = acrossOf(phase, width);
+	return u < 0.0 ? 0.0 : petalOutlineOf(u, edge, sideFloorOf(width, passHz));
 }
-/// FILTER: a resonant lowpass closing from kShadeOpenHz by kShadeOctaves x Depth x shape, its Q from Reso; the sound
-/// blended into it by min(1, kShadeBlend x Depth x shape), so an open petal is the sound itself, exactly.
+/// GATE: the sound's gain 1 - Depth x shape x (1 - Floor): a closed petal cuts down to Floor (the EFFECTS row's, shared).
+[[nodiscard]] inline double gateGainOf(double shape, float depth, float floor = 0.0f) noexcept {
+	return 1.0 - std::clamp(static_cast<double>(depth), 0.0, 1.0) * shape * (1.0 - std::clamp(static_cast<double>(floor), 0.0, 1.0));
+}
+/// FILTER: a resonant lowpass closing from kShadeOpenHz by (kShadeOctaves + kCutoffOctaves x 2 (Cutoff - 1/2)) x Depth x
+/// shape — Cutoff, shared, 0.5 neutral, shifts how far a closed petal closes — its Q from Reso (shared); the sound blended
+/// into it by min(1, kShadeBlend x Depth x shape), so an open petal is the sound itself, exactly.
 inline constexpr double kShadeOpenHz = 18000.0;
 inline constexpr double kShadeOctaves = 7.5;
+inline constexpr double kCutoffOctaves = 2.0;
 inline constexpr double kShadeBlend = 4.0;
-[[nodiscard]] inline double shadeHzOf(double shape, float cut) noexcept {
-	return kShadeOpenHz * std::exp2(-kShadeOctaves * std::clamp(static_cast<double>(cut), 0.0, 1.0) * shape);
+[[nodiscard]] inline double shadeHzOf(double shape, float depth, float cutoff = 0.5f) noexcept {
+	const double octaves = kShadeOctaves + kCutoffOctaves * 2.0 * (std::clamp(static_cast<double>(cutoff), 0.0, 1.0) - 0.5);
+	return kShadeOpenHz * std::exp2(-octaves * std::clamp(static_cast<double>(depth), 0.0, 1.0) * shape);
 }
 [[nodiscard]] inline double shadeBlendOf(double shape, float cut) noexcept {
 	return std::min(1.0, kShadeBlend * std::clamp(static_cast<double>(cut), 0.0, 1.0) * shape);
@@ -334,7 +367,7 @@ inline constexpr double kShadeBlend = 4.0;
 	return kRatios[static_cast<size_t>(std::clamp(index, 0, static_cast<int>(kRatios.size()) - 1))];
 }
 
-/// PAN: the petal throws the sound to one side by Depth x shape, each pass the other way round (a single petal swings
+/// PAN: the petal throws the sound to one side by Depth x shape x Spread (shared), each pass the other way round (a single petal swings
 /// left, then right). Its two ears first lean into their mid by the throw, then are gained by an equal-power law
 /// normalised to 1 at the centre, so a petal that is not there leaves the sound itself.
 struct PanGains {
@@ -347,32 +380,40 @@ struct PanGains {
 	const double a = 0.25 * std::numbers::pi * (1.0 + p);
 	return { std::sqrt(2.0) * std::cos(a), std::sqrt(2.0) * std::sin(a), std::fabs(p) };
 }
-/// CRUSH: at amount a = Depth x shape, 16 - kCrushBits x a bits and a hold of 1 + round(kCrushHold x a) samples, the
-/// sound blended into it by min(1, kCrushBlend x a), so an absent petal is the sound itself.
+/// CRUSH (its bits whole: `crushStepOf`): at amount a = Depth x shape, the bits' share of it min(1, 2 (1 - Bits/Rate)) and the rate's min(1, 2 Bits/Rate)
+/// (the EFFECTS row's balance: 0 all bits, 1 all rate, a half both): 16 - kCrushBits x (its bits' share) bits and a hold of
+/// 1 + round(kCrushHold x (its rate's share)) samples, the sound blended into it by min(1, kCrushBlend x a), so an absent
+/// petal is the sound itself.
 inline constexpr double kCrushBits = 13.0;
 inline constexpr double kCrushHold = 15.0;
 inline constexpr double kCrushBlend = 4.0;
+/// THE BITS ARE WHOLE: 16 - kCrushBits x amount, rounded.
 [[nodiscard]] inline double crushStepOf(double amount) noexcept {
-	return std::exp2(1.0 - (16.0 - kCrushBits * std::clamp(amount, 0.0, 1.0)));
+	return std::exp2(1.0 - std::round(16.0 - kCrushBits * std::clamp(amount, 0.0, 1.0)));
 }
 [[nodiscard]] inline int crushHoldOf(double amount) noexcept {
 	return 1 + static_cast<int>(std::lround(kCrushHold * std::clamp(amount, 0.0, 1.0)));
 }
+[[nodiscard]] inline double crushBitsShareOf(float balance) noexcept {
+	return std::min(1.0, 2.0 * (1.0 - std::clamp(static_cast<double>(balance), 0.0, 1.0)));
+}
+[[nodiscard]] inline double crushRateShareOf(float balance) noexcept {
+	return std::min(1.0, 2.0 * std::clamp(static_cast<double>(balance), 0.0, 1.0));
+}
 /// REPEAT: on a petal's leading edge the slice starts where the sound is; while it covers, the slice is read from its
-/// start, looping every kRepeatShare of the pass (between kRepeatMinSeconds and kRepeatMaxSeconds, and never more than a
-/// quarter of the line), crossfaded over kRepeatSeamSeconds at each loop. A slice held past half the line (a rotor
-/// stopped mid-petal: 0.34 s at 48 kHz) is caught afresh, so a stopped pinwheel never loops one slice for ever and its
-/// line is never written over a slice still read. The sound blended into the roll by Depth x shape.
-inline constexpr double kRepeatShare = 0.25;
-inline constexpr double kRepeatMinSeconds = 0.004;
-inline constexpr double kRepeatMaxSeconds = 0.12;
+/// start, looping every Slice (the EFFECTS row's, shared, on the song's grid: 1/64 .. 1/4; never more than a quarter of
+/// the line), crossfaded over kRepeatSeamSeconds at each loop. A slice held past half the line (a rotor stopped
+/// mid-petal: 0.34 s at 48 kHz) is caught afresh, so a stopped pinwheel never loops one slice for ever and its line is
+/// never written over a slice still read. The sound blended into the roll by Depth x shape.
+inline constexpr std::array<double, 5> kSliceBeats { 0.0625, 0.125, 0.25, 0.5, 1.0 };
+inline constexpr const char* kSliceNames[] = { "1/64", "1/32", "1/16", "1/8", "1/4" };
+inline constexpr int kSliceDefault = 1; // 1/32
 inline constexpr double kRepeatSeamSeconds = 0.0015;
 inline constexpr int kRepeatLine = 32768; ///< samples a spinner keeps, per ear
 inline constexpr int kRepeatHold = kRepeatLine / 2;
-[[nodiscard]] inline int repeatSliceOf(double passHz, double sampleRate) noexcept {
-	const double seconds = passHz > 0.0 ? kRepeatShare / passHz : kRepeatMaxSeconds;
-	const double s = std::clamp(seconds, kRepeatMinSeconds, kRepeatMaxSeconds);
-	return std::clamp(static_cast<int>(std::lround(s * sampleRate)), 2, kRepeatLine / 4);
+[[nodiscard]] inline int repeatSliceOf(int slice, double secondsPerBeat, double sampleRate) noexcept {
+	const double beats = kSliceBeats[static_cast<size_t>(std::clamp(slice, 0, static_cast<int>(kSliceBeats.size()) - 1))];
+	return std::clamp(static_cast<int>(std::lround(beats * secondsPerBeat * sampleRate)), 2, kRepeatLine / 4);
 }
 
 //--------------------------------------------------------------------------------------------------//
@@ -424,29 +465,31 @@ inline constexpr device::Traits kTraits {
 	{.key = "pinwheel_s" #N "_rotor", .name = "Pinwheel " #N " Rotor",                                                   \
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kRotorNames,          \
 	 .modulatable = false, .offsetsMayLeaveRange = false,                                                                \
-	 .tooltip = "Geared: the ring turns at Ratio x the main rotor, locked to it and on the grid with it. Free: it has a "  \
-	            "rotor of its own, blown by the same wind, its Mass, Drag and Top the main rotor's shifted by its offsets", \
+	 .tooltip = "Geared: the ring turns at Ratio x the pinwheel's spin, locked to it and on the grid with it. Free: it "   \
+	            "has a rotor of its own, blown by the same wind, with its own Mass, Drag and Top, the spin's shifted",   \
 	 .shortName = "Rotor"},                                                                                              \
 	{.key = "pinwheel_s" #N "_ratio", .name = "Pinwheel " #N " Ratio",                                                   \
 	 .min = 0.0, .max = static_cast<double>(kRatios.size()) - 1.0, .def = (defRatio), .stepped = true,                  \
 	 .unit = fx::ParamUnit::Choice, .names = kRatioNames, .modulatable = false, .offsetsMayLeaveRange = false,          \
-	 .tooltip = "How many turns the ring makes a turn of the main rotor: 1/4 to 4. Whole ratios stay on the grid",       \
+	 .tooltip = "How many turns the ring makes a turn of the pinwheel's spin: 1/4 to 4. Whole ratios stay on the grid",  \
 	 .gateControl = spinnerControl(N - 1, Field::Rotor), .gateMask = kGearedBit, .shortName = "Ratio"},                 \
 	{.key = "pinwheel_s" #N "_mass", .name = "Pinwheel " #N " Mass",                                                     \
 	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},                 \
 	 .modulatable = true, .offsetsMayLeaveRange = false,                                                                 \
-	 .tooltip = "Its rotor's Mass against the main rotor's: a half is the same, below lighter (it spins up and climbs "   \
-	            "the Steps first), above heavier", .gateControl = spinnerControl(N - 1, Field::Rotor), .gateMask = kFreeBit, \
+	 .tooltip = "This spinner's own rotor's Mass, against the pinwheel's spin: a half is the same, below lighter (it "    \
+	            "spins up and climbs the Steps first), above heavier", .gateControl = spinnerControl(N - 1, Field::Rotor), .gateMask = kFreeBit, \
 	 .shortName = "Mass"},                                                                                               \
 	{.key = "pinwheel_s" #N "_drag", .name = "Pinwheel " #N " Drag",                                                     \
 	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},                 \
 	 .modulatable = true, .offsetsMayLeaveRange = false,                                                                 \
-	 .tooltip = "Its rotor's Drag against the main rotor's: a half is the same", .gateControl = spinnerControl(N - 1, Field::Rotor), \
+	 .tooltip = "This spinner's own rotor's Drag — how fast its turning dies — against the Drag fader: a half is the "   \
+	            "same, below it coasts on longer, above it slows sooner", .gateControl = spinnerControl(N - 1, Field::Rotor), \
 	 .gateMask = kFreeBit, .shortName = "Drag"},                                                                         \
 	{.key = "pinwheel_s" #N "_top", .name = "Pinwheel " #N " Top",                                                       \
 	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},                 \
 	 .modulatable = true, .offsetsMayLeaveRange = false,                                                                 \
-	 .tooltip = "Its rotor's Top against the main rotor's: a half is the same, a quarter to four times as fast",          \
+	 .tooltip = "This spinner's own rotor's Top, against the pinwheel's: a half is the same, a quarter to four times "   \
+	            "as fast",                                                                                               \
 	 .gateControl = spinnerControl(N - 1, Field::Rotor), .gateMask = kFreeBit, .shortName = "Top"},                     \
 	{.key = "pinwheel_s" #N "_petals", .name = "Pinwheel " #N " Petals",                                                 \
 	 .min = static_cast<double>(kPetalsMin), .max = static_cast<double>(kPetalsMax), .def = (defPetals), .stepped = true, \
@@ -461,7 +504,8 @@ inline constexpr device::Traits kTraits {
 	{.key = "pinwheel_s" #N "_edge", .name = "Pinwheel " #N " Edge",                                                     \
 	 .min = 0.0, .max = 1.0, .def = (defEdge), .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},           \
 	 .modulatable = true, .offsetsMayLeaveRange = false,                                                                 \
-	 .tooltip = "How sharp a petal's edges are, from a smooth swell to a hard square — a stab, never a click",           \
+	 .tooltip = "The petal's outline, and the chop is its shape: at the bottom round, a smooth swell; at the top a lotus, " \
+	            "S-curved sides narrowing to a pointed tip — a hard stab, never a click",                                \
 	 .shortName = "Edge"},                                                                                               \
 	{.key = "pinwheel_s" #N "_does", .name = "Pinwheel " #N " Does",                                                     \
 	 .min = 0.0, .max = static_cast<double>(static_cast<int>(Does::kCount) - 1), .def = (defDoes), .stepped = true,    \
@@ -473,11 +517,8 @@ inline constexpr device::Traits kTraits {
 	 .min = 0.0, .max = 1.0, .def = (defDepth), .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},          \
 	 .modulatable = true, .offsetsMayLeaveRange = false,                                                                 \
 	 .tooltip = "How much a petal does: how far it dips, closes, throws, crushes, or how much of the roll is heard",      \
-	 .shortName = "Depth"},                                                                                              \
-	{.key = "pinwheel_s" #N "_reso", .name = "Pinwheel " #N " Reso",                                                     \
-	 .min = 0.0, .max = 1.0, .def = 0.3, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},                 \
-	 .modulatable = true, .offsetsMayLeaveRange = false, .tooltip = "The Filter's resonance",                            \
-	 .gateControl = spinnerControl(N - 1, Field::Does), .gateMask = kFilterBit, .shortName = "Reso"}
+	 .shortName = "Depth"}
+
 
 inline constexpr fx::ParamDesc kParamDescs[] = {
 	{.key = "pinwheel_enabled", .name = "Pinwheel Enabled",
@@ -526,18 +567,18 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	{.key = "pinwheel_mass", .name = "Pinwheel Mass",
 	 .min = kMassLog2Min, .max = kMassLog2Max, .def = kMassLog2Default, .stepped = false,
 	 .unit = fx::ParamUnit::LogSeconds, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "How heavy the main rotor is: how long it takes to spin up and to coast down, and with the Governor to "
-	            "slide from one rate to the next. Every Free spinner's is this, shifted", .shortName = "Mass"},
+	 .tooltip = "How heavy the pinwheel's spin is: how long it takes to spin up and to coast down, and with the Governor "
+	            "to slide from one rate to the next. Every Free spinner's is this, shifted", .shortName = "Mass"},
 	{.key = "pinwheel_drag", .name = "Pinwheel Drag",
 	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "How fast the turning dies when the wind drops. Low, a little wind spins it up and it coasts on long; "
 	            "high, it follows the wind closely", .shortName = "Drag"},
-	{.key = "pinwheel_top", .name = "Pinwheel Top",
-	 .min = kTopLog2Min, .max = kTopLog2Max, .def = kTopLog2Default, .stepped = false,
-	 .unit = fx::ParamUnit::LogHertz, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "The fastest the main rotor turns — what a full wind spins it to — from a slow sweep to an audio-rate "
-	            "buzz. With Track, it follows the note you play", .shortName = "Top"},
+	{.key = "pinwheel_top_rate", .name = "Pinwheel Top",
+	 .min = kTopRateMin, .max = kTopRateMax, .def = kTopRateDefault, .stepped = false,
+	 .unit = fx::ParamUnit::Number, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "The fastest the pinwheel turns — what a full wind spins it to — on the song's grid, a turn every 1/1 to "
+	            "1/32, then on into Hz for an audio-rate buzz. With Track, it follows the note you play", .shortName = "Top"},
 	{.key = "pinwheel_track", .name = "Pinwheel Track",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,
@@ -563,19 +604,49 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "While on, every rotor brakes to a stop, whatever the wind does", .shortName = "Brake"},
-	PINWHEEL_SPINNER_ROWS(1, 1.0, kRatioOne, 1.0, 0.5, 0.2, 0.0, 0.7),
-	PINWHEEL_SPINNER_ROWS(2, 0.0, 2, 1.0, 0.5, 0.0, 2.0, 0.7),
-	PINWHEEL_SPINNER_ROWS(3, 0.0, 4, 1.0, 0.25, 1.0, 4.0, 1.0),
+	PINWHEEL_SPINNER_ROWS(1, 1.0, kRatioOne, 4.0, 0.5, 0.2, 0.0, 0.7),
+	PINWHEEL_SPINNER_ROWS(2, 0.0, 2, 4.0, 0.5, 0.0, 2.0, 0.7),
+	PINWHEEL_SPINNER_ROWS(3, 0.0, 4, 4.0, 0.25, 1.0, 4.0, 1.0),
 	{.key = "pinwheel_doppler", .name = "Pinwheel Doppler",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "How far the tips bend the pitch as they come toward you and swing away, on the main rotor's turn",
+	 .tooltip = "How far the tips bend the pitch as they come toward you and swing away, on the pinwheel's spin",
 	 .shortName = "Doppler"},
 	{.key = "pinwheel_air", .name = "Pinwheel Air",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "A breath of air on each petal's leading edge, every spinner on, as loud as the sound's wind (a breeze "
 	            "alone makes none)", .shortName = "Air"},
+	{.key = "pinwheel_filter_cutoff", .name = "Pinwheel Filter Cutoff",
+	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Filter, every spinner on it: how far a closed petal closes — a half as made, below closing deeper, above "
+	            "less, two octaves either way", .shortName = "Cutoff"},
+	{.key = "pinwheel_filter_reso", .name = "Pinwheel Filter Reso",
+	 .min = 0.0, .max = 1.0, .def = 0.3, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Filter, every spinner on it: the lowpass's resonance — the wub", .shortName = "Reso"},
+	{.key = "pinwheel_crush_balance", .name = "Pinwheel Crush Bits Rate",
+	 .min = 0.0, .max = 1.0, .def = 0.5, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Crush, every spinner on it: fewer bits at the bottom, a lower rate at the top, both at a half",
+	 .shortName = "Bits/Rate"},
+	{.key = "pinwheel_repeat_slice", .name = "Pinwheel Repeat Slice",
+	 .min = 0.0, .max = static_cast<double>(kSliceBeats.size()) - 1.0, .def = static_cast<double>(kSliceDefault),
+	 .stepped = true, .unit = fx::ParamUnit::Choice, .names = kSliceNames, .modulatable = false,
+	 .offsetsMayLeaveRange = false,
+	 .tooltip = "Repeat, every spinner on it: how long the slice each petal rolls is, on the song's grid",
+	 .shortName = "Slice"},
+	{.key = "pinwheel_pan_spread", .name = "Pinwheel Pan Spread",
+	 .min = 0.0, .max = 1.0, .def = 1.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Pan, every spinner on it: how far a petal's full throw goes, from the centre to all one side",
+	 .shortName = "Spread"},
+	{.key = "pinwheel_gate_floor", .name = "Pinwheel Gate Floor",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Gate, every spinner on it: how far down a closed petal cuts — silence at the bottom, untouched at the top",
+	 .shortName = "Floor"},
 	{.key = "pinwheel_hp_wet", .name = "Pinwheel HP Wet",
 	 .min = fx::kWetHighpassLog2Min, .max = fx::kWetHighpassLog2Max, .def = fx::kWetHighpassLog2Min, .stepped = false,
 	 .unit = fx::ParamUnit::LogHertz, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
@@ -616,12 +687,11 @@ struct SpinnerSettings {
 	float massOff = 0.5f;
 	float dragOff = 0.5f;
 	float topOff = 0.5f;
-	int petals = 1;
+	int petals = 4;
 	float width = 0.5f;
 	float edge = 0.2f;
 	int does = static_cast<int>(Does::Gate);
 	float depth = 0.7f;
-	float reso = 0.3f;
 
 	friend bool operator==(const SpinnerSettings&, const SpinnerSettings&) = default;
 };
@@ -642,7 +712,7 @@ struct Settings {
 	float breeze = 0.0f;
 	float mass = static_cast<float>(kMassLog2Default);
 	float drag = 0.5f;
-	float top = static_cast<float>(kTopLog2Default);
+	float topRate = static_cast<float>(kTopRateDefault);
 	bool track = false;
 	float governor = 0.0f;
 	bool steps = false;
@@ -651,6 +721,12 @@ struct Settings {
 	std::array<SpinnerSettings, kSpinners> spinners { spinnerDefaults(0), spinnerDefaults(1), spinnerDefaults(2) };
 	float doppler = 0.0f;
 	float air = 0.0f;
+	float filterCutoff = 0.5f;
+	float filterReso = 0.3f;
+	float crushBalance = 0.5f;
+	int repeatSlice = kSliceDefault;
+	float panSpread = 1.0f;
+	float gateFloor = 0.0f;
 	float hpWet = static_cast<float>(fx::kWetHighpassLog2Min);
 	bool subThru = false;
 	float mix = 0.5f;
@@ -695,7 +771,7 @@ static_assert(std::size(kOutputs) == static_cast<size_t>(Out::kCount));
 
 /// THE READINGS, once a block, for the picture: the main rotor's turns (0..kThetaCycle), its speed (in Top's), the
 /// governor's target (in Top's, -1 none), the wind, the main rung (-1 none), Top (Hz), the main turn rate (Hz), the beat's
-/// length (seconds), gusts so far (mod 65536); then per spinner (kSpinnerReadings each): its ring's angle (0..1 of a
+/// length (seconds), gusts so far (mod 65536), whether the host gives a tempo; then per spinner (kSpinnerReadings each): its ring's angle (0..1 of a
 /// turn), its petal window now, its rotor's speed (in its Top's), its rung (-1 none), and its turn rate (Hz).
 inline constexpr size_t kSpinnerReadings = 5;
 enum class Reading : size_t {
@@ -708,6 +784,7 @@ enum class Reading : size_t {
 	TurnHz,
 	SecondsPerBeat,
 	GustSeq,
+	HaveTempo, ///< 1 while the host gives a tempo, else 0 (Top then reads in Hz)
 	Spinners,
 	kCount = Spinners + kSpinners * kSpinnerReadings,
 };

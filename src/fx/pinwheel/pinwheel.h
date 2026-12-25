@@ -46,14 +46,14 @@ struct Svf {
 struct FilterDoes {
 	std::array<Svf, 2> svf {};
 	void reset() noexcept { svf = {}; }
-	void process(double& l, double& r, double shape, const SpinnerSettings& s, double sampleRate) noexcept;
+	void process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all, double sampleRate) noexcept;
 };
 
 struct PanDoes {
 	double dir = 1.0;    ///< which side this pass throws to; flipped on every leading edge
 	bool covering = false;
 	void reset() noexcept { dir = 1.0; covering = false; }
-	void process(double& l, double& r, double shape, const SpinnerSettings& s) noexcept;
+	void process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all) noexcept;
 };
 
 struct CrushDoes {
@@ -61,7 +61,7 @@ struct CrushDoes {
 	double heldL = 0.0;
 	double heldR = 0.0;
 	void reset() noexcept { left = 0; heldL = heldR = 0.0; }
-	void process(double& l, double& r, double shape, const SpinnerSettings& s) noexcept;
+	void process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all) noexcept;
 };
 
 struct RepeatDoes {
@@ -74,10 +74,14 @@ struct RepeatDoes {
 	bool covering = false;
 	int quiet = kRepeatLine; ///< samples since the line last took a sound
 	void reset() noexcept;
-	void process(double& l, double& r, double shape, double passHz, const SpinnerSettings& s, double sampleRate) noexcept;
+	void process(double& l, double& r, double shape, int sliceSamples, const SpinnerSettings& s, double sampleRate) noexcept;
 	[[nodiscard]] bool holdsSound() const noexcept { return quiet < kRepeatLine; }
 	[[nodiscard]] int startForTest() const noexcept { return start; }
+	[[nodiscard]] int writeForTest() const noexcept { return write; }
 	[[nodiscard]] int sliceForTest() const noexcept { return slice; }
+	/// THE ROLL the last sample read (left), before it was blended with the sound.
+	[[nodiscard]] double lastRollForTest() const noexcept { return lastRoll; }
+	double lastRoll = 0.0;
 };
 
 class Pinwheel {
@@ -130,6 +134,8 @@ public:
 	/// THE LAST SOUNDED SAMPLE's main turn (0..1) and each spinner's shape there.
 	[[nodiscard]] double lastTurnForTest() const noexcept { return lastTurn_; }
 	[[nodiscard]] double lastShapeForTest(int k) const noexcept { return lastShape_[static_cast<size_t>(k)]; }
+	[[nodiscard]] double lastPhaseForTest(int k) const noexcept { return lastPhase_[static_cast<size_t>(k)]; }
+	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
 	[[nodiscard]] const RepeatDoes& repeatForTest(int k) const noexcept { return repeat_[static_cast<size_t>(k)]; }
 
 private:
@@ -137,6 +143,7 @@ private:
 	struct Ahead {
 		std::array<float, kSpinners> shape {};  ///< each petal window, 0 open .. 1 acting
 		std::array<float, kSpinners> passHz {}; ///< each ring's petal passes a second
+		std::array<float, kSpinners> phase {};  ///< each ring's pass phase, 0..1
 		float spin = 0.0f;                      ///< sin(2 pi main turn)
 		float speed = 0.0f;                     ///< the main rotor's, in Top's
 		float turn = 0.0f;                      ///< the main turn, 0..1
@@ -236,6 +243,8 @@ private:
 	uint64_t quietLimit_ = 1;
 	double lastTurn_ = 0.0;
 	std::array<double, kSpinners> lastShape_ {};
+	std::array<double, kSpinners> lastPhase_ {};
+	std::array<double, kSpinners> lastPassHz_ {};
 };
 
 } // namespace feathers::fx::pinwheel
