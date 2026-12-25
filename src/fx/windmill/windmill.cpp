@@ -150,7 +150,9 @@ void Windmill::reset() noexcept {
 
 void Windmill::setTransportClock(const device::TransportClock& clock) noexcept {
 	clock_ = clock;
-	if (!clock.havePositionBeats()) {
+	// A STOPPED TRANSPORT's POSITION STANDS STILL, and a rotor that took it would be held to one place on the grid:
+	// the song's beat is taken only while it plays, and the mill counts its own otherwise.
+	if (!clock.playing || !clock.havePositionBeats()) {
 		return;
 	}
 	// THE SONG's BEAT AT THE RING's HEAD: the block starts at the read end, and the ring runs `pending_` samples past it.

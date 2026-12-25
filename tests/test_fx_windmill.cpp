@@ -298,6 +298,27 @@ TEST_CASE("Windmill's governor at its top locks every pass onto the grid's lines
 	CHECK(worstPhase < 0.01);
 }
 
+TEST_CASE("Windmill's governor with the transport stopped keeps its own count: still a pass a beat, not held to the stopped place") {
+	windmill::Settings s = base();
+	s.breeze = 0.3f;
+	s.governor = 1.0f;
+	s.rate = 12; // 1/4
+	auto e = made(s);
+	device::TransportClock clock = device::TransportClock::fromSecondsPerBeat(0.5);
+	clock.playing = false;
+	clock.songPositionBeats = 33.0; // where it stopped
+	std::vector<float> l(kTick, 0.0f);
+	std::vector<float> r = l;
+	for (int block = 0; block < 6000; ++block) {
+		e->setTransportClock(clock);
+		e->tick();
+		e->processStereo(l.data(), r.data(), kTick);
+	}
+	CHECK(e->lastPassHzForTest() == doctest::Approx(2.0).epsilon(0.01));
+	// ITS OWN COUNT, from its start: 6000 ticks of 64 samples at 120 BPM, the stopped place never taken.
+	CHECK(e->beatsHeadForTest() == doctest::Approx(6000.0 * kTick / (0.5 * kSampleRate)).epsilon(1e-9));
+}
+
 TEST_CASE("Windmill's Steps: the governor holds the rung of the ladder the wind would spin it to, and climbs with it") {
 	windmill::Settings s = base();
 	s.governor = 1.0f;
