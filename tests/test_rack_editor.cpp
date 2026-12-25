@@ -10309,6 +10309,21 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(cutoff.text() == "500 Hz");
 	ui::DeviceControl filterDepth(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterDepth), nullptr, nullptr);
 	CHECK(filterDepth.text() == "+3.0 oct");
+	// PHASE IN DEGREES; RETRIG A CHIP AND PHASE A KNOB, IN THE WIND & FEEDS ROW (Mix's row), right of Breeze.
+	ui::DeviceControl phase(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::Phase), nullptr, nullptr);
+	CHECK(phase.text() == "0\u00b0");
+	CHECK(phase.textAt(0.25) == "90\u00b0");
+	CHECK(pw::kParamDescs[static_cast<size_t>(pw::Param::Phase)].modulatable);
+	const visage::Frame* retrigW = window->widgetForTest(pw::Param::Retrig);
+	const visage::Frame* phaseW = window->widgetForTest(pw::Param::Phase);
+	REQUIRE(dynamic_cast<const ui::SwitchChip*>(retrigW) != nullptr);
+	REQUIRE(dynamic_cast<const ui::Knob*>(phaseW) != nullptr);
+	const visage::Frame* breezeW = window->widgetForTest(pw::Param::Breeze);
+	CHECK(retrigW->x() >= breezeW->x() + breezeW->width());
+	CHECK(phaseW->x() >= retrigW->x() + retrigW->width());
+	CHECK(phaseW->y() == breezeW->y());
+	CHECK(retrigW->y() > breezeW->y());
+	CHECK(retrigW->y() + retrigW->height() < breezeW->y() + breezeW->height());
 	CHECK(cutoff.textAt(pw::kFilterHzLog2Max) == "18.0 kHz");
 	// THE FILTER's TYPE IS A SEGMENTED CHOICE IN ITS ROW, LP to start, its labels fitting.
 	auto* type = dynamic_cast<ui::SegmentedControl*>(window->widgetForTest(pw::Param::FilterType));
@@ -10338,7 +10353,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 		const bool unit = text.find('%') != std::string::npos || text.find("Hz") != std::string::npos
 		                  || text.find("dB") != std::string::npos || text.find("oct") != std::string::npos
 		                  || text.back() == 's' || text == "Off" || text == "Open" || text.find('/') != std::string::npos
-		                  || text.find(" st") != std::string::npos;
+		                  || text.find(" st") != std::string::npos || text.find("\u00b0") != std::string::npos;
 		CHECK(unit);
 	}
 	// AND THE CARD's EDGE PILL READS ITS VALUE.

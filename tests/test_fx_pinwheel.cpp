@@ -997,6 +997,159 @@ TEST_CASE("Pinwheel's Filter Cutoff reads in Hz and kHz, and its Depth in octave
 	CHECK(std::string(out) == "-1.5 oct");
 }
 
+namespace {
+
+/// A NOTE ON, at `at` samples into the next block.
+void playNote(Engine& e, int key, int at) {
+	device::NoteEvent on {};
+	on.kind = device::NoteEvent::Kind::On;
+	on.key = key;
+	on.velocity = 0.8;
+	on.timeSamples = at;
+	e.queueNotes(&on, 1);
+}
+
+pw::Settings retrigBase() {
+	pw::Settings s = base();
+	s.breeze = 0.6f;
+	rot(s, 0).mass = -2.0f;
+	rot(s, 1).on = true;
+	rot(s, 1).clutch = 1.0f;
+	rot(s, 1).ratio = 4; // 2
+	rot(s, 2).on = true;
+	rot(s, 2).clutch = 0.0f; // free: its Ratio (1/2) unheard, so its offset is Phase, not Ratio x Phase
+	rot(s, 2).ratio = 2;
+	rot(s, 2).topRate = 1.0f;
+	return s;
+}
+
+} // namespace
+
+TEST_CASE("Pinwheel's Retrig: a note snaps rotor 1 to Phase, a locked rotor to Ratio x Phase, a free one to Phase; speeds carry on") {
+	pw::Settings s = retrigBase();
+	s.retrig = true;
+	s.phase = 0.25f;
+	auto e = made(s);
+	runSilent(*e, 0.7);
+	std::array<double, 3> before {};
+	for (int k = 0; k < 3; ++k) {
+		before[static_cast<size_t>(k)] = e->rotorForTest(k).s;
+	}
+	REQUIRE(before[0] > 0.1);
+	playNote(*e, 60, 10);
+	std::vector<float> l(kTick, 0.0f);
+	std::vector<float> r = l;
+	for (int b = 0; b < 4 && e->retrigsForTest() == 0; ++b) {
+		e->tick();
+		e->processStereo(l.data(), r.data(), kTick);
+		e->tick(); // the reset lands on the rotors' next computed sample
+	}
+	REQUIRE(e->retrigsForTest() == 1u);
+	CHECK(e->retrigAngleForTest(0) == 0.25);
+	CHECK(e->retrigAngleForTest(1) == 0.5); // Ratio 2 x Phase
+	CHECK(e->retrigAngleForTest(2) == 0.25);
+	// THE SPEEDS ARE NOT RESET: momentum carries through, only the angle snapped.
+	for (int k = 0; k < 3; ++k) {
+		CAPTURE(k);
+		CHECK(e->rotorForTest(k).s == doctest::Approx(before[static_cast<size_t>(k)]).epsilon(0.02));
+		CHECK(e->rotorForTest(k).s > 0.05);
+	}
+}
+
+TEST_CASE("Pinwheel without Retrig: a note does nothing to the phase — the angles run as with no note at all") {
+	pw::Settings s = retrigBase();
+	s.phase = 0.4f;
+	eff(s, pw::Effect::Filter).v[pw::set::kKey] = 1.0f; // a note listener, so the note is heard (and the Filter is Off)
+	auto a = made(s);
+	auto b = made(s);
+	runSilent(*a, 0.5);
+	runSilent(*b, 0.5);
+	playNote(*b, 60, 5);
+	double worst = 0.0;
+	for (int n = 0; n < 24000; ++n) {
+		float al = 0.0f, ar = 0.0f, bl = 0.0f, br = 0.0f;
+		if (n % kTick == 0) {
+			a->tick();
+			b->tick();
+		}
+		a->processStereo(&al, &ar, 1);
+		b->processStereo(&bl, &br, 1);
+		for (int k = 0; k < 3; ++k) {
+			worst = std::max(worst, std::fabs(a->lastAngleForTest(k) - b->lastAngleForTest(k)));
+		}
+	}
+	CHECK(worst == 0.0);
+	CHECK(b->retrigsForTest() == 0u);
+}
+
+TEST_CASE("Pinwheel's Phase turns the whole pattern by exactly its value: Phase for rotor 1 and a free rotor, Ratio x Phase for a locked one") {
+	pw::Settings s = retrigBase();
+	auto a = made(s);
+	s.phase = 0.3f;
+	auto b = made(s);
+	double worst = 0.0;
+	const double ph = static_cast<double>(0.3f);
+	const auto wrapDiff = [](double x, double y) { return std::fabs(wrapHalf(x - y)); };
+	for (int n = 0; n < 48000; ++n) {
+		float al = 0.0f, ar = 0.0f, bl = 0.0f, br = 0.0f;
+		if (n % kTick == 0) {
+			a->tick();
+			b->tick();
+		}
+		a->processStereo(&al, &ar, 1);
+		b->processStereo(&bl, &br, 1);
+		worst = std::max(worst, wrapDiff(b->lastAngleForTest(0), a->lastAngleForTest(0) + ph));
+		worst = std::max(worst, wrapDiff(b->lastAngleForTest(1), a->lastAngleForTest(1) + 2.0 * ph));
+		worst = std::max(worst, wrapDiff(b->lastAngleForTest(2), a->lastAngleForTest(2) + ph));
+	}
+	CHECK(worst < 2e-6); // the angles are published as floats
+	CHECK(a->rotorForTest(0).s > 0.1);
+}
+
+TEST_CASE("Pinwheel's retrigger is crossfaded: the gated output never steps by more than the fade allows, though the jump is large") {
+	const auto run = [](bool note, double& maxStep, uint32_t& landed) {
+		pw::Settings s = base();
+		s.breeze = 0.5f;
+		s.retrig = true;
+		s.phase = 0.5f; // the reset lands half a turn away: a petal for a gap
+		only(s, pw::Effect::Gate, 1.0f);
+		rot(s, 0).edge = 0.0f;
+		rot(s, 0).width = 0.5f;
+		rot(s, 0).petals = 1;
+		rot(s, 0).topRate = -1.0f; // slow: a turn every half bar, so the petals' own slope is gentle
+		auto e = made(s);
+		runSilent(*e, 1.0);
+		if (note) {
+			playNote(*e, 60, 20);
+		}
+		maxStep = 0.0;
+		float prev = 0.5f;
+		for (int n = 0; n < 24000; ++n) {
+			float l = 0.5f;
+			float r = 0.5f;
+			if (n % kTick == 0) {
+				e->tick();
+			}
+			e->processStereo(&l, &r, 1);
+			if (n > 0) {
+				maxStep = std::max(maxStep, static_cast<double>(std::fabs(l - prev)));
+			}
+			prev = l;
+		}
+		landed = e->retrigsForTest();
+	};
+	double natural = 0.0, withNote = 0.0;
+	uint32_t n0 = 0, n1 = 0;
+	run(false, natural, n0);
+	run(true, withNote, n1);
+	REQUIRE(n0 == 0u);
+	REQUIRE(n1 == 1u);
+	const double fadeSamples = std::lround(pw::kRetrigFadeSeconds * kSampleRate);
+	// THE FADE's OWN SLOPE: at most the whole gate's swing (0.5) over the fade, plus the petals' own slope.
+	CHECK(withNote <= natural + 0.5 * 1.05 / fadeSamples);
+	CHECK(withNote > natural); // the retrigger did move the pattern
+}
+
 TEST_CASE("Pinwheel's Repeat Decay, Pitch and Reverse: each repeat (1 - Decay)^k as loud, read at 2^(Pitch / 12) a sample, backwards with Reverse") {
 	const int slice = 1000;
 	const int seam = static_cast<int>(std::lround(pw::kRepeatSeamSeconds * kSampleRate));
@@ -1728,9 +1881,9 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		{ 0, "pinwheel_enabled" }, { 1, "pinwheel_hits" }, { 2, "pinwheel_clock" }, { 3, "pinwheel_notes" },
 		{ 4, "pinwheel_rate" }, { 5, "pinwheel_poisson" }, { 6, "pinwheel_trig" }, { 7, "pinwheel_wind" },
 		{ 8, "pinwheel_gust" }, { 9, "pinwheel_breeze" }, { 10, "pinwheel_depth" }, { 11, "pinwheel_brake" },
-		{ 12, "pinwheel_brake_time" },
+		{ 12, "pinwheel_brake_time" }, { 13, "pinwheel_retrig" }, { 14, "pinwheel_phase" },
 	};
-	int at = 13;
+	int at = 15;
 	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "edge",
 		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_twist" };
 	for (int k = 0; k < 3; ++k) {
@@ -1785,6 +1938,8 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 	st.settings.rate = 15;
 	st.settings.depth = 0.4f;
 	st.settings.brakeTime = -1.5f;
+	st.settings.retrig = true;
+	st.settings.phase = 0.6f;
 	st.settings.rotors[2].on = true;
 	st.settings.rotors[2].clutch = 0.3f;
 	st.settings.rotors[2].mass = 1.5f;

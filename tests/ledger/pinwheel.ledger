@@ -14,6 +14,8 @@ param pinwheel pinwheel_breeze unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_depth unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_brake unit=choice choice=Off|On
 param pinwheel pinwheel_brake_time unit=number min=-6.643856189774724 max=2 stepped=0
+param pinwheel pinwheel_retrig unit=choice choice=Off|On
+param pinwheel pinwheel_phase unit=number min=0 max=1 stepped=0
 param pinwheel pinwheel_r1_on unit=choice choice=Off|On
 param pinwheel pinwheel_r1_mass unit=log_seconds min=-4 max=3 stepped=0
 param pinwheel pinwheel_r1_drag unit=percent min=0 max=1 stepped=0

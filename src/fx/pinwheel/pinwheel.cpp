@@ -312,6 +312,7 @@ void Pinwheel::prepare(double sampleRate) noexcept {
 	fastDown_ = stepFor(kOnsetFastFallSeconds, sampleRate_);
 	slowStep_ = stepFor(kOnsetSlowSeconds, sampleRate_);
 	slowFall_ = stepFor(kOnsetSlowFallSeconds, sampleRate_);
+	fadeLength_ = std::max(1, static_cast<int>(std::lround(kRetrigFadeSeconds * sampleRate_)));
 	minHitSamples_ = static_cast<uint64_t>(std::max(1L, std::lround(kMinHitSeconds * sampleRate_)));
 	quietLimit_ = static_cast<uint64_t>(std::lround(kQuietSeconds * sampleRate_));
 	poisson_.setSampleRate(sampleRate_);
@@ -321,6 +322,11 @@ void Pinwheel::prepare(double sampleRate) noexcept {
 
 void Pinwheel::reset() noexcept {
 	rotors_ = {};
+	pendingRetrig_ = false;
+	fadeLeft_ = 0;
+	fadeTheta_ = {};
+	retrigs_ = 0;
+	retrigAngles_ = {};
 	beatsHead_ = 0.0;
 	beats_ = 0.0;
 	drive_ = 0.0;
@@ -491,6 +497,7 @@ void Pinwheel::advance(int n) noexcept {
 	const int turbPeriod = std::max(1, static_cast<int>(std::lround(sampleRate_ / kTurbulenceHz)));
 	const double turbStep = stepFor(0.5 / kTurbulenceHz, sampleRate_);
 	const double bps = 1.0 / (secondsPerBeat() * sampleRate_);
+	const double phase = std::clamp(static_cast<double>(target_.phase), 0.0, 1.0);
 	std::array<RotorLaw, kRotors> laws {};
 	for (int k = 0; k < kRotors; ++k) {
 		laws[static_cast<size_t>(k)] = lawOf(k);
@@ -513,9 +520,29 @@ void Pinwheel::advance(int n) noexcept {
 		drive_ = drive;
 		const double gust = target_.brake ? 0.0 : pendingGust_;
 		pendingGust_ = 0.0;
+		// THE OFFSET EACH ROTOR's ANGLE CARRIES: Phase for rotor 1 and a free rotor, Ratio x Phase for a clutched one.
+		std::array<double, kRotors> offset {};
+		for (int k = 0; k < kRotors; ++k) {
+			const RotorSettings& rs = target_.rotors[static_cast<size_t>(k)];
+			offset[static_cast<size_t>(k)] = (k > 0 && rs.clutch > 0.0f ? ratioOf(rs.ratio) : 1.0) * phase;
+		}
+		// A RETRIGGER: the old pattern's angles kept to fade out beneath the new, then the turns snapped to 0.
+		const bool retrig = pendingRetrig_;
+		pendingRetrig_ = false;
+		if (retrig) {
+			for (int k = 0; k < kRotors; ++k) {
+				fadeTheta_[static_cast<size_t>(k)] = rotors_[static_cast<size_t>(k)].theta + offset[static_cast<size_t>(k)];
+			}
+			fadeLeft_ = fadeLength_;
+			++retrigs_;
+		}
 		// ROTOR 1, the master, always free; rotors 2 and 3 free on their own, or geared to it.
 		stepRotor(rotors_[0], target_.rotors[0], laws[0], drive, gust, Coupling {});
+		if (retrig) {
+			rotors_[0].theta = 0.0;
+		}
 		Ahead& a = ring_[static_cast<size_t>((read_ + pending_) & (kRing - 1))];
+		const double fade = fadeLeft_ > 0 ? 1.0 - static_cast<double>(fadeLeft_) / static_cast<double>(fadeLength_) : 1.0;
 		for (int k = 0; k < kRotors; ++k) {
 			const RotorSettings& rs = target_.rotors[static_cast<size_t>(k)];
 			const auto ks = static_cast<size_t>(k);
@@ -535,17 +562,38 @@ void Pinwheel::advance(int n) noexcept {
 				else {
 					stepRotor(r, rs, laws[ks], drive, gust,
 					          Coupling { clutch, ratio * rotors_[0].theta, ratio * rotors_[0].turnHz });
+					if (retrig) {
+						r.theta = 0.0;
+					}
 				}
 			}
 			const int petals = std::clamp(rs.petals, kPetalsMin, kPetalsMax);
 			const double passHz = static_cast<double>(petals) * r.turnHz;
-			a.angle[ks] = static_cast<float>(frac(r.theta));
+			const double turn = frac(r.theta + offset[ks]);
+			if (retrig) {
+				retrigAngles_[ks] = turn;
+			}
+			a.angle[ks] = static_cast<float>(turn);
 			a.passHz[ks] = static_cast<float>(passHz);
-			a.window[ks] = rs.on ? static_cast<float>(ringWindowOf(frac(r.theta), petals, petals_[ks], passHz)) : 0.0f;
+			double window = rs.on ? ringWindowOf(turn, petals, petals_[ks], passHz) : 0.0;
+			if (fadeLeft_ > 0) {
+				// THE OLD PATTERN, RUNNING ON AT THE SAME RATE, faded out beneath the new.
+				fadeTheta_[ks] += r.turnHz / sampleRate_;
+				const double old = rs.on ? ringWindowOf(frac(fadeTheta_[ks]), petals, petals_[ks], passHz) : 0.0;
+				window = old + fade * (window - old);
+			}
+			a.window[ks] = static_cast<float>(window);
 		}
-		a.spin = static_cast<float>(std::sin(kTwoPi * frac(rotors_[0].theta)));
+		const double spinTurn = frac(rotors_[0].theta + offset[0]);
+		double spin = std::sin(kTwoPi * spinTurn);
+		if (fadeLeft_ > 0) {
+			const double old = std::sin(kTwoPi * frac(fadeTheta_[0]));
+			spin = old + fade * (spin - old);
+			--fadeLeft_;
+		}
+		a.spin = static_cast<float>(spin);
 		a.speed = static_cast<float>(rotors_[0].s);
-		a.turn = static_cast<float>(frac(rotors_[0].theta));
+		a.turn = static_cast<float>(spinTurn);
 		beatsHead_ += bps;
 		++pending_;
 		++advanced_;
@@ -747,6 +795,8 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 		if (notes_.dueAt(f) > 0) {
 			key_ = notes_.lastKey();
 			gust = gust || target_.feedNotes;
+			// RETRIG: the rotors' next sample snaps back to Phase (as a gust reaches their next sample).
+			pendingRetrig_ = pendingRetrig_ || target_.retrig;
 		}
 		if (gust) {
 			kick();
@@ -993,6 +1043,10 @@ bool formatText(size_t control, double value, const device::TextView& view, char
 	}
 	case Param::RepeatPitch: {
 		std::snprintf(out, size, "%+.1f st", std::clamp(value, -12.0, 12.0));
+		return true;
+	}
+	case Param::Phase: {
+		std::snprintf(out, size, "%.0f\u00b0", 360.0 * std::clamp(value, 0.0, 1.0));
 		return true;
 	}
 	case Param::FilterDepth: {

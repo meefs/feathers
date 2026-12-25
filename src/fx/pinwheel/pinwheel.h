@@ -158,6 +158,9 @@ public:
 	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const FilterDoes& filterForTest() const noexcept { return filter_; }
 	[[nodiscard]] const GateDoes& gateForTest() const noexcept { return gate_; }
+	/// HOW MANY RETRIGGERS HAVE LANDED, and each rotor's effective angle (0..1) on the sample the last one did.
+	[[nodiscard]] uint32_t retrigsForTest() const noexcept { return retrigs_; }
+	[[nodiscard]] double retrigAngleForTest(int k) const noexcept { return retrigAngles_[static_cast<size_t>(k)]; }
 	[[nodiscard]] const CrushDoes& crushForTest() const noexcept { return crush_; }
 	[[nodiscard]] uint64_t effectRunsForTest(Effect e) const noexcept { return effectRuns_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const RepeatDoes& repeatForTest() const noexcept { return repeat_; }
@@ -223,6 +226,13 @@ private:
 	int read_ = 0;
 	int pending_ = 0;
 	uint64_t advanced_ = 0;
+	// RETRIG: a note's reset, waiting for the rotors' next sample; the crossfade from the old pattern.
+	bool pendingRetrig_ = false;
+	int fadeLeft_ = 0;
+	int fadeLength_ = 1;
+	std::array<double, kRotors> fadeTheta_ {}; ///< the old pattern's effective turns, running on beneath the new
+	uint32_t retrigs_ = 0;
+	std::array<double, kRotors> retrigAngles_ {};
 	std::array<std::array<float, device::kTickWindow>, static_cast<size_t>(Out::kCount)> window_ {};
 	bool windowed_ = false;
 

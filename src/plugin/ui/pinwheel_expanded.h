@@ -58,8 +58,8 @@
 //   │      [Petals] Width Edge [Symmetry ▾]  │ [Ratio] [Petals] Width Edge [Symmetry ▾]    │
 //   └───────────────────────────┘ └───────────────────────────┘ └────────────────────────┘
 //   ──────────────────────────────────────────────────────────────────────────────────────────────
-//   WIND & FEEDS                             AROUND           [Seed ]   HP ▭▭       (◦)Mix·Dub
-//   (◉)[Hits ][Clock  ](◦)Gust (◦)Breeze     (◦)Doppler (◦)Air [Clock]   [Sub Thru]
+//   WIND & FEEDS                                       AROUND           [Seed ]   HP ▭▭       (◦)Mix·Dub
+//   (◉)[Hits ][Clock  ](◦)Gust (◦)Breeze [Retrig](◦)Phase (◦)Doppler (◦)Air [Clock]   [Sub Thru]
 //      [Notes][Poisson]
 //
 // A control whose gate is closed is hidden (the honesty rule): Poisson, and the Symmetry coordinates but the zone's.
@@ -188,6 +188,8 @@ private:
 	std::unique_ptr<SwitchChip> poisson_;
 	std::unique_ptr<Knob> gust_;
 	std::unique_ptr<Knob> breeze_;
+	std::unique_ptr<SwitchChip> retrig_; ///< a note snaps the pattern back to Phase
+	std::unique_ptr<Knob> phase_;
 	std::unique_ptr<Knob> doppler_;
 	std::unique_ptr<Knob> air_;
 	std::unique_ptr<ValueBox> seed_;

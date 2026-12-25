@@ -29,6 +29,12 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     - Clock: every Rate on the song's grid. With Poisson on, the lights land at random, Rate apart on average. This is
       the master strip's Clock, as on Wax.
   - Trig: the house trigger, a gust on demand.
+  - Retrig: a chip. While it is on, every note played into the lane snaps the rotors back to their start, so the
+    pattern begins on the note: rotor 1 lands at Phase, a clutched rotor at Ratio x Phase, a free one at Phase. Only
+    the angles snap. The speeds carry on, so a spun-up pinwheel keeps its momentum through the note. Separate from
+    Trig, which stays a gust.
+  - Phase (0 to 360 degrees): where a retrigger lands. Whether or not Retrig is on, it also turns the whole pattern by
+    its value, so it is a modulatable offset too.
   - Breeze: a steady wind that keeps the rotors turning when the sound doesn't blow.
 - **Brake**, the master button to the right of the picture: while it is held, every rotor brakes to a stop whatever
   the wind or Drive does.
@@ -189,6 +195,12 @@ armable and routable).
   width, edge and phase. Petal j takes the triangle tri((j + 1) / phi^p) (p = 1 width, 3 edge, 4 phase; not 2, whose triangles are the same
   as 1's, since 1 / phi^2 = 1 - 1 / phi): its centre
   (j + 1/2 + 0.8 phase (t - 1/2)) / P, its width w (1 + 0.8 width (2t - 1)), its edge E + edge (t - 1/2).
+- **Retrig and Phase.** A rotor's effective angle is its turns plus an offset: Phase for rotor 1 and a free rotor,
+  Ratio x Phase for a clutched one. A retrigger (a note, Retrig on) lands on the rotors' next computed sample, as a
+  Notes gust does. It sets rotor 1's turns and every unlocked rotor's to 0; a locked rotor follows rotor 1. The jump is
+  crossfaded over 3 ms: the old pattern runs on at the same rate beneath the new and fades out, in the windows (and so
+  in every effect, Repeat's slices included) and in Spin, so no edge steps. The governor still pulls the turns back to
+  the song's grid over its time. Doppler's delay follows the new angle at once.
 - **The effects' further settings**, each neutral at its default:
   - Repeat: repeat k is (1 - Decay)^k as loud. With Pitch p or Rev, each loop reads the slice at 2^(p / 12) samples a
     sample, linearly interpolated (backwards with Rev), lasting slice / rate, and fades in and out over the seam.

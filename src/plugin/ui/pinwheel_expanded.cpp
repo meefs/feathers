@@ -100,6 +100,8 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	poisson_ = chip(pw::Param::Poisson, "Poisson");
 	gust_ = knob(pw::Param::Gust, "Gust");
 	breeze_ = knob(pw::Param::Breeze, "Breeze");
+	retrig_ = chip(pw::Param::Retrig, "Retrig");
+	phase_ = knob(pw::Param::Phase, "Phase");
 	doppler_ = knob(pw::Param::Doppler, "Doppler");
 	air_ = knob(pw::Param::Air, "Air");
 	seed_ = box(pw::Param::Seed, "Seed");
@@ -182,7 +184,8 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	dub_ = NameChip::attach(*mix_, control(pw::Param::Dub), "Mix");
 	for (visage::Frame* fr : std::initializer_list<visage::Frame*> {
 	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), brakeTime_.get(), trig_.get(),
-	         hits_.get(), notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), doppler_.get(), air_.get(),
+	         hits_.get(), notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), retrig_.get(), phase_.get(),
+	         doppler_.get(), air_.get(),
 	         seed_.get(), rate_.get(), hpWet_.get(), subThru_.get(), mix_.get() }) {
 		addChild(fr);
 	}
@@ -210,7 +213,7 @@ int PinwheelExpanded::stateKey() const {
 }
 
 void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
-	for (Knob* k : { gust_.get(), breeze_.get(), doppler_.get(), air_.get(), mix_.get(), brakeTime_.get() }) {
+	for (Knob* k : { gust_.get(), breeze_.get(), phase_.get(), doppler_.get(), air_.get(), mix_.get(), brakeTime_.get() }) {
 		k->setModulation(mod, history);
 	}
 	for (EffectRow& row : effects_) {
@@ -369,7 +372,12 @@ void PinwheelExpanded::layOut() {
 	x += chipCell;
 	gust_->setBounds(x, y, kCell, kCellHeight);
 	breeze_->setBounds(x + kCell, y, kCell, kCellHeight);
-	aroundX_ = x + 2.0f * kCell + kGroupGap;
+	x += 2.0f * kCell;
+	// RETRIG AND PHASE: where a note lands the pattern, beside the feeds that bring the notes.
+	retrig_->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), chipCell - 4.0f, SwitchChip::kHeight);
+	phase_->setBounds(x + chipCell, y, kCell, kCellHeight);
+	x += chipCell + kCell;
+	aroundX_ = x + kGroupGap;
 	doppler_->setBounds(aroundX_, y, kCell, kCellHeight);
 	air_->setBounds(aroundX_ + kCell, y, kCell, kCellHeight);
 	x = aroundX_ + 2.0f * kCell + kGroupGap;
@@ -510,6 +518,8 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 	case pw::Param::Wind: return windFader_.get();
 	case pw::Param::Gust: return gust_.get();
 	case pw::Param::Breeze: return breeze_.get();
+	case pw::Param::Retrig: return retrig_.get();
+	case pw::Param::Phase: return phase_.get();
 	case pw::Param::Depth: return depthFader_.get();
 	case pw::Param::Brake: return brake_.get();
 	case pw::Param::BrakeTime: return brakeTime_.get();

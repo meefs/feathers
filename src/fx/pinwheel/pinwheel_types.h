@@ -79,6 +79,8 @@ enum class Param : int {
 	Depth,     ///< 0..1: how hard the petals act — every effect's Depth, scaled
 	Brake,     ///< Off/On: every rotor brakes to a stop
 	BrakeTime, ///< log2 s: how long the Brake takes to stop a rotor of the default Mass from its Top
+	Retrig,    ///< Off/On: a note snaps every rotor's angle back to its start (Phase), speeds untouched
+	Phase,     ///< 0..1 of a turn: where a retrigger lands, and an offset of the whole pattern
 	// ROTOR 1, the master: its On, then from Mass on (no Rotor, no Ratio).
 	R1On, R1Mass, R1Drag, R1Top, R1Track, R1Drive, R1Governor, R1Steps, R1Petals, R1Width, R1Edge,
 	R1SymZone, R1SymWidth, R1SymEdge, R1SymPhase, R1SymTwist,
@@ -546,6 +548,12 @@ struct Petal {
 ///   drive is 1 - window (cut between petals, open under them). Duck k: the dip's depth x (1 - k + k x wind), wind the
 ///   sound's own (`windOf`, to 1).
 ///   PAN Width w: the side signal x (1 - w x Depth x window) before the throw.
+/// RETRIG AND PHASE: a rotor's effective angle is its turns plus an offset — Phase for rotor 1 and a free rotor, Ratio x
+/// Phase for a clutched one — so Phase turns the whole pattern. A retrigger (a note, Retrig on) snaps rotor 1's and every
+/// unlocked rotor's turns to 0 (a locked one follows rotor 1), so the angles land on Phase and Ratio x Phase; speeds
+/// carry on. The jump is crossfaded over kRetrigFadeSeconds: the old pattern runs on beneath the new and fades out, the
+/// windows and Spin both, so no petal edge or output steps.
+inline constexpr double kRetrigFadeSeconds = 0.003;
 inline constexpr double kCrushToneOctaves = 8.0;
 inline constexpr double kDriveGain = 9.0;
 inline constexpr double kGateSmoothSeconds = 0.020;
@@ -841,6 +849,17 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .unit = fx::ParamUnit::Number, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "How hard the Brake stops the rotors: the time it takes to stop one from its Top, from a near-instant "
 	            "10 ms to a long 4 s wind-down. A heavier rotor takes a little longer", .shortName = "Stop"},
+	{.key = "pinwheel_retrig", .name = "Pinwheel Retrig",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
+	 .modulatable = false, .offsetsMayLeaveRange = false,
+	 .tooltip = "On: every note played into the lane snaps the rotors back to Phase, so the pattern starts on the note — "
+	            "rotor 1 at Phase, a clutched rotor at Ratio x Phase, a free one at Phase. Their speeds carry on. The "
+	            "Trig pad stays a gust", .shortName = "Retrig"},
+	{.key = "pinwheel_phase", .name = "Pinwheel Phase",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Where a retrigger lands, 0 to 360 degrees of a turn — and, whether or not Retrig is on, how far the "
+	            "whole pattern is turned", .shortName = "Phase"},
 	PINWHEEL_ON(1, 1.0),
 	PINWHEEL_ROTOR_BODY(1, -1, 0u, 4.0, 0.5, 0.2),
 	PINWHEEL_ON(2, 0.0),
@@ -1031,6 +1050,8 @@ struct Settings {
 	float depth = 1.0f;
 	bool brake = false;
 	float brakeTime = static_cast<float>(kBrakeLog2Default);
+	bool retrig = false;
+	float phase = 0.0f;
 	std::array<RotorSettings, kRotors> rotors { rotorDefaults(0), rotorDefaults(1), rotorDefaults(2) };
 	std::array<EffectSettings, kEffects> effects { effectDefaults(Effect::Repeat), effectDefaults(Effect::Crush),
 		                                           effectDefaults(Effect::Filter), effectDefaults(Effect::Gate),
@@ -1048,9 +1069,9 @@ struct Settings {
 	friend bool operator==(const Settings&, const Settings&) = default;
 };
 
-/// WHETHER ANYTHING HEARS A NOTE: the Notes feed, a rotor's Track, or the Filter's Key.
+/// WHETHER ANYTHING HEARS A NOTE: the Notes feed, Retrig, a rotor's Track, or the Filter's Key.
 [[nodiscard]] inline bool listensToNotes(const Settings& t) noexcept {
-	return t.feedNotes || t.rotors[0].track || t.rotors[1].track || t.rotors[2].track
+	return t.feedNotes || t.retrig || t.rotors[0].track || t.rotors[1].track || t.rotors[2].track
 	       || t.effect(Effect::Filter).v[set::kKey] >= 0.5f;
 }
 
