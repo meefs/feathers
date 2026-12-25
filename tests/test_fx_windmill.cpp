@@ -247,6 +247,31 @@ TEST_CASE("Windmill cuts the sound by the very curve its tick publishes: every s
 	CHECK(lowest == 0.0f);
 }
 
+TEST_CASE("Windmill's Spin and Speed outputs are the rotor's own: sin(2 pi pass phase) and its speed over Top, to 1") {
+	windmill::Settings s = base();
+	s.breeze = 1.0f;
+	s.gust = 1.0f;
+	s.feedHits = true;
+	s.mass = -3.0f;
+	auto e = made(s);
+	std::array<float, kTick> spin {};
+	std::array<float, kTick> speed {};
+	bool over = false;
+	for (int block = 0; block < 600; ++block) {
+		std::vector<float> l(kTick, block % 50 == 0 ? 0.9f : 0.0f);
+		std::vector<float> r = l;
+		e->tick();
+		REQUIRE(e->pendingForTest() == kTick); // the head is the window's last sample
+		REQUIRE(e->renderWindow(static_cast<size_t>(windmill::Out::Spin), spin.data()));
+		REQUIRE(e->renderWindow(static_cast<size_t>(windmill::Out::Speed), speed.data()));
+		CHECK(spin[kTick - 1] == doctest::Approx(std::sin(2.0 * kPi * e->passPhaseForTest())).epsilon(1e-5));
+		CHECK(speed[kTick - 1] == doctest::Approx(std::min(1.0, e->speedForTest())).epsilon(1e-6));
+		over = over || e->speedForTest() > 1.0;
+		e->processStereo(l.data(), r.data(), kTick);
+	}
+	CHECK(over); // the gusts pushed it past Top, where Speed holds at 1
+}
+
 TEST_CASE("Windmill's governor at its top locks every pass onto the grid's lines: a pass a beat at Rate 1/4") {
 	windmill::Settings s = base();
 	s.breeze = 0.3f;
