@@ -14,6 +14,8 @@ feathers_register_device(
 	DESCRIPTOR fx::pinwheel::kDescriptor
 	CODEC_INCLUDE device_codecs/pinwheel.h
 	CODEC_REG feathers::codecs::kPinwheelCodec
+	CARD_INCLUDE plugin/ui/cards/pinwheel.h
+	CARD_REG feathers::ui::cards::kPinwheelCard
 	INCLUDES fx/pinwheel/pinwheel_types.h
 	TARGET feathers-fx
 	SOURCES src/fx/pinwheel/pinwheel_types.cpp

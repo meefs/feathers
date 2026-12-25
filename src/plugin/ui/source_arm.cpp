@@ -96,7 +96,7 @@ void SourceArm::draw(visage::Canvas& canvas) {
 	const std::string shown = shownText();
 	float cx = static_cast<float>(width()) * 0.5f;
 	if (!label_.empty()) {
-		canvas.setColor(withAlpha(lit ? kModulation : kLine, lit ? 0.95f : 0.75f));
+		canvas.setColor(withAlpha(lit ? kModulation : (hue_ != 0 ? hue_ : kLine), lit ? 0.95f : 0.75f));
 		canvas.roundedRectangleBorder(0.0f, 1.0f, static_cast<float>(width()),
 		                              static_cast<float>(height()) - 2.0f, kCardCorner, 1.0f);
 		cx = inset + glyph * 0.5f;
@@ -110,7 +110,7 @@ void SourceArm::draw(visage::Canvas& canvas) {
 	if (!label_.empty()) {
 		// **A CHIP NARROWER THAN ITS NAME PRINTS THE NAME'S LAST WORD** — "Mod 3" as "3" in a grid cell
 		// (`Traits::outputGridColumns`). A flowed chip is always as wide as its name, so this never fires there.
-		canvas.setColor(lit ? kModulation : kMuted);
+		canvas.setColor(lit ? kModulation : (hue_ != 0 ? hue_ : kMuted));
 		drawTracked(canvas, shown.c_str(), font(kKnobLabelSize), kKnobLabelTracking,
 		            inset + glyph + gap, 0.0f, static_cast<float>(height()));
 	}
@@ -202,6 +202,9 @@ std::string SourceArm::shownText() const {
 }
 
 void dressOutputChip(SourceArm& arm, const device::Descriptor* desc, size_t output, const std::string& label) {
+	if (desc != nullptr && output < desc->outputs.size()) {
+		arm.setHue(desc->outputs[output].hue); // the output's own colour, where its device gives one
+	}
 	if (desc == nullptr || desc->traits.outputGridColumns == 0 || output >= desc->outputs.size()
 	    || desc->outputs[output].shortName == nullptr) {
 		return;

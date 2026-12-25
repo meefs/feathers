@@ -404,8 +404,8 @@ inline constexpr const char* kTags[] = { "modulation", "tremolo", "chopper", "ro
 inline constexpr device::Traits kTraits {
 	.tag = "pinwheel",
 	.name = "Pinwheel",
-	.hasCard = false,     // the hand-written card and window arrive with the UI
-	.hasExpanded = false,
+	.hasCard = true,     // the hand-written card (`plugin/ui/pinwheel_card.h`): the flower as the hero
+	.hasExpanded = true, // the window (`plugin/ui/pinwheel_expanded.h`, registered in `expanded_views.cpp`) offers every control
 	.perVoiceControl = -1,
 	.enableControl = static_cast<int>(Param::Enabled),
 	.amountControl = -1,
@@ -681,10 +681,13 @@ void setValueOf(State* state, Param param, float value);
 /// whichever rotor drives it; the main rotor's angle as a sine (-1..1, a cycle a turn) and its speed over Top (0..1).
 /// Each hands the host every sample of its tick (`ModOps::renderWindow`).
 enum class Out : size_t { Spinner1, Spinner2, Spinner3, Spin, Speed, kCount };
+/// EACH SPINNER's COLOUR, the mock's --spin1..3 (a device file cannot read the UI's tokens: test_rack_editor holds
+/// these to `tokens::kSpin1..3`), worn by its output chip.
+inline constexpr std::array<uint32_t, kSpinners> kSpinnerHues { 0xffE8483Fu, 0xffF2933Au, 0xff39FF6Eu };
 inline constexpr device::SourceDesc kOutputs[] = {
-	{ .key = "pinwheel_spinner1", .name = "Pinwheel 1", .bipolar = false, .perVoice = false, .shortName = "1" },
-	{ .key = "pinwheel_spinner2", .name = "Pinwheel 2", .bipolar = false, .perVoice = false, .shortName = "2" },
-	{ .key = "pinwheel_spinner3", .name = "Pinwheel 3", .bipolar = false, .perVoice = false, .shortName = "3" },
+	{ .key = "pinwheel_spinner1", .name = "Pinwheel 1", .bipolar = false, .perVoice = false, .shortName = "1", .hue = kSpinnerHues[0] },
+	{ .key = "pinwheel_spinner2", .name = "Pinwheel 2", .bipolar = false, .perVoice = false, .shortName = "2", .hue = kSpinnerHues[1] },
+	{ .key = "pinwheel_spinner3", .name = "Pinwheel 3", .bipolar = false, .perVoice = false, .shortName = "3", .hue = kSpinnerHues[2] },
 	{ .key = "pinwheel_spin", .name = "Pinwheel Spin", .bipolar = true, .perVoice = false, .shortName = "Spin" },
 	{ .key = "pinwheel_speed", .name = "Pinwheel Speed", .bipolar = false, .perVoice = false, .shortName = "Speed" },
 };
