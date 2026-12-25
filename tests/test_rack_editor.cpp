@@ -10701,3 +10701,58 @@ TEST_CASE("Pinwheel's scope draws each rotor's published window, point for point
 	CHECK_FALSE(view.scopeDrawn(1));
 }
 
+
+TEST_CASE("Pinwheel grouped into a Chain draws as it does in the lane: no veil, every control enabled exactly as there; a Chain switched off still veils it") {
+	// THE BUG (2026-12-25): grouping an active Pinwheel into a Chain dimmed its card. The Chain grouping makes has a live row with
+	// no fields stored yet, and `ChainRecord::holderChainEnabled` read the enable slot raw (0) rather than as the declared default
+	// (On), so `containersEnabled()` said "off" and every card inside drew under the disabled veil. Shared: any device, not Pinwheel's.
+	namespace pw = fx::pinwheel;
+	rack::registerChainExpandedView();
+	Fixture f;
+	f.editor.setBounds(0, 0, rack::RackEditor::kWidth, kEditorHeight);
+	const DeviceInstanceId a = f.add(pw::kTraits.tag);
+	pinwheelSet(f, a, 1, pw::RField::On, 1.0f);
+	pinwheelSet(f, a, 0, pw::RField::Governor, 0.5f);
+	ui::PinwheelCard* lane = pinwheelCardIn(f, a);
+	lane->syncDisabledVeil();
+	REQUIRE_FALSE(lane->disabledVeilForTest().isVisible());
+	const std::vector<pw::Param> watched { pw::rotorParam(0, pw::RField::Top), pw::rotorParam(0, pw::RField::Drive),
+		                                   pw::rotorParam(0, pw::RField::Governor), pw::rotorParam(0, pw::RField::Steps),
+		                                   pw::rotorParam(0, pw::RField::Petals), pw::rotorParam(0, pw::RField::SymZone),
+		                                   pw::rotorParam(0, pw::RField::Edge), pw::rotorParam(0, pw::RField::On) };
+	std::vector<bool> inLane;
+	for (const pw::Param p : watched) {
+		inLane.push_back(pinwheelHeard(lane->widgetForTest(p)));
+	}
+
+	pressCard(*f.editor.cardOfDeviceForTest(a), 0);
+	REQUIRE(f.editor.slotVerbForTest(a, ui::FragmentVerb::GroupChain));
+	f.bridge.drain();
+	const DeviceInstanceId chain = f.bridge.deviceAtPosition(0);
+	REQUIRE(device::sameTag(f.bridge.descriptorOf(chain)->traits.tag, composite::kTraits.tag));
+	rack::ChainExpanded view { f.bridge, chain, nullptr };
+	view.setBounds(0, 0, rack::RackEditor::kWidth, rack::RackEditor::kHeight);
+	REQUIRE(view.liveForTest());
+	rack::RackEditor* editor = view.editorForTest();
+	view.bridgeForTest()->drain();
+	editor->syncCards();
+	editor->resized();
+	const DeviceInstanceId inner = view.bridgeForTest()->deviceAtPosition(0);
+	auto* card = dynamic_cast<ui::PinwheelCard*>(editor->cardOfDeviceForTest(inner));
+	REQUIRE(card != nullptr);
+	card->updateContent();
+	card->syncDisabledVeil();
+	CHECK(card->deviceHost()->containersEnabled());
+	CHECK_FALSE(card->disabledVeilForTest().isVisible());
+	for (size_t i = 0; i < watched.size(); ++i) {
+		CAPTURE(pw::kParamDescs[static_cast<size_t>(watched[i])].name);
+		CHECK(pinwheelHeard(card->widgetForTest(watched[i])) == inLane[i]);
+	}
+	// THE VEIL IS STILL THE CHAIN's SWITCH: off, the card inside dims.
+	const auto enable = static_cast<size_t>(f.bridge.descriptorOf(chain)->traits.enableControl);
+	f.bridge.setField(chain, enable, 0.0f);
+	f.bridge.drain();
+	card->syncDisabledVeil();
+	CHECK_FALSE(card->deviceHost()->containersEnabled());
+	CHECK(card->disabledVeilForTest().isVisible());
+}
