@@ -102,6 +102,10 @@ bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id,
 	return false;
 }
 
+bool pinwheelFilterOn(const backplane::DeviceHost& host, DeviceInstanceId id) {
+	return std::lround(fieldOf(host, id, pw::Param::FilterType)) != static_cast<long>(pw::FilterType::Off);
+}
+
 std::array<device::Modulatable*, pw::kRotors> pinwheelWidths(const std::function<DeviceControl&(pw::Param)>& control) {
 	std::array<device::Modulatable*, pw::kRotors> out {};
 	for (int k = 0; k < pw::kRotors; ++k) {

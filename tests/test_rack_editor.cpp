@@ -10191,9 +10191,20 @@ TEST_CASE("Pinwheel's effects greys each effect's knobs while no rotor routed to
 	const auto heard = [&](pw::Effect e) {
 		const pw::EffectParams& ep = pw::kEffectParams[static_cast<size_t>(e)];
 		const bool depth = pinwheelHeard(window->widgetForTest(ep.depth));
+		const bool filterOn = std::lround(f.bridge.fieldAt(id, static_cast<size_t>(pw::Param::FilterType))) != 0;
 		for (const int s : ep.setting) {
-			if (s != pw::kNoParam) {
-				CHECK(pinwheelHeard(window->widgetForTest(static_cast<pw::Param>(s))) == depth);
+			if (s == pw::kNoParam) {
+				continue;
+			}
+			const bool heard = pinwheelHeard(window->widgetForTest(static_cast<pw::Param>(s)));
+			if (e != pw::Effect::Filter) {
+				CHECK(heard == depth);
+			}
+			else if (s == static_cast<int>(pw::Param::FilterType)) {
+				CHECK(heard); // the Type is always there to turn it on
+			}
+			else {
+				CHECK(heard == filterOn); // a static filter: its settings heard whenever it is on, routed or not
 			}
 		}
 		for (int k = 0; k < pw::kRotors; ++k) {
@@ -10216,6 +10227,10 @@ TEST_CASE("Pinwheel's effects greys each effect's knobs while no rotor routed to
 	(void)window->updateContent();
 	CHECK(all() == std::array<bool, 5> { false, false, true, true, true });
 	pinwheelSet(f, id, 0, pw::RField::On, 0.0f);
+	(void)window->updateContent();
+	CHECK(all() == std::array<bool, 5> { false, false, false, false, true });
+	// THE FILTER ON, NOTHING ROUTED THAT IS ON: its settings heard (a static filter), its Depth not (no petal moves it).
+	pinwheelSet(f, id, pw::Param::FilterType, static_cast<float>(pw::FilterType::LP));
 	(void)window->updateContent();
 	CHECK(all() == std::array<bool, 5> { false, false, false, false, true });
 	// EVERY SETTING SITS IN ITS EFFECT's ROW, ONE ROW EACH, AS THE KIND ITS DECLARATION ASKS: an Off/On a chip, a choice
@@ -10241,7 +10256,7 @@ TEST_CASE("Pinwheel's effects greys each effect's knobs while no rotor routed to
 			if (offOn) {
 				CHECK(dynamic_cast<const ui::SwitchChip*>(w) != nullptr);
 			}
-			else if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 3) {
+			else if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 4) {
 				CHECK(dynamic_cast<const ui::SegmentedControl*>(w) != nullptr);
 			}
 			else if (d.stepped) {
@@ -10292,6 +10307,8 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(gate.textAt(0.5) == "-6 dB");
 	ui::DeviceControl cutoff(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterHz), nullptr, nullptr);
 	CHECK(cutoff.text() == "500 Hz");
+	ui::DeviceControl filterDepth(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterDepth), nullptr, nullptr);
+	CHECK(filterDepth.text() == "+3.0 oct");
 	CHECK(cutoff.textAt(pw::kFilterHzLog2Max) == "18.0 kHz");
 	// THE FILTER's TYPE IS A SEGMENTED CHOICE IN ITS ROW, LP to start, its labels fitting.
 	auto* type = dynamic_cast<ui::SegmentedControl*>(window->widgetForTest(pw::Param::FilterType));
@@ -10331,7 +10348,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(edge->readout() == "20%");
 }
 
-TEST_CASE("Pinwheel's window is 860 x 585: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
+TEST_CASE("Pinwheel's window is 886 x 585: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -10339,7 +10356,7 @@ TEST_CASE("Pinwheel's window is 860 x 585: under 600 tall and 1000 wide, as aske
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
 	const visage::Point size = window->minimumSize();
-	CHECK(size.x == 860.0f);
+	CHECK(size.x == 886.0f);
 	CHECK(size.y == 585.0f);
 	CHECK(size.y >= 560.0f);
 	CHECK(size.y <= 600.0f);

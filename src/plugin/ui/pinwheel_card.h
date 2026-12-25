@@ -151,6 +151,8 @@ private:
 [[nodiscard]] bool pinwheelClockHeard(const backplane::DeviceHost& host, DeviceInstanceId id);
 /// WHETHER AN EFFECT's KNOBS ARE HEARD: some rotor routed to it is on (its chips and the On chips wake them).
 [[nodiscard]] bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id, fx::pinwheel::Effect effect);
+/// WHETHER THE FILTER IS ON: its Type not Off (a static filter, routed or not).
+[[nodiscard]] bool pinwheelFilterOn(const backplane::DeviceHost& host, DeviceInstanceId id);
 /// THE THREE RINGS' WIDTH CONTROLS, for the picture's handles.
 [[nodiscard]] std::array<device::Modulatable*, fx::pinwheel::kRotors>
 pinwheelWidths(const std::function<DeviceControl&(fx::pinwheel::Param)>& control);

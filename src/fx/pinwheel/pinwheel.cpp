@@ -95,37 +95,31 @@ LowBand svfStep(Svf& f, double x, double g, double k) {
 // THE EFFECTS.                                                                                       //
 //--------------------------------------------------------------------------------------------------//
 
-void FilterDoes::process(double& l, double& r, double shape, double depth, FilterType type, float cutoffLog2Hz,
-                         float reso, double sampleRate, float drive) noexcept {
-	// SWEPT FROM OPEN TOWARD CUTOFF by u = Depth x shape, in log frequency (`filterHzOf`). The filter runs every sample, so
-	// the bypass at u = 0 (the sound itself, exactly) ends continuously; past it LP and HP are the filter alone, no dry
-	// blended in, and BP fades its band in over the first kBandFade.
-	const double u = std::clamp(depth, 0.0, 1.0) * std::clamp(shape, 0.0, 1.0);
-	const double hz = filterHzOf(type, u, filterCutoffHzOf(cutoffLog2Hz), sampleRate);
-	const double g = std::tan(std::numbers::pi * hz / sampleRate);
-	const double k = shadeDampingOf(reso);
-	// DRIVE: under a petal the filter is fed the sound saturated (unity for small signals); between petals, the sound.
-	const bool driven = u > 0.0 && drive > 0.0f;
-	const double xl = driven ? driveOf(l, drive) : l;
-	const double xr = driven ? driveOf(r, drive) : r;
-	const LowBand a = svfStep(svf[0], xl, g, k);
-	const LowBand b = svfStep(svf[1], xr, g, k);
-	if (u <= 0.0) {
+void FilterDoes::process(double& l, double& r, double octaves, FilterType type, double cutoffHz, float reso,
+                         double sampleRate, float drive) noexcept {
+	// OFF: the sound itself, bit for bit, and no work.
+	if (type == FilterType::Off) {
 		lastHz = 0.0;
 		return;
 	}
+	// ON: a static filter at Cutoff, moved by `octaves` (a routed petal's Depth x shape).
+	const double hz = filterHzOf(cutoffHz, octaves, sampleRate);
+	const double g = std::tan(std::numbers::pi * hz / sampleRate);
+	const double k = shadeDampingOf(reso);
+	const double xl = drive > 0.0f ? driveOf(l, drive) : l;
+	const double xr = drive > 0.0f ? driveOf(r, drive) : r;
+	const LowBand a = svfStep(svf[0], xl, g, k);
+	const LowBand b = svfStep(svf[1], xr, g, k);
 	lastHz = hz;
 	switch (type) {
 	case FilterType::HP:
 		l = xl - k * a.band - a.low;
 		r = xr - k * b.band - b.low;
 		break;
-	case FilterType::BP: {
-		const double m = std::min(1.0, u / kBandFade);
-		l = xl + m * (k * a.band - xl);
-		r = xr + m * (k * b.band - xr);
+	case FilterType::BP:
+		l = k * a.band;
+		r = k * b.band;
 		break;
-	}
 	default:
 		l = a.low;
 		r = b.low;
@@ -650,19 +644,26 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 	const double overall = std::clamp(static_cast<double>(target_.depth), 0.0, 1.0);
 	for (int e = 0; e < kEffects; ++e) {
 		const EffectSettings& x = target_.effects[static_cast<size_t>(e)];
-		depth[static_cast<size_t>(e)] = std::clamp(static_cast<double>(x.depth), 0.0, 1.0) * overall;
+		// THE FILTER's DEPTH IS IN OCTAVES, bipolar; the others' 0..1.
+		depth[static_cast<size_t>(e)] = static_cast<Effect>(e) == Effect::Filter
+		                                    ? std::clamp(static_cast<double>(x.depth), -kFilterDepthOctaves, kFilterDepthOctaves) * overall
+		                                    : std::clamp(static_cast<double>(x.depth), 0.0, 1.0) * overall;
 		bool routed = false;
 		for (int k = 0; k < kRotors; ++k) {
 			routed = routed || (x.route[static_cast<size_t>(k)] && target_.rotors[static_cast<size_t>(k)].on);
 		}
 		live[static_cast<size_t>(e)] = routed && depth[static_cast<size_t>(e)] > 0.0;
+		if (static_cast<Effect>(e) == Effect::Filter) {
+			// THE FILTER IS ON WHENEVER ITS TYPE IS: a static filter with no routed rotor, moved by the petals of one.
+			live[static_cast<size_t>(e)] = std::lround(x.v[set::kType]) != static_cast<long>(FilterType::Off);
+		}
 	}
 	const EffectSettings& rep = target_.effect(Effect::Repeat);
 	const EffectSettings& cr = target_.effect(Effect::Crush);
 	const EffectSettings& fl = target_.effect(Effect::Filter);
 	const EffectSettings& pn = target_.effect(Effect::Pan);
 	const EffectSettings& gt = target_.effect(Effect::Gate);
-	const auto filterType = static_cast<FilterType>(std::clamp(static_cast<int>(std::lround(fl.v[set::kType])), 0, 2));
+	const auto filterType = static_cast<FilterType>(std::clamp(static_cast<int>(std::lround(fl.v[set::kType])), 0, 3));
 	const int slice = repeatSliceOf(static_cast<int>(std::lround(rep.v[set::kSlice])), spb, sampleRate_);
 	const int decimation = scopeDecimationOf(spb, sampleRate_);
 	const double nyquistHz = 0.45 * sampleRate_;
@@ -780,8 +781,7 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 				break;
 			case Effect::Filter: {
 				const double hz = keyedCutoffHzOf(filterCutoffHzOf(fl.v[set::kHz]), fl.v[set::kKey] >= 0.5f, key_);
-				filter_.process(wl, wr, shape, depth[es], filterType, static_cast<float>(std::log2(hz)), fl.v[set::kReso],
-				                sampleRate_, fl.v[set::kDrive]);
+				filter_.process(wl, wr, depth[es] * shape, filterType, hz, fl.v[set::kReso], sampleRate_, fl.v[set::kDrive]);
 				break;
 			}
 			case Effect::Gate:
@@ -993,6 +993,10 @@ bool formatText(size_t control, double value, const device::TextView& view, char
 	}
 	case Param::RepeatPitch: {
 		std::snprintf(out, size, "%+.1f st", std::clamp(value, -12.0, 12.0));
+		return true;
+	}
+	case Param::FilterDepth: {
+		std::snprintf(out, size, "%+.1f oct", std::clamp(value, -kFilterDepthOctaves, kFilterDepthOctaves));
 		return true;
 	}
 	case Param::GateSmooth: {

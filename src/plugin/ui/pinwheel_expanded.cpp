@@ -129,7 +129,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 			if (d.unit == fx::ParamUnit::Choice && d.names.size() == 2 && std::string_view(d.names[0]) == "Off") {
 				w = chip(p, d.shortName);
 			}
-			else if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 3) {
+			else if (d.unit == fx::ParamUnit::Choice && d.names.size() <= 4) {
 				w = std::make_unique<SegmentedControl>(control(p), registry_, d.names, notifier_);
 			}
 			else if (d.stepped) {
@@ -401,8 +401,13 @@ void PinwheelExpanded::refreshGreys() {
 		EffectRow& row = effects_[static_cast<size_t>(e)];
 		const bool heard = pinwheelEffectHeard(host_, device_, static_cast<pw::Effect>(e));
 		row.depth->setActive(heard);
-		for (const auto& w : row.setting) {
-			setSettingActive(w.get(), heard);
+		const bool filter = static_cast<pw::Effect>(e) == pw::Effect::Filter;
+		for (size_t n = 0; n < pw::kEffectSettings; ++n) {
+			// THE FILTER IS A STATIC FILTER WHILE ITS TYPE IS ON, routed or not: its Type always heard, its settings while it
+			// is not Off; only its Depth (what the petals move it by) waits for a routed rotor that is on.
+			const bool type = filter && n == pw::set::kType;
+			const bool settingHeard = !filter ? heard : (type || pinwheelFilterOn(host_, device_));
+			setSettingActive(row.setting[n].get(), settingHeard);
 		}
 	}
 	// EACH ROTOR: its law (Clutch below 100% for 2 and 3), its Ratio (Clutch above 0), its petals (On), its Steps.
@@ -463,7 +468,8 @@ void PinwheelExpanded::draw(visage::Canvas& canvas) {
 	// EACH EFFECT's CAPTION, dim while nothing it is routed to is on; each routing chip framed in its rotor's colour.
 	for (int e = 0; e < pw::kEffects; ++e) {
 		const visage::Bounds& b = effectRows_[static_cast<size_t>(e)];
-		const bool heard = pinwheelEffectHeard(host_, device_, static_cast<pw::Effect>(e));
+		const bool heard = pinwheelEffectHeard(host_, device_, static_cast<pw::Effect>(e))
+		                   || (static_cast<pw::Effect>(e) == pw::Effect::Filter && pinwheelFilterOn(host_, device_));
 		canvas.setColor(withAlpha(kMuted, heard ? 1.0f : 0.5f));
 		std::string name = pw::kEffectNames[e];
 		std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });

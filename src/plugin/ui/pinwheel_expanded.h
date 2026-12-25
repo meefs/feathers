@@ -105,7 +105,7 @@ public:
 	static constexpr float kSmallKnob = 22.0f; ///< a secondary setting's face
 	static constexpr float kSmallCell = 38.0f;
 	static constexpr float kBoxCell = 44.0f;
-	static constexpr float kSegmentCell = 70.0f;
+	static constexpr float kSegmentCell = 96.0f; ///< Off | LP | BP | HP
 	/// THE WIDEST ROW, the Filter's: Depth, Type, then Cutoff, Reso, Drive and the Key chip.
 	static constexpr float kEffectsWidth = kEffectLabel + kCell + kSegmentCell + 4.0f * kSmallCell;
 	/// THE ROTORS' ROW: three groups of six cells; and the top row, the effects then the picture (the widest).

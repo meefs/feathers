@@ -47,8 +47,9 @@ struct FilterDoes {
 	std::array<Svf, 2> svf {};
 	double lastHz = 0.0; ///< the frequency the last sample was filtered at; 0 while bypassed (a seam)
 	void reset() noexcept { svf = {}; lastHz = 0.0; }
-	void process(double& l, double& r, double shape, double depth, FilterType type, float cutoffLog2Hz, float reso,
-	             double sampleRate, float drive = 0.0f) noexcept;
+	/// `octaves`: how far this sample's petal moves the cutoff (Depth x overall x shape, bipolar).
+	void process(double& l, double& r, double octaves, FilterType type, double cutoffHz, float reso, double sampleRate,
+	             float drive = 0.0f) noexcept;
 };
 
 /// GATE: the dip, with its Smooth's one-pole, Invert and Duck.

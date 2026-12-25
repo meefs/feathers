@@ -81,9 +81,9 @@ param pinwheel pinwheel_crush_tone unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_crush_r1 unit=choice choice=Off|On
 param pinwheel pinwheel_crush_r2 unit=choice choice=Off|On
 param pinwheel pinwheel_crush_r3 unit=choice choice=Off|On
-param pinwheel pinwheel_filter_depth unit=percent min=0 max=1 stepped=0
-param pinwheel pinwheel_filter_type unit=choice choice=LP|BP|HP
-param pinwheel pinwheel_filter_hz unit=number min=5.321928094887363 max=14.135709286104401 stepped=0
+param pinwheel pinwheel_filter_octaves unit=number min=-6 max=6 stepped=0
+param pinwheel pinwheel_filter_type unit=choice choice=Off|LP|BP|HP
+param pinwheel pinwheel_filter_freq unit=number min=5.321928094887363 max=14.135709286104401 stepped=0
 param pinwheel pinwheel_filter_reso unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_filter_drive unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_filter_key unit=choice choice=Off|On

@@ -253,13 +253,12 @@ TEST_CASE("Pinwheel's laws: a rotor balances where freeSpeedOf says, the outline
 	CHECK(pw::crushHoldOf(1.0) == 16);
 	CHECK(pw::crushBitsShareOf(1.0f) == 0.0);
 	CHECK(pw::crushRateShareOf(0.0f) == 0.0);
-	// THE FILTER's SWEEP: open at u = 0, Cutoff at u = 1, the geometric middle at a half; HP from the bottom.
-	for (const pw::FilterType t : { pw::FilterType::LP, pw::FilterType::BP, pw::FilterType::HP }) {
-		const double open = t == pw::FilterType::HP ? 20.0 : 18000.0;
-		CHECK(pw::filterHzOf(t, 0.0, 500.0, kSampleRate) == doctest::Approx(open).epsilon(1e-12));
-		CHECK(pw::filterHzOf(t, 1.0, 500.0, kSampleRate) == doctest::Approx(500.0).epsilon(1e-12));
-		CHECK(pw::filterHzOf(t, 0.5, 500.0, kSampleRate) == doctest::Approx(std::sqrt(open * 500.0)).epsilon(1e-12));
-	}
+	// THE FILTER's FREQUENCY: Cutoff moved by Depth x shape octaves, either way, clamped to 20 Hz .. below Nyquist.
+	CHECK(pw::filterHzOf(500.0, 0.0, kSampleRate) == doctest::Approx(500.0).epsilon(1e-12));
+	CHECK(pw::filterHzOf(500.0, 2.0, kSampleRate) == doctest::Approx(2000.0).epsilon(1e-12));
+	CHECK(pw::filterHzOf(500.0, -2.0, kSampleRate) == doctest::Approx(125.0).epsilon(1e-12));
+	CHECK(pw::filterHzOf(40.0, -6.0, kSampleRate) == 20.0);
+	CHECK(pw::filterHzOf(18000.0, 6.0, kSampleRate) == doctest::Approx(0.45 * kSampleRate).epsilon(1e-12));
 	CHECK(pw::filterCutoffHzOf(static_cast<float>(pw::kFilterHzLog2Min)) == doctest::Approx(40.0).epsilon(1e-6));
 	CHECK(pw::filterCutoffHzOf(static_cast<float>(pw::kFilterHzLog2Max)) == doctest::Approx(18000.0).epsilon(1e-6));
 	CHECK(pw::repeatSliceOf(1, 0.5, kSampleRate) == 3000);
@@ -849,59 +848,56 @@ TEST_CASE("Pinwheel's window is the petals' outline across each, at their Symmet
 	}
 }
 
-TEST_CASE("Pinwheel's Filter: between petals, for every Type, the sound itself, exactly; under one, the filter alone") {
-	for (const pw::FilterType type : { pw::FilterType::LP, pw::FilterType::BP, pw::FilterType::HP }) {
-		CAPTURE(static_cast<int>(type));
-		pw::Settings s = base();
-		s.breeze = 0.4f;
-		rot(s, 0).topRate = 2.0f;
-		only(s, pw::Effect::Filter, 1.0f);
-		eff(s, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(type);
-		eff(s, pw::Effect::Filter).v[pw::set::kReso] = 0.5f;
-		auto e = made(s);
-		size_t open = 0, openExact = 0, closed = 0, closedDiffer = 0, at = 0;
-		std::array<float, kTick> w {};
-		for (int block = 0; block < 300; ++block) {
-			e->tick();
-			REQUIRE(e->renderWindow(static_cast<size_t>(pw::Out::Rotor1), w.data()));
-			std::vector<float> in(kTick);
-			for (size_t i = 0; i < static_cast<size_t>(kTick); ++i) {
-				const double t = static_cast<double>(at + i) / kSampleRate;
-				in[i] = static_cast<float>(0.3 * std::sin(2.0 * kPi * 3000.0 * t) + 0.3 * std::sin(2.0 * kPi * 90.0 * t));
+TEST_CASE("Pinwheel's Filter Off is the sound itself, bit for bit, and no work; any other Type filters always, routed or not") {
+	for (const bool routed : { false, true }) {
+		for (const pw::FilterType type : { pw::FilterType::Off, pw::FilterType::LP, pw::FilterType::BP, pw::FilterType::HP }) {
+			CAPTURE(routed);
+			CAPTURE(static_cast<int>(type));
+			pw::Settings s = base();
+			s.breeze = 0.4f;
+			only(s, pw::Effect::Gate, 0.0f); // nothing else acts
+			eff(s, pw::Effect::Filter).route[0] = routed;
+			eff(s, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(type);
+			eff(s, pw::Effect::Filter).v[pw::set::kHz] = static_cast<float>(std::log2(40.0)); // LP at 40 Hz: near silence
+			auto e = made(s);
+			std::vector<float> in(48000);
+			for (size_t i = 0; i < in.size(); ++i) {
+				in[i] = static_cast<float>(0.4 * std::sin(2.0 * kPi * 3000.0 * static_cast<double>(i) / kSampleRate));
 			}
 			std::vector<float> l = in;
 			std::vector<float> r = in;
-			e->processStereo(l.data(), r.data(), kTick);
-			for (size_t i = 0; i < static_cast<size_t>(kTick); ++i) {
-				if (w[i] == 0.0f) {
-					++open;
-					openExact += l[i] == in[i] ? 1 : 0;
-				}
-				else if (w[i] > 0.8f) {
-					++closed;
-					closedDiffer += std::fabs(l[i] - in[i]) > 0.05f ? 1 : 0;
-				}
+			runTicked(*e, l, r);
+			if (type == pw::FilterType::Off) {
+				CHECK(l == in);
+				CHECK(e->effectRunsForTest(pw::Effect::Filter) == 0u);
+				continue;
 			}
-			at += kTick;
+			CHECK(e->effectRunsForTest(pw::Effect::Filter) > 0u);
+			double peak = 0.0;
+			for (size_t i = 24000; i < l.size(); ++i) {
+				peak = std::max(peak, static_cast<double>(std::fabs(l[i])));
+			}
+			if (type == pw::FilterType::LP && !routed) {
+				CHECK(peak < 0.4 * 0.001); // a 3 kHz sine 6 octaves above a 40 Hz lowpass, petals or none
+			}
+			if (type == pw::FilterType::HP) {
+				CHECK(peak > 0.39); // a highpass at 40 Hz passes it (and above, with the petals)
+			}
 		}
-		CHECK(open > 1000);
-		CHECK(openExact == open);
-		CHECK(closed > 300);
-		CHECK(closedDiffer > closed / 2);
 	}
 }
 
 namespace {
 
-/// THE STEADY GAIN OF A FILTER HELD AT u (a constant shape), for a sine at `hz`: the peak over the last half second.
-double filterGain(pw::FilterType type, double u, double cutoffHz, float reso, double hz) {
+/// THE STEADY GAIN OF A FILTER held `octaves` from Cutoff, for a sine at `hz`: the peak over the last half second.
+double filterGain(pw::FilterType type, double octaves, double cutoffHz, float reso, double hz) {
 	pw::FilterDoes f;
 	double peak = 0.0;
 	const int n = static_cast<int>(kSampleRate);
 	for (int i = 0; i < n; ++i) {
 		double l = std::sin(2.0 * kPi * hz * i / kSampleRate);
 		double r = l;
-		f.process(l, r, u, 1.0, type, static_cast<float>(std::log2(cutoffHz)), reso, kSampleRate);
+		f.process(l, r, octaves, type, cutoffHz, reso, kSampleRate);
 		if (i > n / 2) {
 			peak = std::max(peak, std::fabs(l));
 		}
@@ -909,59 +905,96 @@ double filterGain(pw::FilterType type, double u, double cutoffHz, float reso, do
 	return peak;
 }
 
+/// THE TPT SVF's RESPONSE, restated: the analogue prototype at the bilinear-warped frequency.
+double svfResponse(pw::FilterType type, double fc, double k, double f) {
+	const double w = std::tan(kPi * f / kSampleRate) / std::tan(kPi * fc / kSampleRate);
+	const double re = 1.0 - w * w;
+	const double im = k * w;
+	const double den = std::sqrt(re * re + im * im);
+	switch (type) {
+	case pw::FilterType::HP: return w * w / den;
+	case pw::FilterType::BP: return k * w / den;
+	default: return 1.0 / den;
+	}
+}
+
 } // namespace
 
-TEST_CASE("Pinwheel's Filter reaches Cutoff under a full petal, for every Type, at the filter's own gain there — no notch anywhere on the sweep") {
-	const double k = pw::shadeDampingOf(0.0f); // Reso 0
+TEST_CASE("Pinwheel's static Filter answers as the SVF does at Cutoff; a full petal moves it to Cutoff x 2^(+-Depth), scaled by the overall Depth") {
 	const double cutoff = 500.0;
-	// UNDER A FULL PETAL AT FULL DEPTH: the frequency is Cutoff, and the gain there the SVF's own (LP, HP 1/k; BP 1).
-	for (const pw::FilterType type : { pw::FilterType::LP, pw::FilterType::BP, pw::FilterType::HP }) {
-		CAPTURE(static_cast<int>(type));
-		pw::FilterDoes f;
-		double l = 0.1;
-		double r = 0.1;
-		f.process(l, r, 1.0, 1.0, type, static_cast<float>(std::log2(cutoff)), 0.0f, kSampleRate);
-		CHECK(f.lastHz == doctest::Approx(cutoff).epsilon(1e-5));
-		const double want = type == pw::FilterType::BP ? 1.0 : 1.0 / k;
-		CHECK(filterGain(type, 1.0, cutoff, 0.0f, cutoff) == doctest::Approx(want).epsilon(5e-3));
-	}
-	// DEPTH IS HOW FAR TOWARD CUTOFF, IN PITCH: a full petal at half Depth sits halfway, in octaves, from open.
-	for (const pw::FilterType type : { pw::FilterType::LP, pw::FilterType::HP }) {
-		pw::FilterDoes f;
-		double l = 0.1;
-		double r = 0.1;
-		f.process(l, r, 1.0, 0.5, type, static_cast<float>(std::log2(cutoff)), 0.0f, kSampleRate);
-		const double open = type == pw::FilterType::HP ? 20.0 : 18000.0;
-		CHECK(f.lastHz == doctest::Approx(std::sqrt(open * cutoff)).epsilon(1e-5));
-	}
-	// ALONG THE SWEEP, AT THE FREQUENCY IT IS AT: never below the filter's own gain there — the old dry blend dipped below.
-	for (const double u : { 0.05, 0.1, 0.2, 0.4, 0.7 }) {
-		CAPTURE(u);
-		const double lpHz = pw::filterHzOf(pw::FilterType::LP, u, cutoff, kSampleRate);
-		const double bpHz = pw::filterHzOf(pw::FilterType::BP, u, cutoff, kSampleRate);
-		const double hpHz = pw::filterHzOf(pw::FilterType::HP, u, cutoff, kSampleRate);
-		CHECK(filterGain(pw::FilterType::LP, u, cutoff, 0.0f, lpHz) >= (1.0 / k) * 0.995);
-		CHECK(filterGain(pw::FilterType::HP, u, cutoff, 0.0f, hpHz) >= (1.0 / k) * 0.995);
-		CHECK(filterGain(pw::FilterType::BP, u, cutoff, 0.0f, bpHz) >= 0.995); // fading in, in phase at its centre
-	}
-	// LP DARKENS, HP THINS, as they should: a lowpass at 500 Hz takes a 5 kHz sine down; a highpass, a 50 Hz one.
-	CHECK(filterGain(pw::FilterType::LP, 1.0, cutoff, 0.0f, 5000.0) < 0.05);
-	CHECK(filterGain(pw::FilterType::HP, 1.0, cutoff, 0.0f, 50.0) < 0.05);
-	CHECK(filterGain(pw::FilterType::LP, 1.0, cutoff, 0.0f, 50.0) > 0.95);
-	CHECK(filterGain(pw::FilterType::HP, 1.0, cutoff, 0.0f, 5000.0) > 0.95);
-	// AT u = 0, EVERY TYPE IS THE SOUND ITSELF, to the bit.
-	for (const pw::FilterType type : { pw::FilterType::LP, pw::FilterType::BP, pw::FilterType::HP }) {
-		pw::FilterDoes f;
-		for (int i = 0; i < 1000; ++i) {
-			const double x = std::sin(0.37 * i);
-			double l = x;
-			double r = x;
-			f.process(l, r, 0.0, 1.0, type, static_cast<float>(std::log2(cutoff)), 0.7f, kSampleRate);
-			REQUIRE(l == x);
-			REQUIRE(r == x);
+	for (const float reso : { 0.0f, 0.4f }) {
+		const double k = pw::shadeDampingOf(reso);
+		for (const pw::FilterType type : { pw::FilterType::LP, pw::FilterType::BP, pw::FilterType::HP }) {
+			for (const double f : { 125.0, 500.0, 2000.0 }) {
+				CAPTURE(reso);
+				CAPTURE(static_cast<int>(type));
+				CAPTURE(f);
+				CHECK(filterGain(type, 0.0, cutoff, reso, f) == doctest::Approx(svfResponse(type, cutoff, k, f)).epsilon(5e-3));
+			}
 		}
-		CHECK(f.lastHz == 0.0);
 	}
+	// A FULL PETAL AT DEPTH +-2: the cutoff two octaves up or down, the response there the SVF's own.
+	for (const double octaves : { 2.0, -2.0 }) {
+		pw::FilterDoes f;
+		double l = 0.1;
+		double r = 0.1;
+		f.process(l, r, octaves, pw::FilterType::LP, cutoff, 0.0f, kSampleRate);
+		CHECK(f.lastHz == doctest::Approx(cutoff * std::exp2(octaves)).epsilon(1e-9));
+		const double k = pw::shadeDampingOf(0.0f);
+		CHECK(filterGain(pw::FilterType::LP, octaves, cutoff, 0.0f, 1000.0)
+		      == doctest::Approx(svfResponse(pw::FilterType::LP, cutoff * std::exp2(octaves), k, 1000.0)).epsilon(5e-3));
+	}
+	// IN THE ENGINE: under a petal, Cutoff x 2^(Depth x overall x shape) — positive opens, negative closes; the overall
+	// Depth fader scales the movement, not the static filter.
+	for (const float depth : { 2.0f, -2.0f }) {
+		for (const float overall : { 1.0f, 0.5f }) {
+			CAPTURE(depth);
+			CAPTURE(overall);
+			pw::Settings s = base();
+			s.breeze = 0.5f;
+			s.depth = overall;
+			only(s, pw::Effect::Filter, depth);
+			eff(s, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(pw::FilterType::LP);
+			eff(s, pw::Effect::Filter).v[pw::set::kHz] = static_cast<float>(std::log2(cutoff));
+			auto e = made(s);
+			double worst = 0.0;
+			int under = 0;
+			int between = 0;
+			for (int n = 0; n < 48000; ++n) {
+				float l = 0.2f;
+				float r = 0.2f;
+				if (n % kTick == 0) {
+					e->tick();
+				}
+				e->processStereo(&l, &r, 1);
+				const double shape = e->lastDriveForTest(pw::Effect::Filter);
+				const double want = cutoff * std::exp2(static_cast<double>(depth) * overall * shape);
+				worst = std::max(worst, std::fabs(e->filterForTest().lastHz - want) / want);
+				under += shape > 0.9 ? 1 : 0;
+				between += shape == 0.0 ? 1 : 0;
+			}
+			CHECK(worst < 1e-5);
+			CHECK(under > 100);
+			CHECK(between > 1000); // and there it sat at Cutoff itself
+		}
+	}
+}
+
+TEST_CASE("Pinwheel's Filter Cutoff reads in Hz and kHz, and its Depth in octaves") {
+	char out[32] = {};
+	device::TextView view {};
+	const auto hz = static_cast<size_t>(pw::Param::FilterHz);
+	REQUIRE(pw::kTextOps.format(hz, std::log2(500.0), view, out, sizeof out));
+	CHECK(std::string(out) == "500 Hz");
+	REQUIRE(pw::kTextOps.format(hz, std::log2(2500.0), view, out, sizeof out));
+	CHECK(std::string(out) == "2.50 kHz");
+	REQUIRE(pw::kTextOps.format(hz, pw::kFilterHzLog2Max, view, out, sizeof out));
+	CHECK(std::string(out) == "18.0 kHz");
+	const auto depth = static_cast<size_t>(pw::Param::FilterDepth);
+	REQUIRE(pw::kTextOps.format(depth, 3.0, view, out, sizeof out));
+	CHECK(std::string(out) == "+3.0 oct");
+	REQUIRE(pw::kTextOps.format(depth, -1.5, view, out, sizeof out));
+	CHECK(std::string(out) == "-1.5 oct");
 }
 
 TEST_CASE("Pinwheel's Repeat Decay, Pitch and Reverse: each repeat (1 - Decay)^k as loud, read at 2^(Pitch / 12) a sample, backwards with Reverse") {
@@ -1102,8 +1135,7 @@ TEST_CASE("Pinwheel's Crush Jitter wobbles each hold within half again of the ra
 }
 
 TEST_CASE("Pinwheel's Filter Drive feeds the filter tanh(g x) / g under a petal and nothing between; Key moves Cutoff with the note") {
-	// DRIVE: the same as an undriven filter fed the driven sound under petals and the sound itself between them, to the
-	// bit, through petals coming and going (so the filter's state between petals is the undriven sound's).
+	// DRIVE: the same as an undriven filter fed the driven sound, to the bit, through petals coming and going.
 	pw::FilterDoes driven;
 	pw::FilterDoes plain;
 	double worst = 0.0;
@@ -1112,21 +1144,19 @@ TEST_CASE("Pinwheel's Filter Drive feeds the filter tanh(g x) / g under a petal 
 		const double shape = (n / 500) % 2 == 0 ? 0.0 : 1.0;
 		double l = in;
 		double r = in;
-		driven.process(l, r, shape, 1.0, pw::FilterType::LP, 10.0f, 0.3f, kSampleRate, 0.7f);
-		double pl = shape > 0.0 ? pw::driveOf(in, 0.7f) : in;
+		driven.process(l, r, shape, pw::FilterType::LP, 1024.0, 0.3f, kSampleRate, 0.7f);
+		double pl = pw::driveOf(in, 0.7f);
 		double pr = pl;
-		plain.process(pl, pr, shape, 1.0, pw::FilterType::LP, 10.0f, 0.3f, kSampleRate, 0.0f);
-		if (shape > 0.0) {
-			worst = std::max(worst, std::fabs(l - pl));
-		}
+		plain.process(pl, pr, shape, pw::FilterType::LP, 1024.0, 0.3f, kSampleRate, 0.0f);
+		worst = std::max(worst, std::fabs(l - pl));
 	}
 	CHECK(worst == 0.0);
 	CHECK(pw::driveOf(0.8, 0.7f) < 0.8 * 0.8); // it does saturate
 	{
-		pw::FilterDoes f;
+		pw::FilterDoes f; // OFF: nothing, Drive or not
 		double l = 0.6;
 		double r = 0.6;
-		f.process(l, r, 0.0, 1.0, pw::FilterType::LP, 10.0f, 0.3f, kSampleRate, 1.0f);
+		f.process(l, r, 1.0, pw::FilterType::Off, 1024.0, 0.3f, kSampleRate, 1.0f);
 		CHECK(l == 0.6);
 	}
 	// KEY: with a note played, Cutoff x 2^((note - 60) / 12), and the engine filters there.
@@ -1137,6 +1167,7 @@ TEST_CASE("Pinwheel's Filter Drive feeds the filter tanh(g x) / g under a petal 
 	s.breeze = 0.5f;
 	only(s, pw::Effect::Filter, 1.0f);
 	eff(s, pw::Effect::Filter).v[pw::set::kKey] = 1.0f;
+	eff(s, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(pw::FilterType::LP);
 	eff(s, pw::Effect::Filter).v[pw::set::kHz] = static_cast<float>(std::log2(500.0));
 	auto e = made(s);
 	device::NoteEvent on {};
@@ -1163,7 +1194,7 @@ TEST_CASE("Pinwheel's Filter Drive feeds the filter tanh(g x) / g under a petal 
 		const double u = e->lastDriveForTest(pw::Effect::Filter);
 		if (u > 0.0) {
 			++under;
-			const double want = pw::filterHzOf(pw::FilterType::LP, u, 1000.0, kSampleRate);
+			const double want = pw::filterHzOf(1000.0, 1.0 * u, kSampleRate); // Depth 1 octave (`only`), keyed an octave up
 			keyedWorst = std::max(keyedWorst, std::fabs(e->filterForTest().lastHz - want) / want);
 		}
 	}
@@ -1216,18 +1247,6 @@ TEST_CASE("Pinwheel's Pan Width narrows the side by Width x Depth x window befor
 	double r = 0.0;
 	p.process(l, r, 0.5, 0.6, 0.0f, 1.0f);
 	CHECK(l == doctest::Approx(0.5 + 0.5 * (1.0 - 0.3)).epsilon(1e-15));
-}
-
-TEST_CASE("Pinwheel's Filter Cutoff reads in Hz and kHz") {
-	char out[32] = {};
-	device::TextView view {};
-	const auto hz = static_cast<size_t>(pw::Param::FilterHz);
-	REQUIRE(pw::kTextOps.format(hz, std::log2(500.0), view, out, sizeof out));
-	CHECK(std::string(out) == "500 Hz");
-	REQUIRE(pw::kTextOps.format(hz, std::log2(2500.0), view, out, sizeof out));
-	CHECK(std::string(out) == "2.50 kHz");
-	REQUIRE(pw::kTextOps.format(hz, pw::kFilterHzLog2Max, view, out, sizeof out));
-	CHECK(std::string(out) == "18.0 kHz");
 }
 
 TEST_CASE("Pinwheel's Pan: each pass throws the sound the other way by Depth x Spread x the window, at equal power") {
@@ -1570,6 +1589,7 @@ TEST_CASE("Pinwheel's mono road is the stereo road's left, to the bit") {
 	s.doppler = 0.5f;
 	s.air = 0.5f;
 	eff(s, pw::Effect::Filter).route[0] = true;
+	eff(s, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(pw::FilterType::LP);
 	eff(s, pw::Effect::Pan).route[1] = true;
 	eff(s, pw::Effect::Repeat).route[2] = true;
 	rot(s, 1).on = true;
@@ -1605,6 +1625,7 @@ TEST_CASE("Pinwheel's tail: when the sound stops the output reaches exact silenc
 		x.depth = 0.8f;
 	}
 	eff(s, pw::Effect::Filter).v[pw::set::kReso] = 1.0f;
+	eff(s, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(pw::FilterType::BP);
 	rot(s, 1).on = true;
 	rot(s, 2).on = true;
 	rot(s, 2).clutch = 0.0f;
@@ -1724,12 +1745,13 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		}
 	}
 	const std::pair<const char*, int> fx[] = { { "repeat", 4 }, { "crush", 3 }, { "filter", 5 }, { "gate", 3 }, { "pan", 2 } };
+	const char* depths[] = { "depth", "depth", "octaves", "depth", "depth" };
 	const char* settings[][5] = { { "slice", "decay", "pitch", "reverse", "" }, { "balance", "jitter", "tone", "", "" },
-		                          { "type", "hz", "reso", "drive", "key" }, { "invert", "smooth", "duck", "", "" },
+		                          { "type", "freq", "reso", "drive", "key" }, { "invert", "smooth", "duck", "", "" },
 		                          { "spread", "width", "", "", "" } };
 	for (int e = 0; e < 5; ++e) {
 		const std::string f = std::string("pinwheel_") + fx[e].first + "_";
-		keys.push_back({ at++, f + "depth" });
+		keys.push_back({ at++, f + depths[e] });
 		for (int i = 0; i < fx[e].second; ++i) {
 			keys.push_back({ at++, f + settings[e][i] });
 		}

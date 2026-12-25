@@ -408,38 +408,29 @@ inline constexpr double kMinEdgeSeconds = 0.0003;
 [[nodiscard]] inline double gateGainOf(double shape, float depth, float floor = 0.0f) noexcept {
 	return 1.0 - std::clamp(static_cast<double>(depth), 0.0, 1.0) * shape * (1.0 - std::clamp(static_cast<double>(floor), 0.0, 1.0));
 }
-/// FILTER: a resonant state-variable filter, LP, BP or HP, that a covering petal sweeps from fully open toward Cutoff, in
-/// log frequency: at u = Depth x shape (the overall Depth in it) its frequency is open x (Cutoff / open)^u, so Cutoff is
-/// reached exactly under a full petal at full Depth.
-///   LP: open is the top (kShadeOpenHz, or below Nyquist), and a covering petal closes it down toward Cutoff.
-///   HP: the mirror — open is the bottom (kFilterLowHz), and a covering petal rises toward Cutoff.
-///   At u = 0 both are bypassed: the sound itself, exactly. Past it the filter alone is heard, with no dry blended in, so
-///   nothing can cancel against it (the old blend thinned the sound near the cutoff); the filter runs all the while, so
-///   the bypass's end is continuous.
-///   BP: its centre sweeps from the top toward Cutoff. A band is never transparent at any centre, so an open petal is the
-///   sound itself and the band fades in over the first kBandFade of the sweep (x + m (band - x), m = u / kBandFade);
-///   the band is unity at its centre, in phase, so the fade never notches there.
+/// FILTER, THE SYNTH's MODEL: a resonant state-variable filter, Off, LP, BP or HP, at a static Cutoff (in Hz), that a
+/// routed petal moves by Depth x shape octaves — Depth bipolar, kFilterDepthOctaves either way, positive opening it up
+/// (the classic wub from a low Cutoff), negative closing it down; the overall Depth fader scales that movement, not the
+/// static filter. hz = clamp(Cutoff x 2^(Depth x overall x shape), kFilterLowHz, 0.45 x the rate).
+///   OFF (the default): bypassed, bit-exact, and no work. Any other Type filters always, petals or not: with no routed
+///   rotor that is on it is a static filter at Cutoff.
+///   LP and HP are the filter alone; BP is the band, unity at its centre (k x band).
 /// Reso sets the Q (`shadeDampingOf`).
-enum class FilterType : int { LP, BP, HP, kCount };
-inline constexpr const char* kFilterTypeNames[] = { "LP", "BP", "HP" };
+enum class FilterType : int { Off, LP, BP, HP, kCount };
+inline constexpr const char* kFilterTypeNames[] = { "Off", "LP", "BP", "HP" };
 inline constexpr double kShadeOpenHz = 18000.0;
 inline constexpr double kFilterLowHz = 20.0;
 inline constexpr double kFilterHzLog2Min = 5.321928094887363;  // 40 Hz
 inline constexpr double kFilterHzLog2Max = 14.135709286104401; // 18 kHz
 inline constexpr double kFilterHzLog2Default = 8.965784284662087; // 500 Hz
-inline constexpr double kBandFade = 0.25;
+inline constexpr double kFilterDepthOctaves = 6.0;
+inline constexpr double kFilterDepthDefault = 3.0;
 [[nodiscard]] inline double filterCutoffHzOf(float log2Hz) noexcept {
 	return std::exp2(std::clamp(static_cast<double>(log2Hz), kFilterHzLog2Min, kFilterHzLog2Max));
 }
-/// WHERE THE SWEEP STARTS: LP and BP at the top (below Nyquist), HP at the bottom.
-[[nodiscard]] inline double filterOpenHzOf(FilterType type, double sampleRate) noexcept {
-	return type == FilterType::HP ? kFilterLowHz : std::min(kShadeOpenHz, 0.45 * sampleRate);
-}
-/// THE FILTER's FREQUENCY at u = Depth x shape: open x (Cutoff / open)^u.
-[[nodiscard]] inline double filterHzOf(FilterType type, double u, double cutoffHz, double sampleRate) noexcept {
-	const double open = filterOpenHzOf(type, sampleRate);
-	const double cut = std::clamp(cutoffHz, kFilterLowHz, 0.45 * sampleRate);
-	return open * std::pow(cut / open, std::clamp(u, 0.0, 1.0));
+/// THE FILTER's FREQUENCY, `octaves` (Depth x overall x shape) from Cutoff, clamped from 20 Hz to below Nyquist.
+[[nodiscard]] inline double filterHzOf(double cutoffHz, double octaves, double sampleRate) noexcept {
+	return std::clamp(cutoffHz * std::exp2(octaves), kFilterLowHz, 0.45 * sampleRate);
 }
 /// THE SVF's DAMPING k = 1 / Q: Q from 0.6 at Reso 0 to 12 at 1, exponentially.
 [[nodiscard]] inline double shadeDampingOf(float reso) noexcept {
@@ -893,27 +884,29 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "Crush: a lowpass after the crush, to soften its edge — open at the top", .shortName = "Tone"},
 	PINWHEEL_ROUTE("crush", "Crush", "Crush: fewer bits and a lower rate as each petal passes", 0.0),
-	PINWHEEL_DEPTH("filter", "Filter", "Filter: how far toward Cutoff a petal sweeps the filter, in octaves' share — at "
-	               "the top a full petal reaches Cutoff, at a half it goes halfway there (in pitch), at 0 it stays open", 1.0),
+	{.key = "pinwheel_filter_octaves", .name = "Pinwheel Filter Depth",
+	 .min = -kFilterDepthOctaves, .max = kFilterDepthOctaves, .def = kFilterDepthDefault, .stepped = false,
+	 .unit = fx::ParamUnit::Number, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "Filter: how far a full petal moves the cutoff from Cutoff, in octaves — up opens it (the wub from a low "
+	            "Cutoff), down closes it; at 0 the petals leave it where it is", .shortName = "Depth"},
 	{.key = "pinwheel_filter_type", .name = "Pinwheel Filter Type",
-	 .min = 0.0, .max = 2.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kFilterTypeNames,
+	 .min = 0.0, .max = 3.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kFilterTypeNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,
-	 .tooltip = "Filter: LP closes down toward Cutoff as a petal covers; HP rises toward it from the bottom; BP's band "
-	            "sweeps down toward it, fading in as the petal covers. Between petals, the sound itself",
+	 .tooltip = "Filter: Off, or a lowpass, bandpass or highpass at Cutoff — on all the time, the petals moving it by Depth",
 	 .shortName = "Type"},
-	{.key = "pinwheel_filter_hz", .name = "Pinwheel Filter Cutoff",
+	{.key = "pinwheel_filter_freq", .name = "Pinwheel Filter Cutoff",
 	 .min = kFilterHzLog2Min, .max = kFilterHzLog2Max, .def = kFilterHzLog2Default, .stepped = false,
 	 .unit = fx::ParamUnit::Number, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "Filter: the frequency a full petal at full Depth takes the filter to, 40 Hz to 18 kHz",
-	 .shortName = "Cutoff"},
+	 .tooltip = "Filter: the filter's frequency, 40 Hz to 18 kHz — where it sits between petals, and where each petal moves "
+	            "it from", .shortName = "Cutoff"},
 	{.key = "pinwheel_filter_reso", .name = "Pinwheel Filter Reso",
 	 .min = 0.0, .max = 1.0, .def = 0.3, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
-	 .modulatable = true, .offsetsMayLeaveRange = false, .tooltip = "Filter: the resonance at the swept frequency — the wub",
+	 .modulatable = true, .offsetsMayLeaveRange = false, .tooltip = "Filter: the resonance at the filter's frequency — the wub",
 	 .shortName = "Reso"},
 	{.key = "pinwheel_filter_drive", .name = "Pinwheel Filter Drive",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "Filter: saturation into the filter while a petal covers — grit under the wub", .shortName = "Drive"},
+	 .tooltip = "Filter: saturation into the filter — grit under the wub", .shortName = "Drive"},
 	{.key = "pinwheel_filter_key", .name = "Pinwheel Filter Key",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,
