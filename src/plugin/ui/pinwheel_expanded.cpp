@@ -69,6 +69,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry&,
 	brake_ = chip(pw::Param::Brake, "Brake");
 	brake_->setPresentation(SwitchChip::Presentation::Pad);
 	brake_->setFaceDiameter(kKnobDiameter);
+	brakeTime_ = knob(pw::Param::BrakeTime, "Stop");
 	trig_ = std::make_unique<TrigPad>(control(pw::Param::Trig),
 	                                  [&host, id](uint32_t& fires) { return pinwheelGustFires(host, id, fires); });
 	hits_ = chip(pw::Param::FeedHits, "Hits");
@@ -151,7 +152,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry&,
 	}
 	dub_ = NameChip::attach(*mix_, control(pw::Param::Dub), "Mix");
 	for (visage::Frame* fr : std::initializer_list<visage::Frame*> {
-	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), trig_.get(),
+	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), brakeTime_.get(), trig_.get(),
 	         hits_.get(), notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), doppler_.get(), air_.get(),
 	         seed_.get(), rate_.get(), hpWet_.get(), subThru_.get(), mix_.get() }) {
 		addChild(fr);
@@ -180,7 +181,7 @@ int PinwheelExpanded::stateKey() const {
 }
 
 void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
-	for (Knob* k : { gust_.get(), breeze_.get(), doppler_.get(), air_.get(), mix_.get() }) {
+	for (Knob* k : { gust_.get(), breeze_.get(), doppler_.get(), air_.get(), mix_.get(), brakeTime_.get() }) {
 		k->setModulation(mod, history);
 	}
 	for (EffectRow& row : effects_) {
@@ -274,8 +275,10 @@ void PinwheelExpanded::layOut() {
 		x += PinwheelMeter::kWidth + kFaderGap;
 		depthFader_->setBounds(x, y0, kFaderWidth, kFlower);
 		x += kFaderWidth + kFaderGap;
-		// THE BRAKE, BY THE DEPTH FADER, level with the flower's middle.
-		brake_->setBounds(x, y0 + 0.5f * (kFlower - kCellHeight), kBrakeWidth, kCellHeight);
+		// THE BRAKE, BY THE DEPTH FADER, its Stop (Brake Time) under it, the pair centred on the flower's middle.
+		const float pair = 2.0f * kCellHeight + kStackGap;
+		brake_->setBounds(x, y0 + 0.5f * (kFlower - pair), kBrakeWidth, kCellHeight);
+		brakeTime_->setBounds(x + 0.5f * (kBrakeWidth - kCell), y0 + 0.5f * (kFlower - pair) + kCellHeight + kStackGap, kCell, kCellHeight);
 	}
 
 	// THE ROTORS' GROUPS, side by side. Row a its law: Clutch (2, 3), Mass, Drag, Top over Track, Drive, Governor·Steps;
@@ -469,6 +472,7 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 	case pw::Param::Breeze: return breeze_.get();
 	case pw::Param::Depth: return depthFader_.get();
 	case pw::Param::Brake: return brake_.get();
+	case pw::Param::BrakeTime: return brakeTime_.get();
 	case pw::Param::Doppler: return doppler_.get();
 	case pw::Param::Air: return air_.get();
 	case pw::Param::HpWet: return hpWet_.get();

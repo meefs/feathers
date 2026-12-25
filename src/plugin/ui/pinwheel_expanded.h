@@ -47,7 +47,7 @@
 // strip.
 //
 //   REPEAT (R1)(R2)(R3)  (◦)Depth [Slice]      Wind ┃▮ ┌──────────┐ ▮┃ Depth  [BRAKE]   the effects in their order,
-//   CRUSH  (R1)(R2)(R3)  (◦)Depth (◦)Bits/Rate      ┃▮ │  flower  │ ▮┃                  each its routing chips in the
+//   CRUSH  (R1)(R2)(R3)  (◦)Depth (◦)Bits/Rate      ┃▮ │  flower  │ ▮┃        (◦)Stop   each its routing chips in the
 //   FILTER (R1)(R2)(R3)  (◦)Depth (◦)Cut (◦)Reso    ┃▮ │ (square) │ ▮┃                  rotors' colours; Wind left,
 //   GATE   (R1)(R2)(R3)  (◦)Depth                   ┃▮ └──────────┘ ▮┃                  the overall Depth right
 //   PAN    (R1)(R2)(R3)  (◦)Depth (◦)Spread
@@ -168,6 +168,7 @@ private:
 	std::unique_ptr<PinwheelMeter> windMeter_;
 	std::unique_ptr<PinwheelMeter> speedMeter_;
 	std::unique_ptr<SwitchChip> brake_;
+	std::unique_ptr<Knob> brakeTime_; ///< under the Brake: how hard it stops
 	std::unique_ptr<TrigPad> trig_;
 	std::unique_ptr<SwitchChip> hits_;
 	std::unique_ptr<SwitchChip> notes_;

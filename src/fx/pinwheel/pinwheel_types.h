@@ -78,6 +78,7 @@ enum class Param : int {
 	Breeze,    ///< 0..1: a steady wind of its own
 	Depth,     ///< 0..1: how hard the petals act — every effect's Depth, scaled
 	Brake,     ///< Off/On: every rotor brakes to a stop
+	BrakeTime, ///< log2 s: how long the Brake takes to stop a rotor of the default Mass from its Top
 	// ROTOR 1, the master: its On, then from Mass on (no Rotor, no Ratio).
 	R1On, R1Mass, R1Drag, R1Top, R1Track, R1Drive, R1Governor, R1Steps, R1Petals, R1Width, R1Edge,
 	R1SymZone, R1SymWidth, R1SymEdge, R1SymPhase, R1SymTwist,
@@ -268,8 +269,25 @@ inline constexpr int kCoastSteps = 256;
 }
 /// DRIVE: the rotor motored as a full wind would blow it, so it settles at its Top (`freeSpeedOf(kDriveWind) = 1`).
 inline constexpr double kDriveWind = 1.0 + kStatic;
-/// THE BRAKE: ds/dt = -(kBrake + 2 s) / M, to a stop.
-inline constexpr double kBrake = 2.0;
+/// THE BRAKE IS A TORQUE, set by Brake Time T: how long it takes to stop a rotor of the default Mass M0 from its Top.
+/// The shoes clamp harder on a heavier rotor, as the square root of its Mass, so the deceleration is
+///   ds/dt = -sqrt(M0 / M) / T,
+/// constant to the stop: a rotor at speed s stops in s x T x sqrt(M / M0) — exactly T from Top at the default Mass, a
+/// little longer for a heavier one (twice the time at four times the Mass).
+inline constexpr double kBrakeLog2Min = -6.643856189774724; // 10 ms
+inline constexpr double kBrakeLog2Max = 2.0;                // 4 s
+inline constexpr double kBrakeLog2Default = -3.0;           // 125 ms
+[[nodiscard]] inline double brakeSecondsOf(float log2Seconds) noexcept {
+	return std::exp2(std::clamp(static_cast<double>(log2Seconds), kBrakeLog2Min, kBrakeLog2Max));
+}
+[[nodiscard]] inline double brakeDecelOf(double massSeconds, double brakeSeconds) noexcept {
+	const double m0 = std::exp2(kMassLog2Default);
+	return std::sqrt(m0 / std::max(1.0e-6, massSeconds)) / std::max(1.0e-6, brakeSeconds);
+}
+/// HOW LONG THE BRAKE STOPS A ROTOR OF MASS M FROM SPEED s (in Top's).
+[[nodiscard]] inline double brakeStopSecondsOf(double speed, double massSeconds, double brakeSeconds) noexcept {
+	return std::max(0.0, speed) / brakeDecelOf(massSeconds, brakeSeconds);
+}
 /// THE FASTEST IT TURNS, in Top's: a gust or the governor may push it past Top, not past this.
 inline constexpr double kMaxSpeed = 4.0;
 /// THE FASTEST TURN, Hz, whatever asks for more (a ring's petal passes are this x Petals x Ratio).
@@ -766,7 +784,12 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	{.key = "pinwheel_brake", .name = "Pinwheel Brake",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
 	 .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "While on, every rotor brakes to a stop, whatever the wind does", .shortName = "Brake"},
+	 .tooltip = "While on, every rotor brakes to a stop, whatever the wind or Drive does", .shortName = "Brake"},
+	{.key = "pinwheel_brake_time", .name = "Pinwheel Brake Time",
+	 .min = kBrakeLog2Min, .max = kBrakeLog2Max, .def = kBrakeLog2Default, .stepped = false,
+	 .unit = fx::ParamUnit::Number, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "How hard the Brake stops the rotors: the time it takes to stop one from its Top, from a near-instant "
+	            "10 ms to a long 4 s wind-down. A heavier rotor takes a little longer", .shortName = "Stop"},
 	PINWHEEL_ON(1, 1.0),
 	PINWHEEL_ROTOR_BODY(1, -1, 0u, 4.0, 0.5, 0.2),
 	PINWHEEL_ON(2, 0.0),
@@ -900,6 +923,7 @@ struct Settings {
 	float breeze = 0.0f;
 	float depth = 1.0f;
 	bool brake = false;
+	float brakeTime = static_cast<float>(kBrakeLog2Default);
 	std::array<RotorSettings, kRotors> rotors { rotorDefaults(0), rotorDefaults(1), rotorDefaults(2) };
 	std::array<EffectSettings, kEffects> effects { effectDefaults(Effect::Repeat), effectDefaults(Effect::Crush),
 		                                           effectDefaults(Effect::Filter), effectDefaults(Effect::Gate),

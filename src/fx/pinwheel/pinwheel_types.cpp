@@ -102,6 +102,7 @@ Row rowOf(const State& state) {
 	putP(Param::Breeze, s.breeze);
 	putP(Param::Depth, s.depth);
 	putP(Param::Brake, on(s.brake));
+	putP(Param::BrakeTime, s.brakeTime);
 	for (int k = 0; k < kRotors; ++k) {
 		const RotorSettings& r = s.rotors[static_cast<size_t>(k)];
 		const auto f = [&](RField field, float v) { put(rotorParamIndex(k, field), v); };
@@ -168,6 +169,7 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 	s.breeze = readP(Param::Breeze);
 	s.depth = readP(Param::Depth);
 	s.brake = readOn(Param::Brake);
+	s.brakeTime = readP(Param::BrakeTime);
 	for (int k = 0; k < kRotors; ++k) {
 		RotorSettings& r = s.rotors[static_cast<size_t>(k)];
 		const auto f = [&](RField field) { return read(rotorParamIndex(k, field)); };

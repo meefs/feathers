@@ -10255,6 +10255,12 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	ui::DeviceControl cutoff(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterCutoff), nullptr, nullptr);
 	CHECK(cutoff.text() == "+0.0 oct");
 	CHECK(cutoff.textAt(1.0) == "+2.0 oct");
+	ui::DeviceControl stop(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::BrakeTime), nullptr, nullptr);
+	CHECK(stop.text() == "125 ms");
+	CHECK(stop.textAt(1.0) == "2.00 s");
+	CHECK(stop.textAt(pw::kBrakeLog2Min) == "10 ms");
+	CHECK(pw::kParamDescs[static_cast<size_t>(pw::Param::BrakeTime)].modulatable); // a route can ride it
+	CHECK(dynamic_cast<ui::Knob*>(window->widgetForTest(pw::Param::BrakeTime)) != nullptr);
 	// EVERY CONTROL's TEXT CARRIES A UNIT, a choice's name, or is a count or a coordinate: none is a bare number.
 	for (size_t p = 0; p < static_cast<size_t>(pw::Param::kCount); ++p) {
 		const device::ParamDesc& d = pw::kParamDescs[p];
@@ -10353,6 +10359,13 @@ TEST_CASE("Pinwheel's window: every control, inside it, nothing overlapping, eac
 		CHECK(brake->x() >= depth->x() + depth->width());
 		CHECK(brake->y() >= view->y());
 		CHECK(brake->y() + brake->height() <= view->y() + view->height());
+		// ITS STOP (Brake Time) UNDER IT, in the same column beside the Depth fader.
+		const visage::Frame* stop = window->widgetForTest(pw::Param::BrakeTime);
+		REQUIRE(dynamic_cast<const ui::Knob*>(stop) != nullptr);
+		CHECK(stop->x() >= depth->x() + depth->width());
+		CHECK(stop->y() >= brake->y() + brake->height());
+		CHECK(stop->x() + stop->width() <= brake->x() + brake->width() + 0.01f);
+		CHECK(stop->y() + stop->height() <= view->y() + view->height());
 		for (int e = 0; e < pw::kEffects; ++e) {
 			const visage::Bounds row = window->effectRowForTest(static_cast<pw::Effect>(e));
 			CHECK(row.x() + row.width() <= wind->x());

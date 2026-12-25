@@ -337,7 +337,7 @@ void Pinwheel::stepRotor(RotorState& r, const RotorSettings& rs, const RotorLaw&
 	}
 	double accel = 0.0;
 	if (target_.brake) {
-		accel = -(kBrake + 2.0 * r.s) / law.mass;
+		accel = -brakeDecelOf(law.mass, brakeSecondsOf(target_.brakeTime));
 		r.target = -1.0;
 	}
 	else {
@@ -860,6 +860,11 @@ bool formatText(size_t control, double value, const device::TextView& view, char
 			return say("-inf dB");
 		}
 		std::snprintf(out, size, "%.0f dB", 20.0 * std::log10(1.0 - std::max(0.0, value)));
+		return true;
+	}
+	case Param::BrakeTime: {
+		const double t = brakeSecondsOf(static_cast<float>(value));
+		std::snprintf(out, size, t < 1.0 ? "%.0f ms" : "%.2f s", t < 1.0 ? 1000.0 * t : t);
 		return true;
 	}
 	case Param::HpWet: return value <= fx::kWetHighpassLog2Min + 1.0e-6 ? say("Off") : false;

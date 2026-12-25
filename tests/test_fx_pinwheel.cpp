@@ -323,24 +323,71 @@ TEST_CASE("Pinwheel's gust kicks every rotor by Gust x kGustKick over its own Ma
 	CHECK(light == doctest::Approx(4.0 * heavy).epsilon(3e-3));
 }
 
-TEST_CASE("Pinwheel's master Brake stops every rotor within its own Mass / kBrake") {
-	pw::Settings s = base();
-	s.breeze = 1.0f;
-	rot(s, 0).mass = -1.0f;
-	rot(s, 2).on = true;
-	rot(s, 2).clutch = 0.0f;
-	rot(s, 2).mass = 1.0f; // four times as heavy
-	auto e = made(s);
-	runSilent(*e, 8.0);
-	REQUIRE(e->rotorForTest(0).s > 0.7);
-	REQUIRE(e->rotorForTest(2).s > 0.7);
-	s.brake = true;
-	e->setTarget(s);
-	runSilent(*e, pw::massOf(-1.0f) / pw::kBrake);
-	CHECK(e->rotorForTest(0).s == 0.0);
-	CHECK(e->rotorForTest(2).s > 0.0);
-	runSilent(*e, 3.0 * pw::massOf(-1.0f) / pw::kBrake);
-	CHECK(e->rotorForTest(2).s == 0.0);
+TEST_CASE("Pinwheel's Brake stops a rotor from Top in Brake Time at the default Mass, x sqrt(M / M0) heavier, and beats Drive at any strength") {
+	const double m0 = std::exp2(pw::kMassLog2Default);
+	for (const double seconds : { 0.05, 1.0, 4.0 }) {
+		CAPTURE(seconds);
+		pw::Settings s = base(); // no wind
+		rot(s, 0).drive = true;  // motored to its Top, and still braked
+		rot(s, 2).on = true;
+		rot(s, 2).clutch = 0.0f;
+		rot(s, 2).drive = true;
+		rot(s, 2).mass = static_cast<float>(pw::kMassLog2Default + 2.0); // four times as heavy: twice the stop
+		s.brakeTime = static_cast<float>(std::log2(seconds));
+		auto e = made(s);
+		std::vector<float> l(1, 0.0f);
+		std::vector<float> r = l;
+		for (int n = 0; n < static_cast<int>(12.0 * kSampleRate); ++n) {
+			e->processStereo(l.data(), r.data(), 1);
+		}
+		const double s1 = e->rotorForTest(0).s;
+		const double s3 = e->rotorForTest(2).s;
+		REQUIRE(s1 == doctest::Approx(1.0).epsilon(0.01));
+		REQUIRE(s3 == doctest::Approx(1.0).epsilon(0.02));
+		s.brake = true;
+		e->setTarget(s);
+		// RESTATED, IN THE ROTORS' OWN TIME (they run up to a tick ahead of the sound): a constant deceleration
+		// sqrt(M0 / M) / T, so k samples after the Brake, s = s0 - k decel / fs, until it is 0 — from Top, T x sqrt(M / M0).
+		const uint64_t a0 = e->advancedForTest();
+		const double stored = std::exp2(static_cast<double>(s.brakeTime)); // the control holds log2 s as a float
+		const double d1 = std::sqrt(m0 / m0) / stored / kSampleRate;
+		const double d3 = std::sqrt(m0 / (4.0 * m0)) / stored / kSampleRate;
+		double worst = 0.0;
+		long stop1 = -1;
+		long stop3 = -1;
+		const long horizon = static_cast<long>(2.5 * seconds * kSampleRate) + 256;
+		for (long n = 0; n < horizon; ++n) {
+			e->processStereo(l.data(), r.data(), 1);
+			const auto k = static_cast<double>(e->advancedForTest() - a0);
+			worst = std::max(worst, std::fabs(e->rotorForTest(0).s - std::max(0.0, s1 - k * d1)));
+			worst = std::max(worst, std::fabs(e->rotorForTest(2).s - std::max(0.0, s3 - k * d3)));
+			if (stop1 < 0 && e->rotorForTest(0).s == 0.0) stop1 = static_cast<long>(k);
+			if (stop3 < 0 && e->rotorForTest(2).s == 0.0) stop3 = static_cast<long>(k);
+		}
+		CHECK(worst < 1e-9);
+		REQUIRE(stop1 > 0);
+		REQUIRE(stop3 > 0);
+		// STOPPED WHERE THE LAW SAYS, within the tick the rotors advance in.
+		CHECK(std::fabs(static_cast<double>(stop1) - s1 * stored * kSampleRate) <= kTick + 1);
+		CHECK(std::fabs(static_cast<double>(stop3) - s3 * stored * 2.0 * kSampleRate) <= kTick + 1);
+		// THE STATED TIME: from Top at the default Mass, Brake Time itself.
+		CHECK(pw::brakeStopSecondsOf(1.0, m0, seconds) == doctest::Approx(seconds).epsilon(1e-12));
+		CHECK(pw::brakeStopSecondsOf(1.0, 4.0 * m0, seconds) == doctest::Approx(2.0 * seconds).epsilon(1e-12));
+		// HELD: Drive still on, the rotors stay stopped while the Brake is.
+		runSilent(*e, 0.5);
+		CHECK(e->rotorForTest(0).s == 0.0);
+		CHECK(e->rotorForTest(2).s == 0.0);
+	}
+	// THE READOUT: ms under a second, s from it.
+	char out[32] = {};
+	device::TextView view {};
+	const auto time = static_cast<size_t>(pw::Param::BrakeTime);
+	REQUIRE(pw::kTextOps.format(time, pw::kBrakeLog2Min, view, out, sizeof out));
+	CHECK(std::string(out) == "10 ms");
+	REQUIRE(pw::kTextOps.format(time, -3.0, view, out, sizeof out));
+	CHECK(std::string(out) == "125 ms");
+	REQUIRE(pw::kTextOps.format(time, 2.0, view, out, sizeof out));
+	CHECK(std::string(out) == "4.00 s");
 }
 
 TEST_CASE("Pinwheel's Drive motors a rotor to its Top with no wind; Brake still wins; under Steps it holds Top's rung on the grid") {
@@ -1308,8 +1355,9 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		{ 0, "pinwheel_enabled" }, { 1, "pinwheel_hits" }, { 2, "pinwheel_clock" }, { 3, "pinwheel_notes" },
 		{ 4, "pinwheel_rate" }, { 5, "pinwheel_poisson" }, { 6, "pinwheel_trig" }, { 7, "pinwheel_wind" },
 		{ 8, "pinwheel_gust" }, { 9, "pinwheel_breeze" }, { 10, "pinwheel_depth" }, { 11, "pinwheel_brake" },
+		{ 12, "pinwheel_brake_time" },
 	};
-	int at = 12;
+	int at = 13;
 	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "edge",
 		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_twist" };
 	for (int k = 0; k < 3; ++k) {
@@ -1360,6 +1408,7 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 	st.settings.feedNotes = true;
 	st.settings.rate = 15;
 	st.settings.depth = 0.4f;
+	st.settings.brakeTime = -1.5f;
 	st.settings.rotors[2].on = true;
 	st.settings.rotors[2].clutch = 0.3f;
 	st.settings.rotors[2].mass = 1.5f;

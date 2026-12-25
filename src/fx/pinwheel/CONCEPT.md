@@ -32,6 +32,9 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
   - Breeze: a steady wind that keeps the rotors turning when the sound doesn't blow.
 - **Brake**, the master button to the right of the picture: while it is held, every rotor brakes to a stop whatever
   the wind or Drive does.
+  - Stop (Brake Time, under the Brake, modulatable): how hard it stops — the time a rotor of the default Mass takes
+    from its Top to a standstill, from a near-instant 10 ms to a long 4 s wind-down. A heavier rotor takes a little
+    longer: twice the time at four times the Mass. It reads in ms under a second, then in s.
 - **Depth**, the right side fader: an overall depth that scales every effect's own Depth.
 - **The rotors**, three, each its own group, each self-contained:
   - On: the rotor's name chip. While it is off, the rotor does nothing and costs nothing. Rotor 1 starts on; 2 and 3
@@ -136,12 +139,16 @@ armable and routable).
    and with Governor and Steps it holds Top's rung on the grid. Low **Mass** and high **Drag** make a rotor close to an
    LFO whose rate follows your playing; with Drive, a plain LFO at Top, synced under Steps.
 8. Turn **Top** up for an audio-rate buzz. With **Track** on, the buzz follows the note you play.
-9. Press **Brake** for a stop on cue, and add **Air** for the breath of the petals.
+9. Press **Brake** for a stop on cue — **Stop** short for a dead halt, long for a tape-stop wind-down — and add
+   **Air** for the breath of the petals.
 
 ## Design notes (engine)
 - **A rotor is one equation.** Its speed s, in units of its Top, follows ds/dt = (D - c s - (1 - c) s^2 - kStatic) / M:
   a linear and a quadratic drag (a full wind settles at Top for every Drag) and a Coulomb friction that stops it
-  outright. Gusts are impulses of Gust x kGustKick / M; the Brake is a deceleration of (kBrake + 2 s) / M to a stop.
+  outright. Gusts are impulses of Gust x kGustKick / M; the Brake is a torque that clamps
+  harder on a heavier rotor, as the square root of its Mass: ds/dt = -sqrt(M0 / M) / T, constant to the stop, T the
+  Brake Time and M0 the default Mass (0.5 s). So a rotor at speed s stops in s x T x sqrt(M / M0): from Top at the
+  default Mass, exactly T.
   Drive sets the push to at least a full wind, 1 + kStatic, so it settles at Top. Every rotor runs the same law with
   its own Mass, Drag and Top. Drag's readout is coastSecondsOf(M, c), the law integrated from Top to rest.
 - **The clutch** (rotors 2 and 3, c its amount) mixes the rotor's own step with a pull toward Ratio x rotor 1:
