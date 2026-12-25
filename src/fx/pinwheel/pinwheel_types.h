@@ -1225,6 +1225,9 @@ extern const device::AudioOps kAudioOps;
 extern const device::ModOps kModOps;
 extern const device::TextOps kTextOps;
 extern const device::NoteOps kNoteOps;
+/// THE POST-FX LANE THIS DEVICE HOLDS (`pinwheel_lanes.h`), defined in `pinwheel_ops.cpp` — above the rack, in
+/// `feathers-fx-sklitter` with the other holders.
+extern const device::ContainerOps kContainerOps;
 
 inline constexpr device::Descriptor kDescriptor {
 	.traits = kTraits,
@@ -1233,6 +1236,7 @@ inline constexpr device::Descriptor kDescriptor {
 	.audio = &kAudioOps,
 	.mod = &kModOps,
 	.notes = &kNoteOps,
+	.container = &kContainerOps,
 	.text = &kTextOps,
 	.category = device::Category::ModulationFx,
 };

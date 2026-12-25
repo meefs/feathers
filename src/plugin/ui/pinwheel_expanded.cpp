@@ -22,6 +22,7 @@
 
 #include "plugin/ui/pinwheel_expanded.h"
 
+#include "fx/pinwheel/pinwheel_lanes.h"
 #include "plugin/ui/name_chip.h"
 #include "plugin/ui/pinwheel_card.h"
 #include "plugin/ui/plot_grid.h"
@@ -90,6 +91,10 @@ bool offOn(const device::ParamDesc& d) {
 	return d.unit == fx::ParamUnit::Choice && d.names.size() == 2 && std::string_view(d.names[0]) == "Off";
 }
 
+rack::InnerChain* laneOf(void* surface) {
+	return pw::postLaneOf(surface);
+}
+
 } // namespace
 
 uint32_t PinwheelExpanded::routeHue(int rotor) {
@@ -97,7 +102,7 @@ uint32_t PinwheelExpanded::routeHue(int rotor) {
 }
 
 PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier)
-    : host_(host), registry_(registry), device_(id), notifier_(notifier) {
+    : host_(host), device_(id), notifier_(notifier), chainPin_(host) {
 	controls_.resize(static_cast<size_t>(pw::Param::kCount));
 	const auto ctl = [this](pw::Param p) -> DeviceControl& { return control(p); };
 	view_ = std::make_unique<PinwheelView>(host_, device_, pinwheelWidths(ctl));
@@ -236,6 +241,21 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 		}
 	}
 	dub_ = NameChip::attach(*mix_, control(pw::Param::Dub), "Mix");
+	// THE POST-FX RAIL — over the lane when there is one, a phantom while there is not (`followLane`). COMP's, collapsed to
+	// a strip to start, so the window keeps its size until the lane is opened.
+	lane_ = std::make_unique<FxLaneRail>(FxLaneRail::Spec { kLaneLabel, kLaneLine, &laneOf }, registry, notifier_);
+	addChild(lane_.get());
+	lane_->onRailWidthChanged([this]() {
+		resized();
+		redraw();
+		minimumSizeChanged();
+	});
+	{
+		void* const held = host.containerSurfaceOf(id);
+		(void)followLane(held);
+		chainPin_.hold(held);
+	}
+	(void)lane_->setCollapsed(true);
 	for (visage::Frame* fr : std::initializer_list<visage::Frame*> {
 	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), brakeTime_.get(),
 	         crownOn_.get(), crownRatio_.get(), crownDepth_.get(), trig_.get(),
@@ -245,6 +265,37 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 		addChild(fr);
 	}
 }
+
+PinwheelExpanded::~PinwheelExpanded() = default;
+
+bool PinwheelExpanded::followLane(void* held) {
+	bool moved = lane_->follow(held);
+	// A PHANTOM EXACTLY WHILE THERE IS NO LANE: its (+) builds one and opens its add menu once its column exists.
+	const bool wantPhantom = laneOf(held) == nullptr;
+	if (wantPhantom != phantomShown_) {
+		phantomShown_ = wantPhantom;
+		if (wantPhantom) {
+			lane_->setPhantom(kLaneEmpty, [this] {
+				if (pw::ensurePostLane(host_.containerSurfaceOf(device_)) != nullptr) {
+					pendingAddMenu_ = true;
+				}
+			});
+		}
+		else {
+			lane_->setPhantom({}, {});
+		}
+		moved = true;
+	}
+	return moved;
+}
+
+float PinwheelExpanded::railWidth() const {
+	return lane_ != nullptr ? lane_->railWidth() : 0.0f;
+}
+
+void PinwheelExpanded::setPresentedOn(SurfaceLayers* host) { lane_->setPresentedOn(host); }
+
+void PinwheelExpanded::onInnerNestChanged() { lane_->setNest(innerNest()); }
 
 DeviceControl& PinwheelExpanded::control(pw::Param p) const {
 	const size_t i = static_cast<size_t>(p);
@@ -291,17 +342,24 @@ void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
 		control(static_cast<pw::Param>(i)).setModulation(mod, history);
 	}
 	view_->refreshWatch(); // after the adapters: the picture finds the state through them
+	lane_->setOuterModulation(mod, history, [this] { return watchedDevice(); });
 }
 
 visage::Point PinwheelExpanded::minimumSize() const {
 	const float strip = kLabelHeight + kCellHeight;
 	const float h = kPad + kFlower + kRowGap + kGroupHeight + kRowGap + strip + kPad;
-	return { kPad * 2.0f + kContentWidth, h };
+	visage::Point p { kPad * 2.0f + kContentWidth + railWidth(), h };
+	if (!lane_->collapsed()) {
+		p.y = std::max(p.y, lane_->openMinimumHeight());
+	}
+	return p;
 }
 
 visage::Point PinwheelExpanded::maximumSize() const {
 	const visage::Point natural = minimumSize();
-	return { std::max(natural.x, 1000.0f), std::min(600.0f, natural.y + 15.0f) }; // to 1000 x 600 at most, as asked
+	// TO 1000 x 600 AT MOST, AS ASKED — wider only while the Post-FX lane is open, by its column.
+	return { std::max(natural.x, 1000.0f + (lane_->collapsed() ? 0.0f : railWidth() - FxLaneRail::kCollapsedWidth)),
+		     std::max(natural.y, std::min(600.0f, natural.y + 15.0f)) };
 }
 
 std::string PinwheelExpanded::title() const {
@@ -312,8 +370,12 @@ void PinwheelExpanded::resized() { layOut(); }
 
 void PinwheelExpanded::layOut() {
 	laidOutKey_ = stateKey();
+	// THE POST-FX RAIL ON THE RIGHT EDGE, full height; the face in what is left.
+	const float rail = railWidth();
+	lane_->setBounds(visage::Frame::width() - rail, 0.0f, rail, height());
+	lane_->setVisible(rail > 0.0f);
 	const float left = kPad;
-	const float width = std::max(kContentWidth, visage::Frame::width() - 2.0f * kPad);
+	const float width = std::max(kContentWidth, visage::Frame::width() - rail - 2.0f * kPad);
 	const float y0 = kPad;
 	const auto boxY = [&](float rowY) { return rowY + (kCellHeight - ValueBox::kHeight) * 0.5f; };
 	const auto chipY = [&](float rowY) { return rowY + (kCellHeight - SwitchChip::kHeight) * 0.5f; };
@@ -585,6 +647,16 @@ bool PinwheelExpanded::updateContent() {
 		view_->redraw();
 		changed = true;
 	}
+	// THE LANE, RE-ASKED EVERY TICK: the handle is contemporaneous.
+	void* const held = host_.containerSurfaceOf(device_);
+	changed = followLane(held) || changed;
+	changed = lane_->updateCards() > 0 || changed;
+	chainPin_.hold(held);
+	if (pendingAddMenu_ && lane_->column() != nullptr) {
+		pendingAddMenu_ = false;
+		lane_->column()->showAddMenu();
+		changed = true;
+	}
 	if (changed) {
 		redraw();
 	}
@@ -639,7 +711,7 @@ void PinwheelExpanded::draw(visage::Canvas& canvas) {
 		canvas.rectangle(crownBlock_.x() + 4.0f, crownReadoutY_ + kLabelHeight + 1.0f, barW * crownConfidence_, 2.0f);
 	}
 	canvas.setColor(withAlpha(kLine, plot::kCoarseAlpha));
-	canvas.segment(kPad, stripY_, width() - kPad, stripY_, plot::kLineWidth, true);
+	canvas.segment(kPad, stripY_, width() - railWidth() - kPad, stripY_, plot::kLineWidth, true);
 	canvas.setColor(kMuted);
 	const float capY = stripY_ + 0.5f * kRowGap;
 	canvas.text("WIND & FEEDS", label, visage::Font::kLeft, kPad, capY, 5.0f * kCell, kLabelHeight);

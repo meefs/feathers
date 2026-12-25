@@ -96,6 +96,7 @@
 #include "plugin/ui/pinwheel_expanded.h"
 #include "plugin/ui/source_arm.h"
 #include "fx/pinwheel/pinwheel.h"
+#include "fx/pinwheel/pinwheel_lanes.h"
 #include "fx/pinwheel/pinwheel_types.h"
 #include "feathers/tokens.h"
 #include "rack/rack_bridge.h"
@@ -10368,7 +10369,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(edge->readout() == "20%");
 }
 
-TEST_CASE("Pinwheel's window is 844 x 585: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
+TEST_CASE("Pinwheel's window is 878 x 585 with its Post-FX rail collapsed: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -10376,7 +10377,7 @@ TEST_CASE("Pinwheel's window is 844 x 585: under 600 tall and 1000 wide, as aske
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
 	const visage::Point size = window->minimumSize();
-	CHECK(size.x == 844.0f); // narrower than the 886 the Filter row's width once drove
+	CHECK(size.x == 878.0f); // the face's 844 (narrower than the 886 the Filter row once drove) and the collapsed rail's strip
 	CHECK(size.y == 585.0f);
 	CHECK(size.y >= 560.0f);
 	CHECK(size.y <= 600.0f);
@@ -10385,13 +10386,13 @@ TEST_CASE("Pinwheel's window is 844 x 585: under 600 tall and 1000 wide, as aske
 	float bottom = 0.0f;
 	float right = 0.0f;
 	for (const visage::Frame* child : window->children()) {
-		if (child->isVisible()) {
+		if (child->isVisible() && child != &window->laneRailForTest()) {
 			bottom = std::max(bottom, child->y() + child->height());
 			right = std::max(right, child->x() + child->width());
 		}
 	}
 	CHECK(bottom <= size.y - ui::PinwheelExpanded::kPad + 0.01f);
-	CHECK(right <= size.x - ui::PinwheelExpanded::kPad + 0.01f);
+	CHECK(right <= size.x - window->laneRailForTest().width() - ui::PinwheelExpanded::kPad + 0.01f);
 	CHECK(window->maximumSize().y <= 600.0f);
 	CHECK(window->maximumSize().x <= 1000.0f);
 }
@@ -10476,10 +10477,10 @@ TEST_CASE("Pinwheel's window: every control, inside it, nothing overlapping, eac
 				CHECK(w->y() + w->height() <= g.y() + g.height() + 0.01f);
 			}
 		}
-		// MIX IS THE LAST SLOT of the master strip.
+		// MIX IS THE LAST SLOT of the master strip (the Post-FX rail is beside the face, not in it).
 		const visage::Frame* mix = window->widgetForTest(pw::Param::Mix);
 		for (const visage::Frame* child : window->children()) {
-			if (child == mix || !child->isVisible()) {
+			if (child == mix || !child->isVisible() || child == &window->laneRailForTest()) {
 				continue;
 			}
 			CHECK(child->y() < mix->y() + mix->height());
@@ -11032,7 +11033,7 @@ TEST_CASE("Pinwheel's effect rows are balanced: no row uses more than a cell mor
 	}
 	CHECK(widest - narrowest <= ui::PinwheelExpanded::kCell + 0.01f);
 	CHECK(ui::PinwheelExpanded::kEffectLabel + widest <= ui::PinwheelExpanded::kEffectsWidth + 0.01f);
-	CHECK(window->minimumSize().x < 886.0f);
+	CHECK(window->minimumSize().x - window->laneRailForTest().width() < 886.0f);
 	// THE FILTER: Type (a dropdown) over Key, then Cutoff, Reso and Drive as the house three-pill cell, each pill reading
 	// its value in its unit, the cell greyed while the Type is Off.
 	const visage::Frame* type = window->widgetForTest(pw::Param::FilterType);
@@ -11090,4 +11091,38 @@ TEST_CASE("Pinwheel's picture draws each petal leaning as the sound reads it: As
 		CHECK(view.modelForTest().rings[0].petal[static_cast<size_t>(j)].skew == 0.0);
 		CHECK(view.outlineRadius(0, j, -0.5f) == view.outlineRadius(0, j, 0.5f));
 	}
+}
+
+TEST_CASE("Pinwheel's window carries its Post-FX lane on the right edge: collapsed to a strip, a phantom until a lane is built, opening it widens the window by the column and no taller than 600") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	ui::FxLaneRail& rail = window->laneRailForTest();
+	const visage::Point closed = window->minimumSize();
+	CHECK(rail.collapsed());
+	CHECK(rail.isVisible());
+	CHECK(rail.width() == ui::FxLaneRail::kCollapsedWidth);
+	CHECK(rail.x() + rail.width() == doctest::Approx(window->width()));
+	CHECK(rail.height() == window->height());
+	CHECK(std::string(rail.spec().label) == ui::PinwheelExpanded::kLaneLabel);
+	// THE FACE KEEPS CLEAR OF IT: the face's widest row, the rotors' groups and the picture, all left of the rail.
+	CHECK(window->groupForTest(2).x() + window->groupForTest(2).width() <= rail.x());
+	CHECK(window->widgetForTest(pw::Param::Mix)->x() + window->widgetForTest(pw::Param::Mix)->width() <= rail.x());
+	// NO LANE YET: the instance holds none until its (+) asks.
+	CHECK(pw::postLaneOf(f.bridge.containerSurfaceOf(id)) == nullptr);
+	// OPEN, the window widens by the column, and keeps under 600 tall.
+	(void)rail.setCollapsed(false);
+	window->setBounds(0, 0, window->minimumSize().x, window->minimumSize().y);
+	window->resized();
+	(void)window->updateContent();
+	const visage::Point open = window->minimumSize();
+	CHECK(open.x == doctest::Approx(closed.x - ui::FxLaneRail::kCollapsedWidth + ui::FxLaneRail::kWidth));
+	CHECK(open.y <= 600.0f);
+	CHECK(window->maximumSize().x >= open.x);
+	CHECK(window->maximumSize().y <= 600.0f);
+	CHECK(rail.width() == ui::FxLaneRail::kWidth);
+	CHECK(geometryFindings(*window, open.x, open.y) == 0);
 }

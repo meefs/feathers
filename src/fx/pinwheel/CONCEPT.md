@@ -138,6 +138,10 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
   - Crown: the crown ring's window, 0 to 1, in violet.
   - Spin: rotor 1's angle, -1 to 1, a cycle a turn.
   - Speed: how fast rotor 1 turns, 0 to 1 of Top.
+- **Post FX** (SKLITTER's): a lane of devices on Pinwheel's whole output, after its Mix, on the window's right edge (a
+  rail collapsed to a strip to start, opened to a lane column). Putting devices after Pinwheel in the lane would sound
+  the same; the point is that a whole Pinwheel patch, with what follows it, is saved as one preset. Empty (or never
+  opened), it costs nothing.
 - **What only shapes the result**:
   - HP and Sub Thru, in one cell.
   - Mix, its name a Dub chip as on Wax.
@@ -271,5 +275,9 @@ armable and routable).
 - **Silence is exact.** Air follows the sound's wind over -60 dBFS, never the breeze's; every effect is inert on
   silence (Repeat's slice is of the sound, and ends with it). So the output decays to exact zero while the rotors may
   still turn.
+- **The Post-FX lane** is a `rack::LazyLane` (COMP's and the Delay's component) held by the device's ops
+  (`pinwheel_ops.cpp`, above the rack, in `feathers-fx-sklitter`): built only when asked for, run on the output after
+  the mix (the mono road as a pair, its left the stereo road's), its devices' latency the device's, its tail keeping the
+  device awake, and its body saved under the stable lane id 0.
 - **Not stored:** the rotors' speeds and angles, like the state of an envelope follower. With the Governor at its top
   they are derived from the song position.

@@ -377,14 +377,18 @@ TEST_CASE("exactly four devices in the tree hold others, and this case is the re
 	//
 	//   FM RACK (`fmrack`) — the SEVENTH (the FM engine as a rack): four slot chains, A to D, run per voice on one instance (the Chain's pass-through model), their sums added to the voice.
 	//
-	// AN EIGHTH would be the next design event, and this is still what notices it.
+	//   PINWHEEL (`pinwheel`) — the EIGHTH (2026-12-25): one Post-FX lane on its output, after its mix — SKLITTER's
+	//                        Post FX on COMP's lazy-lane component, so a whole Pinwheel patch saves with what follows it.
+	//
+	// A NINTH would be the next design event, and this is still what notices it.
 	std::vector<std::string_view> holders;
 	for (const device::Descriptor& d : kDevices) {
 		if (d.container != nullptr) {
 			holders.emplace_back(d.traits.tag);
 		}
 	}
-	REQUIRE(holders.size() == 7);
+	REQUIRE(holders.size() == 8);
+	CHECK(std::find(holders.begin(), holders.end(), std::string_view(fx::pinwheel::kTraits.tag)) != holders.end());
 	CHECK(std::find(holders.begin(), holders.end(), std::string_view(fx::comp::kTraits.tag)) != holders.end());
 	CHECK(std::find(holders.begin(), holders.end(), std::string_view(fx::delay::kTraits.tag)) != holders.end());
 	CHECK(std::find(holders.begin(), holders.end(), std::string_view(rack::parallel::kTraits.tag)) != holders.end());

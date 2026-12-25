@@ -28,6 +28,7 @@
 #include "plugin/ui/device_control.h"
 #include "plugin/ui/expanded_overlay.h"
 #include "plugin/ui/fader_pill.h"
+#include "plugin/ui/fx_lane_rail.h"
 #include "plugin/ui/knob.h"
 #include "plugin/ui/mode_value_cell.h"
 #include "plugin/ui/pill_stack.h"
@@ -75,6 +76,7 @@ class PinwheelExpanded final : public ExpandedView {
 public:
 	PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier = nullptr);
 	PinwheelExpanded(backplane::DeviceHost&, WidgetRegistry&, size_t, Notifier* = nullptr) = delete;
+	~PinwheelExpanded() override;
 
 	void draw(visage::Canvas& canvas) override;
 	void resized() override;
@@ -83,6 +85,12 @@ public:
 	visage::Point maximumSize() const override;
 	std::string title() const override;
 	void modulationBound(ModState* mod, EditHistory* history) override;
+	void setPresentedOn(SurfaceLayers* host) override;
+	/// THE POST-FX RAIL, on the right edge (SKLITTER's Post FX): collapsed to a strip by default, open a lane column.
+	[[nodiscard]] FxLaneRail& laneRailForTest() const { return *lane_; }
+	static constexpr const char* kLaneLabel = "POST FX";
+	static constexpr const char* kLaneLine = "after the pinwheel";
+	static constexpr const char* kLaneEmpty = "nothing after it yet";
 
 	static constexpr float kPad = 14.0f;
 	static constexpr float kRowGap = 10.0f;
@@ -139,7 +147,13 @@ public:
 	[[nodiscard]] const std::string& crownReadoutForTest() const { return crownReadout_; }
 	[[nodiscard]] float crownConfidenceForTest() const { return crownConfidence_; }
 
+protected:
+	void onInnerNestChanged() override;
+
 private:
+	/// THE RAIL OVER THE LANE, OR A PHANTOM WHILE THERE IS NONE — re-asked every tick (a contemporaneous handle).
+	bool followLane(void* held);
+	[[nodiscard]] float railWidth() const;
 	/// ONE ROTOR's WIDGETS.
 	struct Group {
 		std::unique_ptr<SwitchChip> on; ///< on the caption line
@@ -174,7 +188,6 @@ private:
 	[[nodiscard]] int stateKey() const;
 
 	backplane::DeviceHost& host_;
-	WidgetRegistry& registry_;
 	DeviceInstanceId device_ = kNoInstance;
 	Notifier* notifier_ = nullptr;
 	int laidOutKey_ = -1;
@@ -185,6 +198,11 @@ private:
 	float aroundX_ = 0.0f;
 
 	mutable std::vector<std::unique_ptr<DeviceControl>> controls_;
+	/// HELD BEFORE THE RAIL IS BUILT OVER IT, AND DECLARED BEFORE IT so it outlives its teardown (COMP's).
+	backplane::DeviceHost::SurfacePin chainPin_;
+	std::unique_ptr<FxLaneRail> lane_;
+	bool phantomShown_ = false;
+	bool pendingAddMenu_ = false;
 	std::unique_ptr<PinwheelView> view_;
 	std::unique_ptr<VerticalFader> windFader_;
 	std::unique_ptr<VerticalFader> depthFader_;

@@ -1027,28 +1027,6 @@ void Pinwheel::processMono(float* mono, int frames) noexcept {
 
 namespace {
 
-struct OpsPinwheel {
-	Pinwheel engine {};
-	Settings state {};
-
-	void setFields(const float* fields, size_t fieldsPresent) {
-		Row row {};
-		const size_t take = std::min(fieldsPresent, row.size());
-		for (size_t i = 0; i < take; ++i) {
-			row[i] = fields[i];
-		}
-		state = stateOf(row, take).settings;
-		engine.setTarget(state);
-	}
-};
-
-OpsPinwheel* asWheel(void* storage) noexcept {
-	return static_cast<OpsPinwheel*>(storage);
-}
-const OpsPinwheel* asWheel(const void* storage) noexcept {
-	return static_cast<const OpsPinwheel*>(storage);
-}
-
 bool formatText(size_t control, double value, const device::TextView& view, char* out, size_t size) {
 	const auto say = [&](const char* text) {
 		std::snprintf(out, size, "%s", text);
@@ -1138,75 +1116,6 @@ bool formatText(size_t control, double value, const device::TextView& view, char
 
 } // namespace
 
-const device::AudioOps kAudioOps {
-	.stateBytes = sizeof(OpsPinwheel),
-	.stateAlign = alignof(OpsPinwheel),
-	.construct = [](void* storage) { new (storage) OpsPinwheel {}; },
-	.destruct = [](void* storage) { asWheel(storage)->~OpsPinwheel(); },
-	.prepare = [](void* storage, double sampleRate, int) { asWheel(storage)->engine.prepare(sampleRate); },
-	.reset = [](void* storage) { asWheel(storage)->engine.reset(); },
-	.setFields = [](void* storage, const float* fields, size_t fieldsPresent) {
-		asWheel(storage)->setFields(fields, fieldsPresent);
-	},
-	.processStereo = [](void* storage, float* left, float* right, int frames) {
-		asWheel(storage)->engine.processStereo(left, right, frames);
-	},
-	.processMono = [](void* storage, float* mono, int frames) { asWheel(storage)->engine.processMono(mono, frames); },
-	.setNoteContext = [](void* storage, const device::NoteContext& note) { asWheel(storage)->engine.setTickPhase(note.tickPhase); },
-	.setTransportClock = [](void* storage, const device::TransportClock& clock) {
-		asWheel(storage)->engine.setTransportClock(clock);
-	},
-	.setReadingsSink = [](void* storage, device::ReadingsSink sink) { asWheel(storage)->engine.setReadingsSink(sink); },
-	.holdsTail = [](const void* storage) { return asWheel(storage)->engine.holdsTail(); },
-};
-
-const device::ModOps kModOps {
-	.stateBytes = sizeof(OpsPinwheel),
-	.stateAlign = alignof(OpsPinwheel),
-	.construct = [](void* storage) { kAudioOps.construct(storage); },
-	.destruct = [](void* storage) { kAudioOps.destruct(storage); },
-	.prepare = [](void* storage, double sampleRate) { asWheel(storage)->engine.prepare(sampleRate); },
-	.reset = [](void* storage) { asWheel(storage)->engine.reset(); },
-	.setFields = [](void* storage, const float* fields, size_t fieldsPresent) {
-		asWheel(storage)->setFields(fields, fieldsPresent);
-	},
-	.blockSamples = static_cast<size_t>(device::kTickWindow),
-	.tick = [](void* storage, const device::ModTickContext&) { asWheel(storage)->engine.tick(); },
-	.outputAt = [](const void* storage, size_t output) { return asWheel(storage)->engine.output(output); },
-	// NO PLAYHEAD: the picture draws the flower from the readings.
-	.playhead = nullptr,
-	// THE TICK AS A CURVE: the very samples the sound is shaped by (`Pinwheel::tick`).
-	.renderWindow = [](const void* storage, size_t output, bool forNote, int32_t, int16_t, int16_t, bool, float* window) {
-		return !forNote && asWheel(storage)->engine.renderWindow(output, window);
-	},
-};
-
 const device::TextOps kTextOps { .format = &formatText };
-
-const device::NoteOps kNoteOps {
-	.stateBytes = sizeof(OpsPinwheel),
-	.stateAlign = alignof(OpsPinwheel),
-	.construct = [](void* storage) { new (storage) OpsPinwheel {}; },
-	.destruct = [](void* storage) { asWheel(storage)->~OpsPinwheel(); },
-	.prepare = [](void* storage, double sampleRate) { asWheel(storage)->engine.prepare(sampleRate); },
-	.setFields = [](void* storage, const float* fields, size_t fieldsPresent) {
-		asWheel(storage)->setFields(fields, fieldsPresent);
-	},
-	// **A LISTENER, SO A PASS-THROUGH** (Marble Run's): every note goes on down the chain as it came; with Notes or Track
-	// on, its onsets are queued for the next process call.
-	.processNotes =
-	    [](void* storage, const device::NoteEvent* in, size_t inCount, device::NoteEvent* out, size_t outCapacity,
-	       size_t* outCount) {
-		    const size_t n = std::min(inCount, outCapacity);
-		    std::copy(in, in + n, out);
-		    *outCount = n;
-		    asWheel(storage)->engine.queueNotes(in, n);
-	    },
-	.listensOnly = true,
-	.active = [](const void* storage) {
-		const Settings& t = asWheel(storage)->engine.target();
-		return listensToNotes(t);
-	},
-};
 
 } // namespace feathers::fx::pinwheel

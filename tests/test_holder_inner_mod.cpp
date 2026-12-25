@@ -27,6 +27,8 @@
 #include "fx/delay/delay_lanes.h"
 #include "fx/delay/delay_types.h"
 #include "fx/fmrack/fm_rack_types.h"
+#include "fx/pinwheel/pinwheel_lanes.h"
+#include "fx/pinwheel/pinwheel_types.h"
 #include "fx/resonate/resonate_lanes.h"
 #include "fx/resonate/resonate_types.h"
 #include "fx/sklitter/sklitter.h"
@@ -103,6 +105,8 @@ const std::vector<HolderRow>& holders() {
 		{ &fx::comp::kDescriptor, { { "COMPANDER", [](void* s) { return fx::comp::ensureCompanderLane(s); } } } },
 		// THE RACK (backlog NO): N chains; a fresh one holds one, which is the row.
 		{ &rack::parallel::kDescriptor, { { "CHAIN 1", [](void* s) { return rack::parallel::rackOf(s)->chainAt(0); } } } },
+		// PINWHEEL: one Post-FX lane on its output, LAZY — the Delay's kind of row.
+		{ &fx::pinwheel::kDescriptor, { { "POST FX", [](void* s) { return fx::pinwheel::ensurePostLane(s); } } } },
 		// THE FM RACK: four slot chains on one counter, A to D.
 		{ &fx::fmrack::kDescriptor,
 		  { { "SLOT A", [](void* s) { return fx::fmrack::laneOf(s, 0); } },

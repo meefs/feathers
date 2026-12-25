@@ -1824,7 +1824,9 @@ add_library(feathers-fx-sklitter STATIC src/fx/sklitter/sklitter_types.cpp
                                         src/fx/comp/comp_ops.cpp
                                         src/fx/sklitter/sklitter.cpp
                                         # THE FM RACK'S HOLDER (the sixth): four slot chains on one instance counter. Its source device is in feathers-fx.
-                                        src/fx/fmrack/fm_rack.cpp)
+                                        src/fx/fmrack/fm_rack.cpp
+                                        # PINWHEEL'S OPS (the seventh): its Post-FX lane (`rack::LazyLane`). Its engine stays in feathers-fx.
+                                        src/fx/pinwheel/pinwheel_ops.cpp)
 target_include_directories(feathers-fx-sklitter PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(feathers-fx-sklitter PUBLIC feathers-fx feathers-rack PRIVATE feathers-warnings)
 # UNDER THE SAME NO-CONTRACTION RULE AS THE LIBRARY IT LEFT: its slice arithmetic and its blend reach
