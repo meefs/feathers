@@ -34,8 +34,8 @@
 namespace feathers::fx::pinwheel {
 
 //--------------------------------------------------------------------------------------------------//
-// WHAT A PETAL DOES — each its own small processor, fed the petal's shape and the spinner's settings, inert at Depth 0  //
-// and at shape 0, so each can be reworked alone.                                                                       //
+// THE EFFECTS — each its own small processor, fed its drive (the largest window of the rotors routed to it), its Depth //
+// and its settings, inert at Depth 0 and at drive 0, so each can be reworked alone.                                     //
 //--------------------------------------------------------------------------------------------------//
 
 struct Svf {
@@ -46,14 +46,14 @@ struct Svf {
 struct FilterDoes {
 	std::array<Svf, 2> svf {};
 	void reset() noexcept { svf = {}; }
-	void process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all, double sampleRate) noexcept;
+	void process(double& l, double& r, double shape, double depth, float cutoff, float reso, double sampleRate) noexcept;
 };
 
 struct PanDoes {
-	double dir = 1.0;    ///< which side this pass throws to; flipped on every leading edge
+	double dir = 1.0; ///< which side this pass throws to; flipped on every leading edge
 	bool covering = false;
 	void reset() noexcept { dir = 1.0; covering = false; }
-	void process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all) noexcept;
+	void process(double& l, double& r, double shape, double depth, float spread) noexcept;
 };
 
 struct CrushDoes {
@@ -61,7 +61,7 @@ struct CrushDoes {
 	double heldL = 0.0;
 	double heldR = 0.0;
 	void reset() noexcept { left = 0; heldL = heldR = 0.0; }
-	void process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all) noexcept;
+	void process(double& l, double& r, double shape, double depth, float balance) noexcept;
 };
 
 struct RepeatDoes {
@@ -73,15 +73,15 @@ struct RepeatDoes {
 	int slice = 1;
 	bool covering = false;
 	int quiet = kRepeatLine; ///< samples since the line last took a sound
+	double lastRoll = 0.0;
 	void reset() noexcept;
-	void process(double& l, double& r, double shape, int sliceSamples, const SpinnerSettings& s, double sampleRate) noexcept;
+	void process(double& l, double& r, double shape, int sliceSamples, double depth, double sampleRate) noexcept;
 	[[nodiscard]] bool holdsSound() const noexcept { return quiet < kRepeatLine; }
 	[[nodiscard]] int startForTest() const noexcept { return start; }
 	[[nodiscard]] int writeForTest() const noexcept { return write; }
 	[[nodiscard]] int sliceForTest() const noexcept { return slice; }
 	/// THE ROLL the last sample read (left), before it was blended with the sound.
 	[[nodiscard]] double lastRollForTest() const noexcept { return lastRoll; }
-	double lastRoll = 0.0;
 };
 
 class Pinwheel {
@@ -98,7 +98,7 @@ public:
 	void setReadingsSink(const device::ReadingsSink& sink) noexcept { sink_ = sink; }
 	void setTransportClock(const device::TransportClock& clock) noexcept;
 	void queueNotes(const device::NoteEvent* in, size_t count) noexcept {
-		if (target_.feedNotes || target_.track) {
+		if (target_.feedNotes || target_.rotors[0].track || target_.rotors[1].track || target_.rotors[2].track) {
 			notes_.queue(in, count);
 		}
 	}
@@ -119,11 +119,11 @@ public:
 		int rung = 0;
 		double target = -1.0;
 		double turnHz = 0.0;
+		double topHz = 1.0;
 	};
 
 	// TEST SEAMS — the quantities the laws are stated on.
-	[[nodiscard]] const RotorState& mainForTest() const noexcept { return main_; }
-	[[nodiscard]] const RotorState& freeForTest(int k) const noexcept { return free_[static_cast<size_t>(k)]; }
+	[[nodiscard]] const RotorState& rotorForTest(int k) const noexcept { return rotors_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double beatsHeadForTest() const noexcept { return beatsHead_; }
 	[[nodiscard]] double driveForTest() const noexcept { return drive_; }
 	[[nodiscard]] uint64_t gustsForTest() const noexcept { return gusts_; }
@@ -131,22 +131,25 @@ public:
 	[[nodiscard]] uint64_t breathsForTest() const noexcept { return breaths_; }
 	[[nodiscard]] int pendingForTest() const noexcept { return pending_; }
 	[[nodiscard]] uint64_t advancedForTest() const noexcept { return advanced_; }
-	/// THE LAST SOUNDED SAMPLE's main turn (0..1) and each spinner's shape there.
+	/// THE LAST SOUNDED SAMPLE's rotor 1 turn (0..1), each rotor's turn fraction and window, each effect's drive there.
 	[[nodiscard]] double lastTurnForTest() const noexcept { return lastTurn_; }
+	[[nodiscard]] double lastAngleForTest(int k) const noexcept { return lastAngle_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastShapeForTest(int k) const noexcept { return lastShape_[static_cast<size_t>(k)]; }
-	[[nodiscard]] double lastPhaseForTest(int k) const noexcept { return lastPhase_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
-	[[nodiscard]] const RepeatDoes& repeatForTest(int k) const noexcept { return repeat_[static_cast<size_t>(k)]; }
+	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
+	[[nodiscard]] uint64_t effectRunsForTest(Effect e) const noexcept { return effectRuns_[static_cast<size_t>(e)]; }
+	[[nodiscard]] const RepeatDoes& repeatForTest() const noexcept { return repeat_; }
+	[[nodiscard]] const Petal& petalForTest(int k, int j) const noexcept { return petals_[static_cast<size_t>(k)][static_cast<size_t>(j)]; }
 
 private:
 	/// ONE SAMPLE OF THE ROTORS, computed ahead of the sound.
 	struct Ahead {
-		std::array<float, kSpinners> shape {};  ///< each petal window, 0 open .. 1 acting
-		std::array<float, kSpinners> passHz {}; ///< each ring's petal passes a second
-		std::array<float, kSpinners> phase {};  ///< each ring's pass phase, 0..1
-		float spin = 0.0f;                      ///< sin(2 pi main turn)
-		float speed = 0.0f;                     ///< the main rotor's, in Top's
-		float turn = 0.0f;                      ///< the main turn, 0..1
+		std::array<float, kRotors> window {}; ///< each rotor's petal window, 0 off
+		std::array<float, kRotors> passHz {}; ///< each ring's petal passes a second
+		std::array<float, kRotors> angle {};  ///< each ring's turn fraction, 0..1
+		float spin = 0.0f;                    ///< sin(2 pi rotor 1's turn)
+		float speed = 0.0f;                   ///< rotor 1's, in its Top's
+		float turn = 0.0f;                    ///< rotor 1's turn, 0..1
 	};
 	static constexpr int kRing = 4096;
 	static constexpr int kMonoChunk = 256;
@@ -158,7 +161,14 @@ private:
 	};
 
 	void advance(int n) noexcept;
-	void stepRotor(RotorState& r, const RotorLaw& law, double drive, double kick) noexcept;
+	/// HOW A CLUTCHED ROTOR IS PULLED: its clutch (0 none), and Ratio x rotor 1's turns and turn rate.
+	struct Coupling {
+		double clutch = 0.0;
+		double theta = 0.0;
+		double turnHz = 0.0;
+	};
+	void stepRotor(RotorState& r, const RotorSettings& rs, const RotorLaw& law, double drive, double kick,
+	               const Coupling& couple) noexcept;
 	void processFrames(float* left, float* right, int frames) noexcept;
 	void publish() noexcept;
 	[[nodiscard]] double nextUnit() noexcept;
@@ -168,8 +178,7 @@ private:
 	[[nodiscard]] double secondsPerBeat() const noexcept {
 		return clock_.haveTempo() ? clock_.secondsPerBeat : kFallbackSecondsPerBeat;
 	}
-	[[nodiscard]] RotorLaw mainLaw() const noexcept;
-	[[nodiscard]] RotorLaw freeLaw(int k) const noexcept;
+	[[nodiscard]] RotorLaw lawOf(int k) const noexcept;
 	[[nodiscard]] float readLine(const std::array<float, kLineSamples>& line, double delay) const noexcept;
 
 	Settings target_ {};
@@ -180,14 +189,14 @@ private:
 	int key_ = -1;
 
 	// THE ROTORS.
-	RotorState main_ {};
-	std::array<RotorState, kSpinners> free_ {};
-	double beatsHead_ = 0.0; ///< the song's beat at the ring's head (the next sample to be computed)
+	std::array<RotorState, kRotors> rotors_ {};
+	std::array<std::array<Petal, kPetalsMax>, kRotors> petals_ {};
+	double beatsHead_ = 0.0;
 	double drive_ = 0.0;
 	double turb_ = 0.0;
 	double turbTo_ = 0.0;
 	int turbLeft_ = 0;
-	double pendingGust_ = 0.0; ///< the next gust's torque impulse, each rotor kicked by it over its own Mass
+	double pendingGust_ = 0.0;
 	std::array<Ahead, kRing> ring_ {};
 	int read_ = 0;
 	int pending_ = 0;
@@ -214,16 +223,23 @@ private:
 	int clockRate_ = -1;
 	dsp::RandomEvents poisson_ {};
 
-	// THE SPINNERS' PROCESSORS, each its own state, so switching Does never allocates.
-	std::array<FilterDoes, kSpinners> filter_ {};
-	std::array<PanDoes, kSpinners> pan_ {};
-	std::array<CrushDoes, kSpinners> crush_ {};
-	std::array<RepeatDoes, kSpinners> repeat_ {};
-	std::array<float, kSpinners> prevShape_ {};
-	std::array<double, kSpinners> breath_ {};
-	std::array<double, kSpinners> breathDecay_ {};
+	// THE EFFECTS, one each.
+	RepeatDoes repeat_ {};
+	CrushDoes crush_ {};
+	FilterDoes filter_ {};
+	PanDoes pan_ {};
+	std::array<uint64_t, kEffects> effectRuns_ {};
+	std::array<float, kRotors> prevShape_ {};
+	std::array<double, kRotors> breath_ {};
+	std::array<double, kRotors> breathDecay_ {};
 	uint64_t breaths_ = 0;
 	Svf airSvf_ {};
+
+	// THE SCOPE: each rotor's window, peak-decimated over the last bar.
+	std::array<std::array<float, kScopePoints>, kRotors> scope_ {};
+	std::array<float, kRotors> scopePeak_ {};
+	size_t scopeHead_ = 0;
+	int scopeLeft_ = 0;
 
 	// AROUND YOU.
 	std::array<float, kLineSamples> lineL_ {};
@@ -242,9 +258,10 @@ private:
 	uint64_t quiet_ = 0;
 	uint64_t quietLimit_ = 1;
 	double lastTurn_ = 0.0;
-	std::array<double, kSpinners> lastShape_ {};
-	std::array<double, kSpinners> lastPhase_ {};
-	std::array<double, kSpinners> lastPassHz_ {};
+	std::array<double, kRotors> lastShape_ {};
+	std::array<double, kRotors> lastAngle_ {};
+	std::array<double, kRotors> lastPassHz_ {};
+	std::array<double, kEffects> lastDrive_ {};
 };
 
 } // namespace feathers::fx::pinwheel

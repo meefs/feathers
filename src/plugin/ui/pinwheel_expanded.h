@@ -29,6 +29,7 @@
 #include "plugin/ui/expanded_overlay.h"
 #include "plugin/ui/fader_pill.h"
 #include "plugin/ui/knob.h"
+#include "plugin/ui/mode_value_cell.h"
 #include "plugin/ui/pinwheel_meter.h"
 #include "plugin/ui/pinwheel_view.h"
 #include "plugin/ui/switch_chip.h"
@@ -41,34 +42,30 @@
 #include <memory>
 #include <vector>
 
-// PINWHEEL'S WINDOW — OWLTT's own layout (`owltt_expanded.h`): the picture in the middle with a fader either side, the
-// per-spinner groups under it, the rest in captioned rows in the house form, and the master strip.
+// PINWHEEL'S WINDOW — round 3 (`docs/design/device-ui.md`): the effects as a column of rows left of the picture, the
+// picture between its two side faders with the master Brake beside, the three rotors' groups under it, and one master
+// strip.
 //
-//   Wind ┃ ▮  ┌──────────────┐  ▮ ┃ Drag       WIND left of the flower (what pushes in, OWLTT's Drive) and DRAG right
-//        ┃ ▮  │  the flower  │  ▮ ┃            of it (what holds back), the same fader at the same size, mirrored; the
-//        ┃ ▮  │   (square)   │  ▮ ┃            meters between: the wind coming in, the speed the main rotor reaches.
-//             └──────────────┘
-//   ┌ SPINNER 1 (red) ──────┐ ┌ SPINNER 2 (orange) ───┐ ┌ SPINNER 3 (green) ────┐   each framed and captioned in its colour
-//   │ (◯)1·Depth [Does▾] (◯)Width (◯)Edge │ …         │ …                     │
-//   │ [Petals] [Geared|Free]                │           │                       │
-//   │          [Ratio]  or  Mass▭ Drag▭ Top▭│           │                       │   Ratio: Geared; its own rotor's: Free
-//   └───────────────────────┘ └───────────────────────┘ └───────────────────────┘
-//   WIND & FEEDS                          AROUND
-//   (◉)[Hits ][Clock  ](◯)Gust(◯)Breeze   (◯)Doppler (◯)Air
+//   REPEAT (R1)(R2)(R3)  (◦)Depth [Slice]      Wind ┃▮ ┌──────────┐ ▮┃ Depth  [BRAKE]   the effects in their order,
+//   CRUSH  (R1)(R2)(R3)  (◦)Depth (◦)Bits/Rate      ┃▮ │  flower  │ ▮┃                  each its routing chips in the
+//   FILTER (R1)(R2)(R3)  (◦)Depth (◦)Cut (◦)Reso    ┃▮ │ (square) │ ▮┃                  rotors' colours; Wind left,
+//   GATE   (R1)(R2)(R3)  (◦)Depth                   ┃▮ └──────────┘ ▮┃                  the overall Depth right
+//   PAN    (R1)(R2)(R3)  (◦)Depth (◦)Spread
+//   ┌[Rotor 1]──────────────────┐ ┌[Rotor 2] ─────────────────┐ ┌[Rotor 3] ──────────────┐ each framed in its colour,
+//   │      Mass Drag [Top] [Drive] Gov·Steps │ (◦)Clutch Mass Drag [Top] [Drive] Gov·Steps │ its On the caption's chip
+//   │            [Track]                     │             [Track]                         │
+//   │      [Petals] Width Edge [Symmetry ▾]  │ [Ratio] [Petals] Width Edge [Symmetry ▾]    │
+//   └───────────────────────────┘ └───────────────────────────┘ └────────────────────────┘
+//   ──────────────────────────────────────────────────────────────────────────────────────────────
+//   WIND & FEEDS                             AROUND           [Seed ]   HP ▭▭       (◦)Mix·Dub
+//   (◉)[Hits ][Clock  ](◦)Gust (◦)Breeze     (◦)Doppler (◦)Air [Clock]   [Sub Thru]
 //      [Notes][Poisson]
-//   SPIN
-//   [Mass] [Top  ] (◯)Governor·Steps [Triplet] [Brake]                               Top on the grid, then Hz
-//          [Track]
-//   EFFECTS  FILTER            CRUSH          REPEAT    PAN       GATE               each greyed while no spinner that is on
-//            (◯)Cutoff (◯)Reso (◯)Bits/Rate   [Slice]   (◯)Spread (◯)Floor           uses its effect
-//   ────────────────────────────────────────────────────────────────────────────
-//   [Seed]                                                       HP ▭▭ [Sub Thru]   (◯)Mix·Dub
-//   [Clock]
 //
-// A control whose gate is closed is hidden (the honesty rule). Greyed, because a control on the same face wakes it: the
-// Clock box (unless the Clock feed gusts or the Governor holds the one Clock rate), Steps (the Governor at 0), Sub Thru
-// (no filter, or no wet), every control of a spinner that is off (its On chip), and each EFFECTS setting no spinner that
-// is on uses (the spinners' Does). The window is clamped, not scrolled.
+// A control whose gate is closed is hidden (the honesty rule): Poisson, and the Symmetry coordinates but the zone's.
+// Greyed, because a control on this face wakes it: an effect's knobs while no rotor routed to it is on (its chips and
+// the On chips); a rotor's own law at Clutch 100% or while nothing hears it, its Ratio at Clutch 0, its petals while it
+// is off (its On chip); Steps with its Governor at 0; the Clock box (unless the Clock feed gusts or a Governor holds the
+// one Clock rate); Sub Thru (no filter, or no wet). The window is clamped, not scrolled.
 
 namespace feathers::ui {
 
@@ -87,43 +84,66 @@ public:
 
 	static constexpr float kPad = 14.0f;
 	static constexpr float kRowGap = 10.0f;
-	static constexpr float kKnobDiameter = Knob::kEngineRailDiameter;
+	static constexpr float kKnobDiameter = 30.0f;
 	static constexpr float kCellHeight = Knob::columnHeight(kKnobDiameter);
-	static constexpr float kCell = 60.0f;
-	static constexpr float kGroupGap = 24.0f;
+	static constexpr float kCell = 44.0f;
+	static constexpr float kGroupGap = 12.0f;
 	static constexpr float kLabelHeight = 12.0f;
-	static constexpr float kStackGap = 6.0f;
+	static constexpr float kCaptionHeight = 18.0f; ///< a rotor group's caption line, its On chip on it
+	static constexpr float kStackGap = 4.0f;
 	static constexpr float kPillHeight = 18.0f;
-	static constexpr float kSegmentHeight = 18.0f;
-	static constexpr float kFlower = 300.0f;
+	static constexpr float kFlower = 320.0f;
 	static constexpr float kFaderWidth = 28.0f;
 	static constexpr float kFaderGap = 8.0f;
-	/// THE SPINNERS' ROW, the widest: three groups of four cells.
-	static constexpr float kGroupWidth = 4.0f * kCell;
+	static constexpr float kBrakeWidth = 56.0f;
+	/// THE EFFECTS COLUMN: each row its caption and routing chips, then up to three knob cells.
+	static constexpr float kEffectLabel = 74.0f;
+	static constexpr float kRouteChip = 22.0f;
+	static constexpr float kEffectRowGap = 6.0f;
+	static constexpr float kEffectsWidth = kEffectLabel + 3.0f * kCell;
+	/// THE ROTORS' ROW, the widest: three groups of six cells.
+	static constexpr float kGroupWidth = 6.0f * kCell;
 	static constexpr float kContentWidth = 3.0f * kGroupWidth + 2.0f * kGroupGap;
+	static constexpr float kGroupHeight = kCaptionHeight + 2.0f * kCellHeight + kStackGap + 6.0f;
 
 	//-- test seams ---------------------------------------------------------------------------------//
 	[[nodiscard]] visage::Frame* widgetForTest(fx::pinwheel::Param p) const;
 	[[nodiscard]] PinwheelView* viewForTest() const { return view_.get(); }
 	[[nodiscard]] VerticalFader* windFaderForTest() const { return windFader_.get(); }
-	[[nodiscard]] VerticalFader* dragFaderForTest() const { return dragFader_.get(); }
+	[[nodiscard]] VerticalFader* depthFaderForTest() const { return depthFader_.get(); }
 	[[nodiscard]] PinwheelMeter* windMeterForTest() const { return windMeter_.get(); }
 	[[nodiscard]] PinwheelMeter* speedMeterForTest() const { return speedMeter_.get(); }
-	/// SPINNER k's GROUP, where its frame and caption are drawn.
-	[[nodiscard]] visage::Bounds groupForTest(int spinner) const { return groups_[static_cast<size_t>(spinner)]; }
+	/// ROTOR k's GROUP, where its frame and caption are drawn; EFFECT e's ROW.
+	[[nodiscard]] visage::Bounds groupForTest(int rotor) const { return groups_[static_cast<size_t>(rotor)]; }
+	[[nodiscard]] visage::Bounds effectRowForTest(fx::pinwheel::Effect e) const { return effectRows_[static_cast<size_t>(e)]; }
+	/// THE COLOUR A ROUTING CHIP IS FRAMED IN: its rotor's.
+	[[nodiscard]] static uint32_t routeHue(int rotor);
 
 private:
-	/// ONE SPINNER's WIDGETS.
+	/// ONE ROTOR's WIDGETS.
 	struct Group {
-		std::unique_ptr<Knob> depth;
-		std::unique_ptr<ValueBox> does;
+		std::unique_ptr<SwitchChip> on; ///< on the caption line
+		std::unique_ptr<Knob> clutch;   ///< rotors 2 and 3
+		std::unique_ptr<ValueBox> ratio;
+		std::unique_ptr<Knob> mass;
+		std::unique_ptr<Knob> drag;
+		std::unique_ptr<ValueBox> top;
+		std::unique_ptr<SwitchChip> track;
+		std::unique_ptr<SwitchChip> drive;
+		std::unique_ptr<Knob> governor;
+		std::unique_ptr<ValueBox> petals;
 		std::unique_ptr<Knob> width;
 		std::unique_ptr<Knob> edge;
-		std::unique_ptr<ValueBox> petals;
-		std::unique_ptr<SegmentedControl> rotor;
-		std::unique_ptr<ValueBox> ratio;
-		std::array<std::unique_ptr<FaderPill>, 3> offsets; ///< Mass, Drag, Top
-		std::unique_ptr<SwitchChip> on; ///< the Depth knob's name chip: last, so it goes first
+		std::unique_ptr<ModeValueCell> sym;
+		std::unique_ptr<SwitchChip> steps; ///< the Governor's name chip: last, so it goes first
+	};
+	/// ONE EFFECT's WIDGETS.
+	struct EffectRow {
+		std::array<std::unique_ptr<SwitchChip>, fx::pinwheel::kRotors> route;
+		std::unique_ptr<Knob> depth;
+		std::unique_ptr<Knob> a;       ///< its first setting, a knob (Crush's Bits/Rate, Filter's Cutoff, Pan's Spread)
+		std::unique_ptr<ValueBox> box; ///< or a box (Repeat's Slice)
+		std::unique_ptr<Knob> b;       ///< its second (Filter's Reso)
 	};
 
 	[[nodiscard]] DeviceControl& control(fx::pinwheel::Param p) const;
@@ -136,20 +156,18 @@ private:
 	DeviceInstanceId device_ = kNoInstance;
 	Notifier* notifier_ = nullptr;
 	int laidOutKey_ = -1;
-	std::array<visage::Bounds, fx::pinwheel::kSpinners> groups_ {};
-	float rowY_ = 0.0f;
-	float spinY_ = 0.0f;
-	float effectsY_ = 0.0f;
-	float aroundX_ = 0.0f;
-	std::array<float, 5> effectX_ {}; ///< each EFFECTS group's x: Filter, Crush, Repeat, Pan, Gate
+	std::array<visage::Bounds, fx::pinwheel::kRotors> groups_ {};
+	std::array<visage::Bounds, fx::pinwheel::kEffects> effectRows_ {};
 	float stripY_ = 0.0f;
+	float aroundX_ = 0.0f;
 
 	mutable std::vector<std::unique_ptr<DeviceControl>> controls_;
 	std::unique_ptr<PinwheelView> view_;
 	std::unique_ptr<VerticalFader> windFader_;
-	std::unique_ptr<VerticalFader> dragFader_;
+	std::unique_ptr<VerticalFader> depthFader_;
 	std::unique_ptr<PinwheelMeter> windMeter_;
 	std::unique_ptr<PinwheelMeter> speedMeter_;
+	std::unique_ptr<SwitchChip> brake_;
 	std::unique_ptr<TrigPad> trig_;
 	std::unique_ptr<SwitchChip> hits_;
 	std::unique_ptr<SwitchChip> notes_;
@@ -157,29 +175,16 @@ private:
 	std::unique_ptr<SwitchChip> poisson_;
 	std::unique_ptr<Knob> gust_;
 	std::unique_ptr<Knob> breeze_;
-	std::unique_ptr<ValueBox> mass_;
-	std::unique_ptr<ValueBox> top_;
-	std::unique_ptr<SwitchChip> track_;
-	std::unique_ptr<Knob> governor_;
-	std::unique_ptr<SwitchChip> triplet_;
-	std::unique_ptr<SwitchChip> brake_;
 	std::unique_ptr<Knob> doppler_;
 	std::unique_ptr<Knob> air_;
-	// THE EFFECTS ROW: each effect's shared setting, every spinner using it.
-	std::unique_ptr<Knob> cutoff_;
-	std::unique_ptr<Knob> reso_;
-	std::unique_ptr<Knob> balance_;
-	std::unique_ptr<ValueBox> slice_;
-	std::unique_ptr<Knob> spread_;
-	std::unique_ptr<Knob> floor_;
 	std::unique_ptr<ValueBox> seed_;
 	std::unique_ptr<ValueBox> rate_;
 	std::unique_ptr<FaderPill> hpWet_;
 	std::unique_ptr<SwitchChip> subThru_;
 	std::unique_ptr<Knob> mix_;
-	std::array<Group, fx::pinwheel::kSpinners> spinners_ {};
-	// THE NAME CHIPS, the knobs' children: declared after every knob, so they go first.
-	std::unique_ptr<SwitchChip> steps_;
+	std::array<EffectRow, fx::pinwheel::kEffects> effects_ {};
+	std::array<Group, fx::pinwheel::kRotors> rotors_ {};
+	// THE NAME CHIP, Mix's child: declared after every knob, so it goes first.
 	std::unique_ptr<SwitchChip> dub_;
 };
 

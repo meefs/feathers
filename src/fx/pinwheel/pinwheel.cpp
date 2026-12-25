@@ -23,8 +23,9 @@
 // THE PINWHEEL's RENDER: the rotors run AHEAD of the sound, in a ring — the mod road's tick computes the next tick's
 // samples of them (or the sound does, on a host that does not tick them), and the sound reads them back one by one. So
 // the curves the tick publishes are the curves that shaped the sound. Every sample the wind follower and the predator
-// listen, a gust is queued for the rotors' next sample, the spinners act in turn, the air breathes on each leading edge,
-// and the line bends it. See `pinwheel_types.h`.
+// listen, a gust is queued for the rotors' next sample, the five effects act in turn — Repeat, Crush, Filter, Gate, Pan —
+// each by the largest window of the rotors routed to it, the air breathes on each leading edge, and the line bends it.
+// See `pinwheel_types.h`.
 
 #include "fx/pinwheel/pinwheel.h"
 
@@ -91,31 +92,29 @@ LowBand svfStep(Svf& f, double x, double g, double k) {
 } // namespace
 
 //--------------------------------------------------------------------------------------------------//
-// WHAT A PETAL DOES.                                                                                //
+// THE EFFECTS.                                                                                       //
 //--------------------------------------------------------------------------------------------------//
 
-void FilterDoes::process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all,
-                         double sampleRate) noexcept {
-	// A RESONANT LOWPASS closing as the petal covers (the EFFECTS row's Cutoff and Reso), the sound blended into it: an open
-	// petal is the sound itself.
-	const double hz = std::min(shadeHzOf(shape, s.depth, all.filterCutoff), 0.45 * sampleRate);
+void FilterDoes::process(double& l, double& r, double shape, double depth, float cutoff, float reso, double sampleRate) noexcept {
+	// A RESONANT LOWPASS closing as the petal covers, the sound blended into it: an open petal is the sound itself.
+	const float d = static_cast<float>(depth);
+	const double hz = std::min(shadeHzOf(shape, d, cutoff), 0.45 * sampleRate);
 	const double g = std::tan(std::numbers::pi * hz / sampleRate);
-	const double k = shadeDampingOf(all.filterReso);
-	const double blend = shadeBlendOf(shape, s.depth);
+	const double k = shadeDampingOf(reso);
+	const double blend = shadeBlendOf(shape, d);
 	const LowBand a = svfStep(svf[0], l, g, k);
 	const LowBand b = svfStep(svf[1], r, g, k);
 	l += blend * (a.low - l);
 	r += blend * (b.low - r);
 }
 
-void PanDoes::process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all) noexcept {
+void PanDoes::process(double& l, double& r, double shape, double depth, float spread) noexcept {
 	// EACH PASS THROWS THE OTHER WAY: the side flips on every leading edge.
 	if (shape > 0.0 && !covering) {
 		dir = -dir;
 	}
 	covering = shape > 0.0;
-	const double p = dir * std::clamp(static_cast<double>(s.depth), 0.0, 1.0) * shape
-	                 * std::clamp(static_cast<double>(all.panSpread), 0.0, 1.0);
+	const double p = dir * std::clamp(depth, 0.0, 1.0) * shape * std::clamp(static_cast<double>(spread), 0.0, 1.0);
 	if (p == 0.0) {
 		return;
 	}
@@ -127,17 +126,17 @@ void PanDoes::process(double& l, double& r, double shape, const SpinnerSettings&
 	r = g.right * fr;
 }
 
-void CrushDoes::process(double& l, double& r, double shape, const SpinnerSettings& s, const Settings& all) noexcept {
-	const double a = std::clamp(static_cast<double>(s.depth), 0.0, 1.0) * shape;
+void CrushDoes::process(double& l, double& r, double shape, double depth, float balance) noexcept {
+	const double a = std::clamp(depth, 0.0, 1.0) * shape;
 	if (a <= 0.0) {
 		left = 0;
 		return;
 	}
 	if (--left <= 0) {
-		// THE EFFECTS ROW's BALANCE: how much of the amount is bits, how much rate.
-		left = crushHoldOf(a * crushRateShareOf(all.crushBalance));
+		// THE BALANCE: how much of the amount is bits, how much rate.
+		left = crushHoldOf(a * crushRateShareOf(balance));
 		// NO BIT REDUCTION ASKED (the balance all rate): the held value is the sound as it came, not on any grid.
-		const double bits = a * crushBitsShareOf(all.crushBalance);
+		const double bits = a * crushBitsShareOf(balance);
 		const double step = crushStepOf(bits);
 		heldL = bits > 0.0 ? step * std::round(l / step) : l;
 		heldR = bits > 0.0 ? step * std::round(r / step) : r;
@@ -156,10 +155,10 @@ void RepeatDoes::reset() noexcept {
 	slice = 1;
 	covering = false;
 	quiet = kRepeatLine;
+	lastRoll = 0.0;
 }
 
-void RepeatDoes::process(double& l, double& r, double shape, int sliceSamples, const SpinnerSettings& s,
-                         double sampleRate) noexcept {
+void RepeatDoes::process(double& l, double& r, double shape, int sliceSamples, double depth, double sampleRate) noexcept {
 	constexpr int mask = kRepeatLine - 1;
 	write = (write + 1) & mask;
 	lineL[static_cast<size_t>(write)] = static_cast<float>(l);
@@ -190,7 +189,7 @@ void RepeatDoes::process(double& l, double& r, double shape, int sliceSamples, c
 	}
 	++t;
 	lastRoll = repL;
-	const double mixIn = std::clamp(static_cast<double>(s.depth), 0.0, 1.0) * shape;
+	const double mixIn = std::clamp(depth, 0.0, 1.0) * shape;
 	l += mixIn * (repL - l);
 	r += mixIn * (repR - r);
 }
@@ -216,8 +215,7 @@ void Pinwheel::prepare(double sampleRate) noexcept {
 }
 
 void Pinwheel::reset() noexcept {
-	main_ = {};
-	free_ = {};
+	rotors_ = {};
 	beatsHead_ = 0.0;
 	beats_ = 0.0;
 	drive_ = 0.0;
@@ -236,16 +234,20 @@ void Pinwheel::reset() noexcept {
 	trigEdge_ = {};
 	lastStep_ = INT64_MIN;
 	clockRate_ = -1;
-	for (int k = 0; k < kSpinners; ++k) {
-		filter_[static_cast<size_t>(k)].reset();
-		pan_[static_cast<size_t>(k)].reset();
-		crush_[static_cast<size_t>(k)].reset();
-		repeat_[static_cast<size_t>(k)].reset();
-	}
+	repeat_.reset();
+	crush_.reset();
+	filter_.reset();
+	pan_.reset();
 	prevShape_ = {};
 	breath_ = {};
 	breathDecay_ = {};
 	airSvf_ = {};
+	for (auto& sc : scope_) {
+		sc.fill(0.0f);
+	}
+	scopePeak_ = {};
+	scopeHead_ = 0;
+	scopeLeft_ = 0;
 	lineL_.fill(0.0f);
 	lineR_.fill(0.0f);
 	lineAt_ = 0;
@@ -258,6 +260,9 @@ void Pinwheel::reset() noexcept {
 	seedLatched_ = -1;
 	lastTurn_ = 0.0;
 	lastShape_ = {};
+	lastAngle_ = {};
+	lastPassHz_ = {};
+	lastDrive_ = {};
 }
 
 void Pinwheel::setTransportClock(const device::TransportClock& clock) noexcept {
@@ -314,35 +319,36 @@ void Pinwheel::kick() noexcept {
 	pendingGust_ += gust * kGustKick * spread;
 }
 
-Pinwheel::RotorLaw Pinwheel::mainLaw() const noexcept {
-	return { massOf(target_.mass), dragOf(target_.drag), topHzOf(target_.topRate, secondsPerBeat(), target_.track, key_) };
+Pinwheel::RotorLaw Pinwheel::lawOf(int k) const noexcept {
+	const RotorSettings& r = target_.rotors[static_cast<size_t>(k)];
+	return { massOf(r.mass), dragOf(r.drag), topHzOf(r.topRate, secondsPerBeat(), r.track, key_) };
 }
 
-Pinwheel::RotorLaw Pinwheel::freeLaw(int k) const noexcept {
-	// A FREE ROTOR IS THE MAIN ONE SHIFTED (OWLTT's linked globals, 0.5 neutral).
-	const SpinnerSettings& sp = target_.spinners[static_cast<size_t>(k)];
-	const RotorLaw m = mainLaw();
-	return { std::clamp(m.mass * offsetScaleOf(sp.massOff), 1.0e-3, 64.0), dragOf(offsetDragOf(target_.drag, sp.dragOff)),
-	         std::min(m.topHz * offsetScaleOf(sp.topOff), kMaxTurnHz) };
-}
-
-void Pinwheel::stepRotor(RotorState& r, const RotorLaw& law, double drive, double kick) noexcept {
-	// ONE SAMPLE OF ONE ROTOR: the free law, the governor's pull and phase, the brake.
+void Pinwheel::stepRotor(RotorState& r, const RotorSettings& rs, const RotorLaw& law, double drive, double kick,
+                         const Coupling& couple) noexcept {
+	// ONE SAMPLE OF ONE ROTOR: its own law (the free law, its governor's pull and phase, Drive), the brake, and for a
+	// clutched rotor the clutch's pull toward Ratio x rotor 1.
 	const double dt = 1.0 / sampleRate_;
-	const double g = std::clamp(static_cast<double>(target_.governor), 0.0, 1.0);
+	const double g = std::clamp(static_cast<double>(rs.governor), 0.0, 1.0);
+	r.topHz = law.topHz;
+	// DRIVE: motored as a full wind would blow it, whatever the wind does (Brake, below, still wins).
+	if (rs.drive) {
+		drive = std::max(drive, kDriveWind);
+	}
+	double accel = 0.0;
 	if (target_.brake) {
-		r.s -= (kBrake + 2.0 * r.s) / law.mass * dt;
+		accel = -(kBrake + 2.0 * r.s) / law.mass;
 		r.target = -1.0;
 	}
 	else {
-		double accel = freeAccelOf(r.s, drive, law.c, law.mass);
+		accel = freeAccelOf(r.s, drive, law.c, law.mass);
 		if (g > 0.0) {
 			const double spb = secondsPerBeat();
 			const int rate = std::clamp(target_.rate, 0, static_cast<int>(device::kDivisionCount) - 1);
 			double div = device::kDivisionBeats[static_cast<size_t>(rate)];
-			if (target_.steps) {
-				r.rung = rungOf(freeSpeedOf(drive, law.c) * law.topHz, r.rung, law.topHz, spb, target_.triplet);
-				div = stepBeatsOf(r.rung, target_.triplet);
+			if (rs.steps) {
+				r.rung = rungOf(freeSpeedOf(drive, law.c) * law.topHz, r.rung, law.topHz, spb);
+				div = stepBeatsOf(r.rung);
 			}
 			const double turnHz = std::min(1.0 / (div * spb), kMaxTurnHz);
 			const double tau = governorTauOf(law.mass);
@@ -354,9 +360,17 @@ void Pinwheel::stepRotor(RotorState& r, const RotorLaw& law, double drive, doubl
 		else {
 			r.target = -1.0;
 		}
-		r.s += accel * dt + kick / law.mass;
 	}
-	r.s = std::clamp(r.s, 0.0, kMaxSpeed);
+	double step = accel * dt + kick / law.mass;
+	if (couple.clutch > 0.0) {
+		// THE CLUTCH: its own law fades as it engages, and the pull toward Ratio x rotor 1 takes over, a phase pull with it
+		// only as it nears 1.
+		const double c = couple.clutch;
+		const double err = wrapHalf(frac(couple.theta) - frac(r.theta));
+		const double want = (couple.turnHz + clutchPhaseWeightOf(c) * err / kClutchPhaseSeconds) / law.topHz;
+		step = (1.0 - c) * step + c * (want - r.s) / (kClutchTau * law.mass) * dt;
+	}
+	r.s = std::clamp(r.s + step, 0.0, kMaxSpeed);
 	r.turnHz = std::min(r.s * law.topHz, kMaxTurnHz);
 	r.theta += r.turnHz * dt;
 	r.theta -= kThetaCycle * std::floor(r.theta / kThetaCycle);
@@ -370,10 +384,16 @@ void Pinwheel::advance(int n) noexcept {
 	const int turbPeriod = std::max(1, static_cast<int>(std::lround(sampleRate_ / kTurbulenceHz)));
 	const double turbStep = stepFor(0.5 / kTurbulenceHz, sampleRate_);
 	const double bps = 1.0 / (secondsPerBeat() * sampleRate_);
-	const RotorLaw main = mainLaw();
-	std::array<RotorLaw, kSpinners> laws {};
-	for (int k = 0; k < kSpinners; ++k) {
-		laws[static_cast<size_t>(k)] = freeLaw(k);
+	std::array<RotorLaw, kRotors> laws {};
+	for (int k = 0; k < kRotors; ++k) {
+		laws[static_cast<size_t>(k)] = lawOf(k);
+		// EACH ROTOR's PETALS, Symmetry and all, once a call: the same per-petal values the picture draws.
+		const RotorSettings& rs = target_.rotors[static_cast<size_t>(k)];
+		const Symmetry sym = symmetryOf(rs.symZone, rs.sym[static_cast<size_t>(std::clamp(rs.symZone, 0, 3))]);
+		const double width = petalWidthOf(rs.width);
+		for (int j = 0; j < kPetalsMax; ++j) {
+			petals_[static_cast<size_t>(k)][static_cast<size_t>(j)] = petalOf(j, rs.petals, width, rs.edge, sym);
+		}
 	}
 	for (int i = 0; i < n && pending_ < kRing; ++i) {
 		// TURBULENCE: a seeded walk, a new place every 1 / kTurbulenceHz, eased toward.
@@ -386,33 +406,39 @@ void Pinwheel::advance(int n) noexcept {
 		drive_ = drive;
 		const double gust = target_.brake ? 0.0 : pendingGust_;
 		pendingGust_ = 0.0;
-		stepRotor(main_, main, drive, gust);
+		// ROTOR 1, the master, always free; rotors 2 and 3 free on their own, or geared to it.
+		stepRotor(rotors_[0], target_.rotors[0], laws[0], drive, gust, Coupling {});
 		Ahead& a = ring_[static_cast<size_t>((read_ + pending_) & (kRing - 1))];
-		for (int k = 0; k < kSpinners; ++k) {
-			const SpinnerSettings& sp = target_.spinners[static_cast<size_t>(k)];
+		for (int k = 0; k < kRotors; ++k) {
+			const RotorSettings& rs = target_.rotors[static_cast<size_t>(k)];
 			const auto ks = static_cast<size_t>(k);
-			const bool free = static_cast<Rotor>(sp.rotor) == Rotor::Free;
-			if (sp.on && free) {
-				stepRotor(free_[ks], laws[ks], drive, gust);
+			RotorState& r = rotors_[ks];
+			if (k > 0) {
+				const double ratio = ratioOf(rs.ratio);
+				const double clutch = std::clamp(static_cast<double>(rs.clutch), 0.0, 1.0);
+				if (clutch >= 1.0) {
+					// LOCKED: Ratio x rotor 1's turns, modulo 12 (every Ratio x 12 whole), so continuous and on its grid.
+					r.theta = ratio * rotors_[0].theta;
+					r.theta -= kThetaCycle * std::floor(r.theta / kThetaCycle);
+					r.turnHz = ratio * rotors_[0].turnHz;
+					r.topHz = laws[ks].topHz;
+					r.s = r.turnHz / std::max(1.0e-9, r.topHz);
+					r.target = -1.0;
+				}
+				else {
+					stepRotor(r, rs, laws[ks], drive, gust,
+					          Coupling { clutch, ratio * rotors_[0].theta, ratio * rotors_[0].turnHz });
+				}
 			}
-			if (!sp.on) {
-				a.shape[ks] = 0.0f;
-				a.passHz[ks] = 0.0f;
-				continue;
-			}
-			const double petals = static_cast<double>(std::clamp(sp.petals, kPetalsMin, kPetalsMax));
-			const double ratio = ratioOf(sp.ratio);
-			// A GEARED RING turns at Ratio x the main rotor's turns (kept modulo 12, so continuous); a Free one on its own.
-			const double phase = free ? frac(petals * free_[ks].theta) : frac(petals * ratio * main_.theta);
-			const double passHz = petals * (free ? free_[ks].turnHz : ratio * main_.turnHz);
-			const double width = petalWidthOf(sp.width);
-			a.shape[ks] = static_cast<float>(petalShapeOf(phase, width, sp.edge, passHz));
+			const int petals = std::clamp(rs.petals, kPetalsMin, kPetalsMax);
+			const double passHz = static_cast<double>(petals) * r.turnHz;
+			a.angle[ks] = static_cast<float>(frac(r.theta));
 			a.passHz[ks] = static_cast<float>(passHz);
-			a.phase[ks] = static_cast<float>(phase);
+			a.window[ks] = rs.on ? static_cast<float>(ringWindowOf(frac(r.theta), petals, petals_[ks], passHz)) : 0.0f;
 		}
-		a.spin = static_cast<float>(std::sin(kTwoPi * frac(main_.theta)));
-		a.speed = static_cast<float>(main_.s);
-		a.turn = static_cast<float>(frac(main_.theta));
+		a.spin = static_cast<float>(std::sin(kTwoPi * frac(rotors_[0].theta)));
+		a.speed = static_cast<float>(rotors_[0].s);
+		a.turn = static_cast<float>(frac(rotors_[0].theta));
 		beatsHead_ += bps;
 		++pending_;
 		++advanced_;
@@ -427,8 +453,8 @@ void Pinwheel::tick() noexcept {
 	for (int i = 0; i < device::kTickWindow; ++i) {
 		const Ahead& a = ring_[static_cast<size_t>((read_ + i) & (kRing - 1))];
 		const auto si = static_cast<size_t>(i);
-		for (int k = 0; k < kSpinners; ++k) {
-			window_[static_cast<size_t>(Out::Spinner1) + static_cast<size_t>(k)][si] = a.shape[static_cast<size_t>(k)];
+		for (int k = 0; k < kRotors; ++k) {
+			window_[static_cast<size_t>(Out::Rotor1) + static_cast<size_t>(k)][si] = a.window[static_cast<size_t>(k)];
 		}
 		window_[static_cast<size_t>(Out::Spin)][si] = a.spin;
 		window_[static_cast<size_t>(Out::Speed)][si] = std::clamp(a.speed, 0.0f, 1.0f);
@@ -452,10 +478,8 @@ bool Pinwheel::renderWindow(size_t o, float* window) const noexcept {
 }
 
 bool Pinwheel::holdsTail() const noexcept {
-	for (const RepeatDoes& r : repeat_) {
-		if (r.covering && r.holdsSound()) {
-			return true;
-		}
+	if (repeat_.covering && repeat_.holdsSound()) {
+		return true;
 	}
 	return env_ > 0.0 || lineQuiet_ < kLineSamples || quiet_ < quietLimit_;
 }
@@ -502,12 +526,30 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 
 	const double doppler = std::clamp(static_cast<double>(target_.doppler), 0.0, 1.0) * kDopplerSeconds * sampleRate_;
 	const double air = std::clamp(static_cast<double>(target_.air), 0.0, 1.0);
-	// THE REPEAT SLICE, on the grid (the EFFECTS row's), every spinner on Repeat.
-	const int slice = repeatSliceOf(target_.repeatSlice, spb, sampleRate_);
-	int spinnersOn = 0;
-	for (const SpinnerSettings& sp : target_.spinners) {
-		spinnersOn += sp.on ? 1 : 0;
+	int rotorsOn = 0;
+	for (const RotorSettings& r : target_.rotors) {
+		rotorsOn += r.on ? 1 : 0;
 	}
+	// EACH EFFECT's DEPTH, scaled by the overall Depth, and whether any rotor routed to it is on: if none, or at Depth 0,
+	// it is skipped, no work.
+	std::array<double, kEffects> depth {};
+	std::array<bool, kEffects> live {};
+	const double overall = std::clamp(static_cast<double>(target_.depth), 0.0, 1.0);
+	for (int e = 0; e < kEffects; ++e) {
+		const EffectSettings& x = target_.effects[static_cast<size_t>(e)];
+		depth[static_cast<size_t>(e)] = std::clamp(static_cast<double>(x.depth), 0.0, 1.0) * overall;
+		bool routed = false;
+		for (int k = 0; k < kRotors; ++k) {
+			routed = routed || (x.route[static_cast<size_t>(k)] && target_.rotors[static_cast<size_t>(k)].on);
+		}
+		live[static_cast<size_t>(e)] = routed && depth[static_cast<size_t>(e)] > 0.0;
+	}
+	const EffectSettings& rep = target_.effect(Effect::Repeat);
+	const EffectSettings& cr = target_.effect(Effect::Crush);
+	const EffectSettings& fl = target_.effect(Effect::Filter);
+	const EffectSettings& pn = target_.effect(Effect::Pan);
+	const int slice = repeatSliceOf(static_cast<int>(std::lround(rep.a)), spb, sampleRate_);
+	const int decimation = scopeDecimationOf(spb, sampleRate_);
 	const double nyquistHz = 0.45 * sampleRate_;
 	const bool hpOn = static_cast<double>(target_.hpWet) > fx::kWetHighpassLog2Min + 1.0e-6;
 	hp_.set(fx::highpassAt(hpOn, std::exp2(static_cast<double>(target_.hpWet)), sampleRate_, kHpNyquistFraction));
@@ -523,6 +565,22 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 		read_ = (read_ + 1) & (kRing - 1);
 		--pending_;
 		lastTurn_ = a.turn;
+		for (int k = 0; k < kRotors; ++k) {
+			const auto ks = static_cast<size_t>(k);
+			lastShape_[ks] = a.window[ks];
+			lastAngle_[ks] = a.angle[ks];
+			lastPassHz_[ks] = a.passHz[ks];
+			// THE SCOPE: the largest each window reached over its share of the bar.
+			scopePeak_[ks] = std::max(scopePeak_[ks], a.window[ks]);
+		}
+		if (++scopeLeft_ >= decimation) {
+			scopeLeft_ = 0;
+			for (int k = 0; k < kRotors; ++k) {
+				scope_[static_cast<size_t>(k)][scopeHead_] = scopePeak_[static_cast<size_t>(k)];
+				scopePeak_[static_cast<size_t>(k)] = 0.0f;
+			}
+			scopeHead_ = (scopeHead_ + 1) % kScopePoints;
+		}
 
 		float xl = left[f];
 		float xr = right[f];
@@ -578,52 +636,65 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			kick();
 		}
 
-		// THE SPINNERS, IN TURN, each on what the one before left.
+		// THE EFFECTS, IN ORDER — Repeat (the clean sound), Crush, Filter, Gate, Pan — each by the largest window of the
+		// rotors routed to it that are on.
 		double wl = xl;
 		double wr = xr;
-		const double own = ownLevelOf(env_);
-		double breath = 0.0;
-		for (int k = 0; k < kSpinners; ++k) {
-			const auto ks = static_cast<size_t>(k);
-			const SpinnerSettings& sp = target_.spinners[ks];
-			const double shape = a.shape[ks];
-			lastShape_[ks] = shape;
-			lastPhase_[ks] = a.phase[ks];
-			lastPassHz_[ks] = a.passHz[ks];
-			if (!sp.on) {
-				prevShape_[ks] = 0.0f;
+		for (int e = 0; e < kEffects; ++e) {
+			const auto es = static_cast<size_t>(e);
+			if (!live[es]) {
+				lastDrive_[es] = 0.0;
 				continue;
 			}
-			switch (static_cast<Does>(sp.does)) {
-			case Does::Gate: {
-				const double g = gateGainOf(shape, sp.depth, target_.gateFloor);
+			const EffectSettings& x = target_.effects[es];
+			double shape = 0.0;
+			for (int k = 0; k < kRotors; ++k) {
+				if (x.route[static_cast<size_t>(k)] && target_.rotors[static_cast<size_t>(k)].on) {
+					shape = std::max(shape, static_cast<double>(a.window[static_cast<size_t>(k)]));
+				}
+			}
+			lastDrive_[es] = shape;
+			++effectRuns_[es];
+			switch (static_cast<Effect>(e)) {
+			case Effect::Repeat: repeat_.process(wl, wr, shape, slice, depth[es], sampleRate_); break;
+			case Effect::Crush: crush_.process(wl, wr, shape, depth[es], cr.a); break;
+			case Effect::Filter: filter_.process(wl, wr, shape, depth[es], fl.a, fl.b, sampleRate_); break;
+			case Effect::Gate: {
+				const double g = 1.0 - depth[es] * shape;
 				wl *= g;
 				wr *= g;
 				break;
 			}
-			case Does::Filter: filter_[ks].process(wl, wr, shape, sp, target_, sampleRate_); break;
-			case Does::Pan: pan_[ks].process(wl, wr, shape, sp, target_); break;
-			case Does::Crush: crush_[ks].process(wl, wr, shape, sp, target_); break;
-			default: repeat_[ks].process(wl, wr, shape, slice, sp, sampleRate_); break;
+			default: pan_.process(wl, wr, shape, depth[es], pn.a); break;
 			}
-			// AIR: a breath on each leading edge, falling over its own pass's share.
-			if (shape > 0.0 && prevShape_[ks] == 0.0f) {
+		}
+
+		// AIR: a breath on each leading edge of every rotor that is on, falling over its own pass's share.
+		const double own = ownLevelOf(env_);
+		double breath = 0.0;
+		for (int k = 0; k < kRotors; ++k) {
+			const auto ks = static_cast<size_t>(k);
+			if (!target_.rotors[ks].on) {
+				prevShape_[ks] = 0.0f;
+				continue;
+			}
+			if (a.window[ks] > 0.0f && prevShape_[ks] == 0.0f) {
 				const double pass = a.passHz[ks] > 0.0f ? kAirShare / static_cast<double>(a.passHz[ks]) : kAirSeconds;
 				breath_[ks] = 1.0;
 				breathDecay_[ks] = std::exp(-1.0 / (std::min(kAirSeconds, pass) * sampleRate_));
 				++breaths_;
 			}
-			prevShape_[ks] = a.shape[ks];
+			prevShape_[ks] = a.window[ks];
 			breath += breath_[ks];
 			breath_[ks] *= breathDecay_[ks];
 			if (breath_[ks] < 1.0e-6) {
 				breath_[ks] = 0.0;
 			}
 		}
-		if (air > 0.0 && own > 0.0 && breath > 0.0 && spinnersOn > 0) {
+		if (air > 0.0 && own > 0.0 && breath > 0.0 && rotorsOn > 0) {
 			const double hz = std::min(kAirHz * (1.0 + kAirRise * std::min(static_cast<double>(a.speed), 2.0)), nyquistHz);
 			const LowBand bp = svfStep(airSvf_, nextNoise(), std::tan(std::numbers::pi * hz / sampleRate_), 0.7);
-			const double w = air * kAirGain * own * breath / static_cast<double>(spinnersOn) * bp.band;
+			const double w = air * kAirGain * own * breath / static_cast<double>(rotorsOn) * bp.band;
 			wl += w;
 			wr += w;
 		}
@@ -631,7 +702,7 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			airSvf_ = {};
 		}
 
-		// AROUND YOU: the line bends it on the main turn.
+		// AROUND YOU: the line bends it on rotor 1's turn.
 		constexpr int mask = kLineSamples - 1;
 		lineAt_ = (lineAt_ + 1) & mask;
 		lineL_[static_cast<size_t>(lineAt_)] = static_cast<float>(wl);
@@ -673,28 +744,26 @@ void Pinwheel::publish() noexcept {
 		return;
 	}
 	std::array<float, static_cast<size_t>(Reading::kCount)> v {};
-	const bool laddered = target_.steps && target_.governor > 0.0f;
-	v[static_cast<size_t>(Reading::Theta)] = static_cast<float>(main_.theta);
-	v[static_cast<size_t>(Reading::Speed)] = static_cast<float>(main_.s);
-	v[static_cast<size_t>(Reading::Target)] = static_cast<float>(main_.target);
 	v[static_cast<size_t>(Reading::Wind)] = static_cast<float>(drive_);
-	v[static_cast<size_t>(Reading::Rung)] = laddered ? static_cast<float>(main_.rung) : -1.0f;
-	v[static_cast<size_t>(Reading::TopHz)] = static_cast<float>(mainLaw().topHz);
-	v[static_cast<size_t>(Reading::TurnHz)] = static_cast<float>(main_.turnHz);
-	v[static_cast<size_t>(Reading::SecondsPerBeat)] = static_cast<float>(secondsPerBeat());
 	v[static_cast<size_t>(Reading::GustSeq)] = static_cast<float>(gusts_ % 65536u);
+	v[static_cast<size_t>(Reading::SecondsPerBeat)] = static_cast<float>(secondsPerBeat());
 	v[static_cast<size_t>(Reading::HaveTempo)] = clock_.haveTempo() ? 1.0f : 0.0f;
 	const Ahead& last = ring_[static_cast<size_t>((read_ - 1) & (kRing - 1))];
-	for (int k = 0; k < kSpinners; ++k) {
-		const SpinnerSettings& sp = target_.spinners[static_cast<size_t>(k)];
-		const bool free = static_cast<Rotor>(sp.rotor) == Rotor::Free;
-		const RotorState& r = free ? free_[static_cast<size_t>(k)] : main_;
-		const double turns = free ? r.theta : ratioOf(sp.ratio) * main_.theta;
-		v[spinnerReading(k, SpinnerReading::Angle)] = static_cast<float>(frac(turns));
-		v[spinnerReading(k, SpinnerReading::Shape)] = last.shape[static_cast<size_t>(k)];
-		v[spinnerReading(k, SpinnerReading::Speed)] = static_cast<float>(r.s);
-		v[spinnerReading(k, SpinnerReading::Rung)] = laddered ? static_cast<float>(r.rung) : -1.0f;
-		v[spinnerReading(k, SpinnerReading::TurnHz)] = static_cast<float>(free ? r.turnHz : ratioOf(sp.ratio) * main_.turnHz);
+	for (int k = 0; k < kRotors; ++k) {
+		const RotorSettings& rs = target_.rotors[static_cast<size_t>(k)];
+		const RotorState& r = rotors_[static_cast<size_t>(k)];
+		const bool own = k == 0 || rs.clutch < 1.0f; // a rotor whose own law is heard: a governor and a ladder of its own
+		v[rotorReading(k, RotorReading::Angle)] = last.angle[static_cast<size_t>(k)];
+		v[rotorReading(k, RotorReading::Shape)] = last.window[static_cast<size_t>(k)];
+		v[rotorReading(k, RotorReading::Speed)] = static_cast<float>(r.s);
+		v[rotorReading(k, RotorReading::Target)] = own ? static_cast<float>(r.target) : -1.0f;
+		v[rotorReading(k, RotorReading::Rung)] = own && rs.steps && rs.governor > 0.0f ? static_cast<float>(r.rung) : -1.0f;
+		v[rotorReading(k, RotorReading::TopHz)] = static_cast<float>(r.topHz);
+		v[rotorReading(k, RotorReading::TurnHz)] = static_cast<float>(r.turnHz);
+		// THE SCOPE, oldest first.
+		for (size_t i = 0; i < kScopePoints; ++i) {
+			v[scopeReading(k, i)] = scope_[static_cast<size_t>(k)][(scopeHead_ + i) % kScopePoints];
+		}
 	}
 	sink_.publish(sink_.context, v.data(), v.size());
 }
@@ -757,17 +826,40 @@ bool formatText(size_t control, double value, const device::TextView& view, char
 		const float v = view.reading(view.host, i);
 		return std::isfinite(v) ? v : otherwise;
 	};
-	switch (static_cast<Param>(control)) {
-	case Param::Top: {
-		// ON THE GRID, ITS STEP (with a tempo); PAST IT, OR WITH NO TEMPO, ITS HZ.
-		const double rate = topRateOf(static_cast<float>(value));
-		const bool tempo = reading(Reading::HaveTempo, 0.0f) >= 0.5f;
-		if (tempo && rate <= kTopGridMax) {
-			return say(kTopGridNames[static_cast<size_t>(std::lround(rate - kTopRateMin))]);
+	const auto field = [&](Param p, float otherwise) {
+		return view.field != nullptr ? view.field(view.host, static_cast<size_t>(p)) : otherwise;
+	};
+	// A ROTOR's TOP (the grid, then Hz) and DRAG (in time: how long it coasts from Top to a stop at its own Mass).
+	for (int k = 0; k < kRotors; ++k) {
+		if (static_cast<int>(control) == rotorParamIndex(k, RField::Top)) {
+			const double rate = topRateOf(static_cast<float>(value));
+			const bool tempo = reading(Reading::HaveTempo, 0.0f) >= 0.5f;
+			if (tempo && rate <= kTopGridMax) {
+				return say(kTopGridNames[static_cast<size_t>(std::lround(rate - kTopRateMin))]);
+			}
+			const double spb = std::max(1.0e-3, static_cast<double>(reading(Reading::SecondsPerBeat, static_cast<float>(kFallbackSecondsPerBeat))));
+			const double hz = std::exp2(rate) / spb;
+			std::snprintf(out, size, hz < 10.0 ? "%.2f Hz" : (hz < 100.0 ? "%.1f Hz" : "%.0f Hz"), hz);
+			return true;
 		}
-		const double spb = std::max(1.0e-3, static_cast<double>(reading(Reading::SecondsPerBeat, static_cast<float>(kFallbackSecondsPerBeat))));
-		const double hz = std::exp2(rate) / spb;
-		std::snprintf(out, size, hz < 10.0 ? "%.2f Hz" : (hz < 100.0 ? "%.1f Hz" : "%.0f Hz"), hz);
+		if (static_cast<int>(control) == rotorParamIndex(k, RField::Drag)) {
+			const auto mass = static_cast<Param>(rotorParamIndex(k, RField::Mass));
+			const double coast = coastSecondsOf(massOf(field(mass, static_cast<float>(kMassLog2Default))), dragOf(static_cast<float>(value)));
+			std::snprintf(out, size, coast < 10.0 ? "%.2fs" : "%.0fs", coast);
+			return true;
+		}
+	}
+	switch (static_cast<Param>(control)) {
+	case Param::FilterCutoff: {
+		std::snprintf(out, size, "%+.1f oct", kCutoffOctaves * 2.0 * (std::clamp(value, 0.0, 1.0) - 0.5));
+		return true;
+	}
+	case Param::GateDepth: {
+		// GATE IN dB: how far down a whole petal cuts at this Depth.
+		if (value >= 1.0) {
+			return say("-inf dB");
+		}
+		std::snprintf(out, size, "%.0f dB", 20.0 * std::log10(1.0 - std::max(0.0, value)));
 		return true;
 	}
 	case Param::HpWet: return value <= fx::kWetHighpassLog2Min + 1.0e-6 ? say("Off") : false;
@@ -844,7 +936,7 @@ const device::NoteOps kNoteOps {
 	.listensOnly = true,
 	.active = [](const void* storage) {
 		const Settings& t = asWheel(storage)->engine.target();
-		return t.feedNotes || t.track;
+		return t.feedNotes || t.rotors[0].track || t.rotors[1].track || t.rotors[2].track;
 	},
 };
 

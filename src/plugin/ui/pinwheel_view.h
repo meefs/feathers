@@ -40,13 +40,17 @@
 // stem, drawn from the engine's readings (`pinwheel::Reading`). It is square: it draws in the largest square its frame
 // holds, centred.
 //
-//          ╭───╮                 THE RINGS: one per spinner, spinner 1 innermost, each in its own colour (`kSpin1..3`),
-//       ╭─(  ◆  )─╮              its petals' outlines at its own rotor's turn and at its Width, each brighter while it
-//      (  ╭─────╮  )             acts; a ring that is off a faint dotted circle; a Free ring a small tick on its rim for
-//      ( (  ╰▲╯  ) )             its own speed (on the gauge's scale).
-//       ╰─(     )─╯              THE GAUGE, in the centre: the main rotor's speed as an arc (Top / 64 .. 1.25 Top, log),
-//          ╰───╯                 the needle its speed, Top a tick, the Governor's target a diamond, and with Steps the
+//          ╭───╮                 THE RINGS: one per rotor, rotor 1 innermost, each in its own colour (`kSpin1..3`), its
+//       ╭─(  ◆  )─╮              petals at its own turn, each at its own centre, width and Edge (`petalOf`, Symmetry:
+//      (  ╭─────╮  )             the very values that cut the sound). A petal is a stroke, not a fill: a band between
+//      ( (  ╰▲╯  ) )             two copies of its outline, as wide as its rotor is heavy at mid-side and tapering to
+//       ╰─(     )─╯              1 px at its tip and both base corners, brighter while it acts. A ring that is off is a
+//          ╰───╯                 faint dotted circle; a rotor with its own law heard carries a tick for its own speed.
+//                                THE GAUGE, in the centre: rotor 1's speed as an arc (Top / 64 .. 1.25 Top, log), the
+//                                needle its speed, Top a tick, the Governor's target a diamond, and with Steps the
 //                                ladder's rungs as ticks, the held one lit.
+//                                THE SCOPE, faint behind the petals: each rotor's window over the last bar (the readings'
+//                                peak-decimated history), in its colour; an off rotor draws none.
 //
 // Each ring is its Width's handle: a one-axis `ModHandle` at the ring's top, dragged radially (outward is wider), armed
 // it routes a source, right-clicked on a route it opens the sources menu — Bubbles' Size handle's pattern.
@@ -56,7 +60,7 @@ namespace feathers::ui {
 class PinwheelView final : public visage::Frame, public TooltipSource {
 public:
 	PinwheelView(const backplane::DeviceHost& host, DeviceInstanceId device,
-	             std::array<device::Modulatable*, fx::pinwheel::kSpinners> widths);
+	             std::array<device::Modulatable*, fx::pinwheel::kRotors> widths);
 
 	/// READ THE READINGS: true when what is drawn changed.
 	bool refresh();
@@ -71,17 +75,23 @@ public:
 	static constexpr float kGaugeOctaves = 6.0f; ///< from Top / 64
 	static constexpr float kGaugeStart = 2.35619449f; ///< 135 degrees: the arc runs clockwise from here
 	static constexpr float kGaugeSweep = 4.71238898f; ///< 270 degrees
+	/// THE STROKE: 1 px at its lightest; at mid-side kMaxStroke px for the heaviest Mass, by log Mass between.
+	static constexpr float kMinStroke = 1.0f;
+	static constexpr float kMaxStroke = 6.0f;
+	/// THE SCOPE: how faint, and the share of the flower's height its traces swing over.
+	static constexpr float kScopeAlpha = 0.22f;
+	static constexpr float kScopeSpan = 0.5f;
 
 	struct Ring {
 		bool on = false;
-		bool free = false;
+		bool own = false;   ///< its own law heard (rotor 1; rotors 2 and 3 below Clutch 100%): its own speed's tick
 		float angle = 0.0f; ///< 0..1 of a turn
 		float shape = 0.0f; ///< its petal window now
 		float speed = 0.0f; ///< its rotor's, in its Top's
 		int petals = 1;
-		double width = 0.5; ///< the share of a pass a petal covers (`petalWidthOf`)
-		float edge = 0.2f;  ///< its outline, round to lotus (`petalOutlineOf`)
-		double mass = 0.5;  ///< its rotor's Mass, seconds: the spin's, or a Free ring's own
+		double mass = 0.5; ///< its weight, seconds: its own Mass, or rotor 1's while clutched rigidly to it
+		std::array<fx::pinwheel::Petal, fx::pinwheel::kPetalsMax> petal {}; ///< each petal's centre, width, Edge
+		std::array<float, fx::pinwheel::kScopePoints> scope {};              ///< its window over the last bar, oldest first
 	};
 	struct Model {
 		bool live = false;
@@ -90,7 +100,7 @@ public:
 		int rung = -1;
 		float topHz = 8.0f;
 		float secondsPerBeat = 0.5f;
-		std::array<Ring, fx::pinwheel::kSpinners> rings {};
+		std::array<Ring, fx::pinwheel::kRotors> rings {};
 	};
 	[[nodiscard]] const Model& modelForTest() const { return model_; }
 
@@ -108,30 +118,38 @@ public:
 	/// A SPEED (in Top's) ON THE GAUGE's SCALE, 0..1 of its sweep; 0 for the left end and below.
 	[[nodiscard]] static double gaugeU(double speed);
 	[[nodiscard]] static float gaugeAngle(double speed);
-	/// PETAL j OF RING k's CENTRE ANGLE, radians (0 at the right, clockwise on screen), from its rotor's turn.
+	/// PETAL j OF RING k's CENTRE ANGLE, radians (0 at the right, clockwise on screen): its rotor's turn plus its own
+	/// centre (`petalOf`, Symmetry's Phase), a quarter turn back so the first petal's even place is at the top.
 	[[nodiscard]] float petalAngle(int ring, int petal) const;
 	/// HOW BRIGHT RING k's PETALS ARE DRAWN, 0..1: dim at rest, full while acting.
 	[[nodiscard]] float ringBrightness(int ring) const;
-	/// HOW SOLIDLY RING k's PETALS ARE FILLED, 0..kMaxFill: by its rotor's Mass, log across Mass's range.
-	[[nodiscard]] float ringFill(int ring) const;
-	static constexpr float kMaxFill = 0.6f;
-	/// RING k's PETAL OUTLINE at x across a petal (-1 .. 1, 0 its centre line): the radius it is drawn at — the inner
-	/// edge plus `petalOutlineOf(1 - |x|)` of the band, the very curve that cuts the sound.
-	[[nodiscard]] float outlineRadius(int ring, float x) const;
+	/// RING k's PETAL j's OUTLINE at x across it (-1 .. 1, 0 its centre line): the radius it is drawn at — the inner
+	/// edge plus `petalOutlineOf(1 - |x|)` at the petal's own Edge, the very curve that cuts the sound.
+	[[nodiscard]] float outlineRadius(int ring, int petal, float x) const;
+	/// THE STROKE's WIDTH, px, at x across a petal of ring k: kMinStroke at the tip (0) and both base corners (+-1),
+	/// `strokeOf` the ring's Mass at mid-side (+-1/2), sin(pi |x|) between.
+	[[nodiscard]] float strokeWidthAt(int ring, float x) const;
+	/// RING k's FULL STROKE (mid-side), px: kMinStroke at the lightest Mass, kMaxStroke at the heaviest, by log Mass.
+	[[nodiscard]] float strokeOf(int ring) const;
 	static constexpr int kOutlineSteps = 16;
+	/// WHETHER RING k's SCOPE IS DRAWN (its rotor on), and its point i, in the view's coordinates: left to right
+	/// across the flower, oldest first, high while a petal acts.
+	[[nodiscard]] bool scopeDrawn(int ring) const;
+	[[nodiscard]] visage::Point scopePoint(int ring, size_t i) const;
 	[[nodiscard]] double rungSpeed(int r) const;
 	[[nodiscard]] bool laddered() const { return model_.live && model_.rung >= 0; }
 	[[nodiscard]] static uint32_t ringColour(int ring);
 
 private:
 	[[nodiscard]] float fieldOf(fx::pinwheel::Param p) const;
+	void drawScope(visage::Canvas& canvas) const;
 	void drawRing(visage::Canvas& canvas, int ring) const;
 	void drawGauge(visage::Canvas& canvas) const;
 
 	const backplane::DeviceHost& host_;
 	DeviceInstanceId device_;
-	std::array<device::Modulatable*, fx::pinwheel::kSpinners> widths_ {};
-	std::array<ModHandle, fx::pinwheel::kSpinners> mods_ {};
+	std::array<device::Modulatable*, fx::pinwheel::kRotors> widths_ {};
+	std::array<ModHandle, fx::pinwheel::kRotors> mods_ {};
 	Model model_ {};
 	bool reducedMotion_ = false;
 	int dragging_ = -1;

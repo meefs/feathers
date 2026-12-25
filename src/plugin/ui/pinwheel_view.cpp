@@ -44,15 +44,15 @@ constexpr float kRingGap = 3.0f;
 } // namespace
 
 uint32_t PinwheelView::ringColour(int ring) {
-	constexpr std::array<uint32_t, pw::kSpinners> kHues { tokens::kSpin1, tokens::kSpin2, tokens::kSpin3 };
-	return kHues[static_cast<size_t>(std::clamp(ring, 0, pw::kSpinners - 1))];
+	constexpr std::array<uint32_t, pw::kRotors> kHues { tokens::kSpin1, tokens::kSpin2, tokens::kSpin3 };
+	return kHues[static_cast<size_t>(std::clamp(ring, 0, pw::kRotors - 1))];
 }
 
 PinwheelView::PinwheelView(const backplane::DeviceHost& host, DeviceInstanceId device,
-                           std::array<device::Modulatable*, pw::kSpinners> widths)
+                           std::array<device::Modulatable*, pw::kRotors> widths)
     : host_(host), device_(device), widths_(widths) {
 	// EACH RING's HANDLE IS A ONE-AXIS `ModHandle` along y, at the ring's top: up (outward) is wider.
-	for (int k = 0; k < pw::kSpinners; ++k) {
+	for (int k = 0; k < pw::kRotors; ++k) {
 		mods_[static_cast<size_t>(k)] = ModHandle(
 		    { ModHandleAxis { widths_[static_cast<size_t>(k)], false, [this, k](double v) { return centre().y - handleRadius(k, v); } } });
 	}
@@ -156,7 +156,7 @@ float PinwheelView::gaugeRadius() const {
 
 float PinwheelView::ringInner(int ring) const {
 	const float g = gaugeRadius() + kRingGap;
-	const float band = (radius() - g) / static_cast<float>(pw::kSpinners);
+	const float band = (radius() - g) / static_cast<float>(pw::kRotors);
 	return g + band * static_cast<float>(ring);
 }
 
@@ -180,8 +180,8 @@ visage::Point PinwheelView::handleCentre(int ring) const {
 }
 
 int PinwheelView::handleAt(visage::Point p) const {
-	std::array<visage::Point, pw::kSpinners> centres {};
-	for (int k = 0; k < pw::kSpinners; ++k) {
+	std::array<visage::Point, pw::kRotors> centres {};
+	for (int k = 0; k < pw::kRotors; ++k) {
 		centres[static_cast<size_t>(k)] = handleCentre(k);
 	}
 	const size_t i = ModHandle::nearest(centres, p, kHandleRadius);
@@ -201,23 +201,27 @@ float PinwheelView::gaugeAngle(double speed) {
 float PinwheelView::petalAngle(int ring, int petal) const {
 	const Ring& r = model_.rings[static_cast<size_t>(ring)];
 	const float turn = reducedMotion_ ? 0.0f : r.angle;
-	return kTwoPi * (turn + static_cast<float>(petal) / static_cast<float>(std::max(1, r.petals))) - 0.5f * kTwoPi * 0.5f;
+	const int j = std::clamp(petal, 0, pw::kPetalsMax - 1);
+	return kTwoPi * (turn + static_cast<float>(r.petal[static_cast<size_t>(j)].centre)) - 0.25f * kTwoPi;
 }
 
-float PinwheelView::ringFill(int ring) const {
+float PinwheelView::strokeOf(int ring) const {
 	const Ring& r = model_.rings[static_cast<size_t>(ring)];
-	if (!r.on) {
-		return 0.0f;
-	}
 	const double u = (std::log2(std::max(1.0e-6, r.mass)) - pw::kMassLog2Min) / (pw::kMassLog2Max - pw::kMassLog2Min);
-	return kMaxFill * static_cast<float>(std::clamp(u, 0.0, 1.0));
+	return kMinStroke + (kMaxStroke - kMinStroke) * static_cast<float>(std::clamp(u, 0.0, 1.0));
 }
 
-float PinwheelView::outlineRadius(int ring, float x) const {
+float PinwheelView::strokeWidthAt(int ring, float x) const {
+	const float a = std::fabs(std::clamp(x, -1.0f, 1.0f));
+	return kMinStroke + (strokeOf(ring) - kMinStroke) * std::sin(0.5f * kTwoPi * a);
+}
+
+float PinwheelView::outlineRadius(int ring, int petal, float x) const {
 	const Ring& r = model_.rings[static_cast<size_t>(ring)];
 	const float a = ringInner(ring);
 	const double u = 1.0 - std::fabs(std::clamp(static_cast<double>(x), -1.0, 1.0));
-	return a + static_cast<float>(pw::petalOutlineOf(u, r.edge)) * (ringOuter(ring) - a);
+	const float edge = r.petal[static_cast<size_t>(std::clamp(petal, 0, pw::kPetalsMax - 1))].edge;
+	return a + static_cast<float>(pw::petalOutlineOf(u, edge)) * (ringOuter(ring) - a);
 }
 
 float PinwheelView::ringBrightness(int ring) const {
@@ -225,12 +229,23 @@ float PinwheelView::ringBrightness(int ring) const {
 	return r.on ? 0.35f + 0.65f * std::clamp(r.shape, 0.0f, 1.0f) : 0.0f;
 }
 
+bool PinwheelView::scopeDrawn(int ring) const {
+	return model_.live && model_.rings[static_cast<size_t>(ring)].on;
+}
+
+visage::Point PinwheelView::scopePoint(int ring, size_t i) const {
+	const visage::Point c = centre();
+	const float r = radius();
+	const float x = c.x - r + 2.0f * r * static_cast<float>(i) / static_cast<float>(pw::kScopePoints - 1);
+	const float v = model_.rings[static_cast<size_t>(ring)].scope[std::min(i, pw::kScopePoints - 1)];
+	return { x, c.y + kScopeSpan * r * (0.5f - std::clamp(v, 0.0f, 1.0f)) };
+}
+
 double PinwheelView::rungSpeed(int r) const {
 	if (!laddered() || r < 0 || r >= static_cast<int>(pw::kStepBeats.size())) {
 		return -1.0;
 	}
-	const bool triplet = fieldOf(pw::Param::Triplet) >= 0.5f;
-	const double hz = 1.0 / (pw::stepBeatsOf(r, triplet) * static_cast<double>(model_.secondsPerBeat));
+	const double hz = 1.0 / (pw::stepBeatsOf(r) * static_cast<double>(model_.secondsPerBeat));
 	if (hz > static_cast<double>(model_.topHz) * (1.0 + 1.0e-6)) {
 		return -1.0;
 	}
@@ -253,17 +268,27 @@ void PinwheelView::refreshWatch() {
 bool PinwheelView::refresh() {
 	refreshWatch();
 	const Model was = model_;
-	// THE RINGS' SETTINGS come from the device's fields (on, rotor, petals, width) whatever the engine says.
-	for (int k = 0; k < pw::kSpinners; ++k) {
+	// THE RINGS' SETTINGS come from the device's fields whatever the engine says: on, petals, each petal by Symmetry.
+	const auto own = [&](int k) {
+		return k == 0 || fieldOf(pw::rotorParam(k, pw::RField::Clutch)) < 1.0f;
+	};
+	for (int k = 0; k < pw::kRotors; ++k) {
 		Ring& r = model_.rings[static_cast<size_t>(k)];
-		r.on = fieldOf(pw::spinnerParam(k, pw::Field::On)) >= 0.5f;
-		r.free = static_cast<int>(std::lround(fieldOf(pw::spinnerParam(k, pw::Field::Rotor)))) == static_cast<int>(pw::Rotor::Free);
-		r.petals = std::clamp(static_cast<int>(std::lround(fieldOf(pw::spinnerParam(k, pw::Field::Petals)))), pw::kPetalsMin, pw::kPetalsMax);
-		r.width = pw::petalWidthOf(fieldOf(pw::spinnerParam(k, pw::Field::Width)));
-		r.edge = fieldOf(pw::spinnerParam(k, pw::Field::Edge));
-		// ITS ROTOR's MASS: the spin's, or a Free ring's own (the spin's shifted by its offset).
-		const double spin = pw::massOf(fieldOf(pw::Param::Mass));
-		r.mass = r.free ? spin * pw::offsetScaleOf(fieldOf(pw::spinnerParam(k, pw::Field::MassOff))) : spin;
+		const auto f = [&](pw::RField x) { return fieldOf(pw::rotorParam(k, x)); };
+		r.on = f(pw::RField::On) >= 0.5f;
+		r.own = own(k);
+		r.petals = std::clamp(static_cast<int>(std::lround(f(pw::RField::Petals))), pw::kPetalsMin, pw::kPetalsMax);
+		const int zone = std::clamp(static_cast<int>(std::lround(f(pw::RField::SymZone))), 0, static_cast<int>(pw::SymZone::kCount) - 1);
+		const pw::RField coord[] = { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymTwist };
+		const pw::Symmetry sym = pw::symmetryOf(zone, f(coord[zone]));
+		const double width = pw::petalWidthOf(f(pw::RField::Width));
+		const float edge = f(pw::RField::Edge);
+		for (int j = 0; j < pw::kPetalsMax; ++j) {
+			r.petal[static_cast<size_t>(j)] = pw::petalOf(j, r.petals, width, edge, sym);
+		}
+		// ITS WEIGHT: its own Mass, or rotor 1's while it is clutched rigidly to it.
+		const int by = r.own ? k : 0;
+		r.mass = pw::massOf(fieldOf(pw::rotorParam(by, pw::RField::Mass)));
 	}
 	const size_t count = host_.readingCountAt(device_);
 	if (count < static_cast<size_t>(pw::Reading::kCount)) {
@@ -275,16 +300,19 @@ bool PinwheelView::refresh() {
 			return std::isfinite(v) ? v : 0.0f;
 		};
 		model_.live = true;
-		model_.speed = std::clamp(reading(static_cast<size_t>(pw::Reading::Speed)), 0.0f, static_cast<float>(pw::kMaxSpeed));
-		model_.target = std::clamp(reading(static_cast<size_t>(pw::Reading::Target)), -1.0f, 64.0f);
-		model_.rung = static_cast<int>(std::lround(std::clamp(reading(static_cast<size_t>(pw::Reading::Rung)), -1.0f, 5.0f)));
-		model_.topHz = std::max(1.0e-3f, reading(static_cast<size_t>(pw::Reading::TopHz)));
+		model_.speed = std::clamp(reading(pw::rotorReading(0, pw::RotorReading::Speed)), 0.0f, static_cast<float>(pw::kMaxSpeed));
+		model_.target = std::clamp(reading(pw::rotorReading(0, pw::RotorReading::Target)), -1.0f, 64.0f);
+		model_.rung = static_cast<int>(std::lround(std::clamp(reading(pw::rotorReading(0, pw::RotorReading::Rung)), -1.0f, 5.0f)));
+		model_.topHz = std::max(1.0e-3f, reading(pw::rotorReading(0, pw::RotorReading::TopHz)));
 		model_.secondsPerBeat = std::max(1.0e-3f, reading(static_cast<size_t>(pw::Reading::SecondsPerBeat)));
-		for (int k = 0; k < pw::kSpinners; ++k) {
+		for (int k = 0; k < pw::kRotors; ++k) {
 			Ring& r = model_.rings[static_cast<size_t>(k)];
-			r.angle = std::clamp(reading(pw::spinnerReading(k, pw::SpinnerReading::Angle)), 0.0f, 1.0f);
-			r.shape = std::clamp(reading(pw::spinnerReading(k, pw::SpinnerReading::Shape)), 0.0f, 1.0f);
-			r.speed = std::clamp(reading(pw::spinnerReading(k, pw::SpinnerReading::Speed)), 0.0f, static_cast<float>(pw::kMaxSpeed));
+			r.angle = std::clamp(reading(pw::rotorReading(k, pw::RotorReading::Angle)), 0.0f, 1.0f);
+			r.shape = std::clamp(reading(pw::rotorReading(k, pw::RotorReading::Shape)), 0.0f, 1.0f);
+			r.speed = std::clamp(reading(pw::rotorReading(k, pw::RotorReading::Speed)), 0.0f, static_cast<float>(pw::kMaxSpeed));
+			for (size_t i = 0; i < pw::kScopePoints; ++i) {
+				r.scope[i] = std::clamp(reading(pw::scopeReading(k, i)), 0.0f, 1.0f);
+			}
 		}
 	}
 	const auto same = [](const Model& a, const Model& b) {
@@ -295,9 +323,14 @@ bool PinwheelView::refresh() {
 		for (size_t k = 0; k < a.rings.size(); ++k) {
 			const Ring& x = a.rings[k];
 			const Ring& y = b.rings[k];
-			if (x.on != y.on || x.free != y.free || x.angle != y.angle || x.shape != y.shape || x.speed != y.speed
-			    || x.petals != y.petals || x.width != y.width || x.edge != y.edge || x.mass != y.mass) {
+			if (x.on != y.on || x.own != y.own || x.angle != y.angle || x.shape != y.shape || x.speed != y.speed
+			    || x.petals != y.petals || x.mass != y.mass || x.scope != y.scope) {
 				return false;
+			}
+			for (size_t j = 0; j < x.petal.size(); ++j) {
+				if (x.petal[j].centre != y.petal[j].centre || x.petal[j].width != y.petal[j].width || x.petal[j].edge != y.petal[j].edge) {
+					return false;
+				}
 			}
 		}
 		return true;
@@ -313,13 +346,14 @@ void PinwheelView::offeredControls(std::vector<Offered>& out) const {
 
 const char* PinwheelView::tooltipAt(visage::Point local) const {
 	switch (handleAt(local)) {
-	case 0: return "Spinner 1's Width: how much of each petal's share it covers — drag its ring's handle outward for wider";
-	case 1: return "Spinner 2's Width: how much of each petal's share it covers — drag its ring's handle outward for wider";
-	case 2: return "Spinner 3's Width: how much of each petal's share it covers — drag its ring's handle outward for wider";
+	case 0: return "Rotor 1's Width: how much of each petal's share it covers — drag its ring's handle outward for wider";
+	case 1: return "Rotor 2's Width: how much of each petal's share it covers — drag its ring's handle outward for wider";
+	case 2: return "Rotor 3's Width: how much of each petal's share it covers — drag its ring's handle outward for wider";
 	default:
-		return "The pinwheel: a ring of petals per spinner, each turning at its own rotor's speed and brighter while it acts. "
-		       "The centre is the main rotor's speed against Top, with the Governor's target and the Steps ladder. Drag a "
-		       "ring's handle for its Width";
+		return "The pinwheel: a ring of petals per rotor, each turning at its rotor's speed, drawn heavier the heavier "
+		       "the rotor and brighter while it acts; behind them, faint, each rotor's window over the last bar. The "
+		       "centre is rotor 1's speed against Top, with the Governor's target and the Steps ladder. Drag a ring's "
+		       "handle for its Width";
 	}
 }
 
@@ -345,36 +379,62 @@ void PinwheelView::drawRing(visage::Canvas& canvas, int k) const {
 		}
 		return;
 	}
-	// THE PETALS: each drawn by its outline (`outlineRadius`, the curve that cuts the sound) across its share of the
-	// ring at Width, filled the more solidly the heavier its rotor, and outlined brighter while it acts.
-	const float half = 0.5f * static_cast<float>(r.width) * kTwoPi / static_cast<float>(r.petals);
-	const float fill = ringFill(k);
+	// THE PETALS: each a stroke along its outline (`outlineRadius`, the curve that cuts the sound) across its own share of
+	// the ring at its own width — a band between two copies of the outline offset either side by half the stroke, the
+	// stroke as heavy as its rotor at mid-side and 1 px at the tip and both corners — brighter while it acts.
 	const auto at = [&](float rad, float ang) { return visage::Point { c.x + rad * std::cos(ang), c.y + rad * std::sin(ang) }; };
+	canvas.setColor(withAlpha(hue, ringBrightness(k)));
+	constexpr size_t kPts = 2 * kOutlineSteps + 1;
 	for (int j = 0; j < r.petals; ++j) {
 		const float t = petalAngle(k, j);
-		std::array<visage::Point, 2 * kOutlineSteps + 1> pts {};
-		for (int i = 0; i <= 2 * kOutlineSteps; ++i) {
+		const float half = 0.5f * static_cast<float>(r.petal[static_cast<size_t>(j)].width) * kTwoPi / static_cast<float>(r.petals);
+		std::array<visage::Point, kPts> pts {};
+		std::array<float, kPts> xs {};
+		for (size_t i = 0; i < kPts; ++i) {
 			const float x = -1.0f + static_cast<float>(i) / static_cast<float>(kOutlineSteps);
-			pts[static_cast<size_t>(i)] = at(outlineRadius(k, x), t + x * half);
+			xs[i] = x;
+			pts[i] = at(outlineRadius(k, j, x), t + x * half);
 		}
-		if (fill > 0.0f) {
-			canvas.setColor(withAlpha(hue, fill));
-			const visage::Point base = at(a, t);
-			for (size_t i = 0; i + 1 < pts.size(); ++i) {
-				canvas.triangle(base.x, base.y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y);
-			}
+		std::array<visage::Point, kPts> in {};
+		std::array<visage::Point, kPts> out {};
+		for (size_t i = 0; i < kPts; ++i) {
+			const visage::Point p = pts[i == 0 ? 0 : i - 1];
+			const visage::Point q = pts[i + 1 < kPts ? i + 1 : kPts - 1];
+			float nx = -(q.y - p.y);
+			float ny = q.x - p.x;
+			const float len = std::max(1.0e-4f, std::hypot(nx, ny));
+			const float w = 0.5f * strokeWidthAt(k, xs[i]);
+			nx *= w / len;
+			ny *= w / len;
+			in[i] = { pts[i].x - nx, pts[i].y - ny };
+			out[i] = { pts[i].x + nx, pts[i].y + ny };
 		}
-		canvas.setColor(withAlpha(hue, ringBrightness(k)));
-		for (size_t i = 0; i + 1 < pts.size(); ++i) {
-			canvas.segment(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, 1.2f, true);
+		for (size_t i = 0; i + 1 < kPts; ++i) {
+			canvas.triangle(in[i].x, in[i].y, out[i].x, out[i].y, out[i + 1].x, out[i + 1].y);
+			canvas.triangle(in[i].x, in[i].y, out[i + 1].x, out[i + 1].y, in[i + 1].x, in[i + 1].y);
 		}
 	}
-	// A FREE RING's OWN SPEED: a tick on its rim, on the gauge's scale.
-	if (r.free) {
+	// A ROTOR WITH ITS OWN LAW HEARD: a tick on its rim for its own speed, on the gauge's scale (rotor 1's is the needle).
+	if (r.own && k > 0) {
 		const float ang = gaugeAngle(r.speed);
 		canvas.setColor(withAlpha(hue, 0.9f));
 		canvas.segment(c.x + (b - 3.0f) * std::cos(ang), c.y + (b - 3.0f) * std::sin(ang), c.x + (b + 3.0f) * std::cos(ang),
 		               c.y + (b + 3.0f) * std::sin(ang), 1.5f, true);
+	}
+}
+
+void PinwheelView::drawScope(visage::Canvas& canvas) const {
+	// FAINT, BEHIND THE PETALS: each rotor that is on, its window over the last bar in its colour.
+	for (int k = 0; k < pw::kRotors; ++k) {
+		if (!scopeDrawn(k)) {
+			continue;
+		}
+		canvas.setColor(withAlpha(ringColour(k), kScopeAlpha));
+		for (size_t i = 0; i + 1 < pw::kScopePoints; ++i) {
+			const visage::Point p = scopePoint(k, i);
+			const visage::Point q = scopePoint(k, i + 1);
+			canvas.segment(p.x, p.y, q.x, q.y, 1.0f, true);
+		}
 	}
 }
 
@@ -435,12 +495,13 @@ void PinwheelView::draw(visage::Canvas& canvas) {
 	if (width() <= 0.0f || height() <= 0.0f) {
 		return;
 	}
-	for (int k = 0; k < pw::kSpinners; ++k) {
+	drawScope(canvas);
+	for (int k = 0; k < pw::kRotors; ++k) {
 		drawRing(canvas, k);
 	}
 	drawGauge(canvas);
 	// THE HANDLES, last: modulation under and over each, as every plot handle draws it.
-	for (int k = 0; k < pw::kSpinners; ++k) {
+	for (int k = 0; k < pw::kRotors; ++k) {
 		const visage::Point at = handleCentre(k);
 		ModHandle& mod = mods_[static_cast<size_t>(k)];
 		mod.drawUnder(canvas, at.x, at.y, kHandleRadius);

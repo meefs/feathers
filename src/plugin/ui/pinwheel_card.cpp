@@ -22,6 +22,7 @@
 
 #include "plugin/ui/pinwheel_card.h"
 
+#include "device/modulatable.h"
 #include "plugin/ui/name_chip.h"
 #include "plugin/ui/theme.h"
 
@@ -33,6 +34,17 @@ namespace feathers::ui {
 
 namespace pw = fx::pinwheel;
 
+namespace {
+
+float fieldOf(const backplane::DeviceHost& host, DeviceInstanceId id, pw::Param p) {
+	return host.fieldAt(id, static_cast<size_t>(p));
+}
+float rotorField(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor, pw::RField f) {
+	return fieldOf(host, id, pw::rotorParam(rotor, f));
+}
+
+} // namespace
+
 bool pinwheelGustFires(const backplane::DeviceHost& host, DeviceInstanceId id, uint32_t& fires) {
 	if (host.readingCountAt(id) < static_cast<size_t>(pw::Reading::kCount)) {
 		return false;
@@ -42,73 +54,125 @@ bool pinwheelGustFires(const backplane::DeviceHost& host, DeviceInstanceId id, u
 	return true;
 }
 
-bool pinwheelStepsHeard(const backplane::DeviceHost& host, DeviceInstanceId id) {
-	return host.fieldAt(id, static_cast<size_t>(pw::Param::Governor)) > 0.0f;
+bool pinwheelRotorOn(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor) {
+	return rotorField(host, id, rotor, pw::RField::On) >= 0.5f;
 }
 
-bool pinwheelClockHeard(const backplane::DeviceHost& host, DeviceInstanceId id) {
-	const bool feed = host.fieldAt(id, static_cast<size_t>(pw::Param::FeedClock)) >= 0.5f;
-	const bool governed = host.fieldAt(id, static_cast<size_t>(pw::Param::Governor)) > 0.0f
-	                      && host.fieldAt(id, static_cast<size_t>(pw::Param::Steps)) < 0.5f;
-	return feed || governed;
-}
-
-bool pinwheelSpinnerOn(const backplane::DeviceHost& host, DeviceInstanceId id, int spinner) {
-	return host.fieldAt(id, static_cast<size_t>(pw::spinnerParam(spinner, pw::Field::On))) >= 0.5f;
-}
-
-bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id, pw::Does does) {
-	for (int k = 0; k < pw::kSpinners; ++k) {
-		if (pinwheelSpinnerOn(host, id, k)
-		    && std::lround(host.fieldAt(id, static_cast<size_t>(pw::spinnerParam(k, pw::Field::Does)))) == static_cast<long>(does)) {
+bool pinwheelLawHeard(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor) {
+	if (rotor > 0) {
+		return pinwheelRotorOn(host, id, rotor) && rotorField(host, id, rotor, pw::RField::Clutch) < 1.0f;
+	}
+	if (pinwheelRotorOn(host, id, 0) || fieldOf(host, id, pw::Param::Doppler) > 0.0f) {
+		return true;
+	}
+	for (int k = 1; k < pw::kRotors; ++k) {
+		if (pinwheelRotorOn(host, id, k) && rotorField(host, id, k, pw::RField::Clutch) > 0.0f) {
 			return true;
 		}
 	}
 	return false;
 }
 
-std::array<device::Modulatable*, pw::kSpinners> pinwheelWidths(const std::function<DeviceControl&(pw::Param)>& control) {
-	std::array<device::Modulatable*, pw::kSpinners> out {};
-	for (int k = 0; k < pw::kSpinners; ++k) {
-		out[static_cast<size_t>(k)] = &control(pw::spinnerParam(k, pw::Field::Width));
+bool pinwheelRatioHeard(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor) {
+	return rotor > 0 && pinwheelRotorOn(host, id, rotor) && rotorField(host, id, rotor, pw::RField::Clutch) > 0.0f;
+}
+
+bool pinwheelStepsHeard(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor) {
+	return pinwheelLawHeard(host, id, rotor) && rotorField(host, id, rotor, pw::RField::Governor) > 0.0f;
+}
+
+bool pinwheelClockHeard(const backplane::DeviceHost& host, DeviceInstanceId id) {
+	if (fieldOf(host, id, pw::Param::FeedClock) >= 0.5f) {
+		return true;
+	}
+	for (int k = 0; k < pw::kRotors; ++k) {
+		if (pinwheelStepsHeard(host, id, k) && rotorField(host, id, k, pw::RField::Steps) < 0.5f) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id, pw::Effect effect) {
+	for (int k = 0; k < pw::kRotors; ++k) {
+		if (pinwheelRotorOn(host, id, k) && fieldOf(host, id, pw::effectRoute(effect, k)) >= 0.5f) {
+			return true;
+		}
+	}
+	return false;
+}
+
+std::array<device::Modulatable*, pw::kRotors> pinwheelWidths(const std::function<DeviceControl&(pw::Param)>& control) {
+	std::array<device::Modulatable*, pw::kRotors> out {};
+	for (int k = 0; k < pw::kRotors; ++k) {
+		out[static_cast<size_t>(k)] = &control(pw::rotorParam(k, pw::RField::Width));
 	}
 	return out;
+}
+
+std::unique_ptr<ModeValueCell> pinwheelSymCell(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor,
+                                               const std::function<DeviceControl&(pw::Param)>& control, float faceDiameter) {
+	std::vector<ZoneSelect::ZoneName> zones;
+	for (const char* name : pw::kSymZoneNames) {
+		zones.push_back({ name, {}, name });
+	}
+	const backplane::DeviceHost* h = &host;
+	auto cell = std::make_unique<ModeValueCell>(control(pw::rotorParam(rotor, pw::RField::SymZone)), "Symmetry", std::move(zones),
+	                                            [h, id](size_t param) {
+		                                            const device::ParamDesc& d = pw::kParamDescs[param];
+		                                            return d.gateControl < 0
+		                                                   || device::relevantFor(d, h->fieldAt(id, static_cast<size_t>(d.gateControl)));
+	                                            });
+	for (const pw::RField f : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymTwist }) {
+		const pw::Param p = pw::rotorParam(rotor, f);
+		auto box = std::make_unique<ValueBox>(control(p), "");
+		box->setCompact(true);
+		box->setAccelerated(true);
+		cell->addFollower(static_cast<size_t>(p), std::move(box));
+	}
+	cell->setFaceDiameter(faceDiameter);
+	(void)cell->refresh();
+	return cell;
 }
 
 PinwheelCard::PinwheelCard(backplane::DeviceHost& host, WidgetRegistry&, DeviceInstanceId id, Notifier* notifier)
     : host_(host), device_(id), notifier_(notifier) {
 	controls_.resize(static_cast<size_t>(pw::Param::kCount));
-	view_ = std::make_unique<PinwheelView>(host_, device_, pinwheelWidths([this](pw::Param p) -> DeviceControl& { return control(p); }));
-	top_ = std::make_unique<ValueBox>(control(pw::Param::Top), "Top");
+	const auto ctl = [this](pw::Param p) -> DeviceControl& { return control(p); };
+	const auto r1 = [](pw::RField f) { return pw::rotorParam(0, f); };
+	view_ = std::make_unique<PinwheelView>(host_, device_, pinwheelWidths(ctl));
+	top_ = std::make_unique<ValueBox>(control(r1(pw::RField::Top)), "Top");
 	{
 		// TOP READS ON THE GRID (1/1 .. 1/32), THEN IN HZ: the device's own text.
-		const DeviceControl* adapter = &control(pw::Param::Top);
+		const DeviceControl* adapter = &control(r1(pw::RField::Top));
 		top_->setReadoutFormatter([adapter](double at) { return adapter->textAt(at); });
 	}
+	drive_ = std::make_unique<SwitchChip>(control(r1(pw::RField::Drive)), "Drive");
 	trig_ = std::make_unique<TrigPad>(control(pw::Param::Trig),
 	                                  [&host, id](uint32_t& fires) { return pinwheelGustFires(host, id, fires); });
 	hits_ = std::make_unique<SwitchChip>(control(pw::Param::FeedHits), "Hits");
 	notes_ = std::make_unique<SwitchChip>(control(pw::Param::FeedNotes), "Notes");
-	does_ = std::make_unique<ValueBox>(control(pw::spinnerParam(0, pw::Field::Does)), "Does");
+	brake_ = std::make_unique<SwitchChip>(control(pw::Param::Brake), "BRAKE");
 	const auto knob = [&](pw::Param p, const char* caption) {
 		auto k = std::make_unique<Knob>(control(p), caption, notifier_);
 		k->setFaceDiameter(kKnobDiameter);
 		return k;
 	};
 	wind_ = knob(pw::Param::Wind, "Wind");
-	governor_ = knob(pw::Param::Governor, "");
-	depth_ = knob(pw::spinnerParam(0, pw::Field::Depth), "");
+	depth_ = knob(pw::Param::Depth, "Depth");
+	governor_ = knob(r1(pw::RField::Governor), "");
 	mix_ = knob(pw::Param::Mix, "");
-	petals_ = std::make_unique<ValueBox>(control(pw::spinnerParam(0, pw::Field::Petals)), "Petals");
-	ratio_ = std::make_unique<ValueBox>(control(pw::spinnerParam(0, pw::Field::Ratio)), "Ratio");
-	edge_ = std::make_unique<FaderPill>(control(pw::spinnerParam(0, pw::Field::Edge)), "Edge");
-	// THE NAMES THAT ARE SWITCHES (`NameChip`): Governor or Steps, spinner 1 on, Mix or Dub.
-	steps_ = NameChip::attach(*governor_, control(pw::Param::Steps), "Governor");
-	on_ = NameChip::attach(*depth_, control(pw::spinnerParam(0, pw::Field::On)), "1");
+	on_ = std::make_unique<SwitchChip>(control(r1(pw::RField::On)), "1");
+	petals_ = std::make_unique<ValueBox>(control(r1(pw::RField::Petals)), "Petals");
+	sym_ = pinwheelSymCell(host_, device_, 0, ctl, kKnobDiameter);
+	edge_ = std::make_unique<FaderPill>(control(r1(pw::RField::Edge)), "Edge");
+	// THE NAMES THAT ARE SWITCHES (`NameChip`): Governor or Steps, Mix or Dub.
+	steps_ = NameChip::attach(*governor_, control(r1(pw::RField::Steps)), "Governor");
 	dub_ = NameChip::attach(*mix_, control(pw::Param::Dub), "Mix");
-	for (visage::Frame* f : std::initializer_list<visage::Frame*> { view_.get(), top_.get(), trig_.get(), hits_.get(), notes_.get(),
-	                                                                does_.get(), wind_.get(), governor_.get(), depth_.get(),
-	                                                                mix_.get(), petals_.get(), ratio_.get(), edge_.get() }) {
+	for (visage::Frame* f : std::initializer_list<visage::Frame*> { view_.get(), top_.get(), drive_.get(), trig_.get(), hits_.get(),
+	                                                                notes_.get(), brake_.get(), wind_.get(), depth_.get(),
+	                                                                governor_.get(), mix_.get(), on_.get(), petals_.get(),
+	                                                                sym_.get(), edge_.get() }) {
 		addChild(f);
 	}
 
@@ -145,7 +209,7 @@ bool PinwheelCard::headEnabled() const {
 void PinwheelCard::setModulation(ModState* mod, EditHistory* history) {
 	mod_ = mod;
 	history_ = history;
-	for (Knob* k : { wind_.get(), governor_.get(), depth_.get(), mix_.get() }) {
+	for (Knob* k : { wind_.get(), depth_.get(), governor_.get(), mix_.get() }) {
 		k->setModulation(mod, history);
 	}
 	for (size_t i = 0; i < static_cast<size_t>(pw::Param::kCount); ++i) {
@@ -168,84 +232,91 @@ float PinwheelCard::laneExtent(float cross) const {
 void PinwheelCard::resized() { layOut(); }
 void PinwheelCard::foldedChanged() { layOut(); }
 
-int PinwheelCard::stateKey() const {
-	// SPINNER 1's ROTOR decides whether its Ratio is shown.
-	return static_cast<int>(std::lround(host_.fieldAt(device_, static_cast<size_t>(pw::spinnerParam(0, pw::Field::Rotor)))));
-}
-
 void PinwheelCard::layOut() {
 	const bool open = !folded();
-	laidOutKey_ = stateKey();
 	const float left = bodyLeft() + kPad;
 	const float width = std::max(0.0f, bodyWidth() - 2.0f * kPad);
 	const float top = kSlotHeadHeight + 4.0f;
 
-	// THE BOTTOM ROWS FIRST (from the body's foot up): spinner 1's Edge, its boxes, then the knobs. The square takes the
-	// rest, as wide as its column of controls leaves the body (the card is narrower than it is tall, so width decides).
+	// THE BOTTOM ROWS FIRST (from the body's foot up): rotor 1's Edge, its On, Petals and Symmetry, then the knobs. The
+	// square takes the rest, as wide as its column leaves the body (the card is narrower than it is tall: width decides).
 	const float bottom = ownFrame().body.bottom() - kPad;
 	const float edgeY = bottom - kPillHeight;
-	const float boxesY = edgeY - kRowGap - ValueBox::kHeight;
-	const float knobsY = boxesY - kRowGap - kCellHeight;
+	const float symY = edgeY - kRowGap - kCellHeight;
+	const float knobsY = symY - kRowGap - kCellHeight;
 	const float side = std::max(0.0f, std::min(width - kColumnWidth - kRowGap, knobsY - kRowGap - top));
 	view_->setBounds(left, top, side, side);
 
-	// THE COLUMN BESIDE IT.
+	// THE COLUMN BESIDE IT: Top, Drive (where it fits), the Trig, Hits, Notes and the Brake.
 	const float colX = left + width - kColumnWidth;
+	const float column = ValueBox::kHeight + TrigPad::kDiameter + 3.0f * SwitchChip::kHeight + 4.0f * kColumnGap;
+	const bool driveFits = column + SwitchChip::kHeight + kColumnGap <= side;
 	float y = top;
 	top_->setBounds(colX, y, kColumnWidth, ValueBox::kHeight);
-	y += ValueBox::kHeight + kStackGap;
+	y += ValueBox::kHeight + kColumnGap;
+	if (driveFits) {
+		drive_->setBounds(colX + 2.0f, y, kColumnWidth - 4.0f, SwitchChip::kHeight);
+		y += SwitchChip::kHeight + kColumnGap;
+	}
 	trig_->setBounds(colX + 0.5f * (kColumnWidth - TrigPad::kDiameter), y, TrigPad::kDiameter, TrigPad::kDiameter);
-	y += TrigPad::kDiameter + kStackGap;
+	y += TrigPad::kDiameter + kColumnGap;
 	hits_->setBounds(colX + 2.0f, y, kColumnWidth - 4.0f, SwitchChip::kHeight);
-	y += SwitchChip::kHeight + kStackGap;
+	y += SwitchChip::kHeight + kColumnGap;
 	notes_->setBounds(colX + 2.0f, y, kColumnWidth - 4.0f, SwitchChip::kHeight);
+	// THE BRAKE AT THE COLUMN's FOOT, level with the square's.
+	brake_->setBounds(colX, top + side - SwitchChip::kHeight, kColumnWidth, SwitchChip::kHeight);
 
 	const float cell = width / static_cast<float>(kCells);
-	Knob* row[kCells] = { wind_.get(), governor_.get(), depth_.get(), mix_.get() };
+	Knob* row[kCells] = { wind_.get(), depth_.get(), governor_.get(), mix_.get() };
 	for (size_t i = 0; i < kCells; ++i) {
 		row[i]->setBounds(left + cell * static_cast<float>(i), knobsY, cell, kCellHeight);
 	}
 	NameChip::place(*governor_, *steps_);
-	NameChip::place(*depth_, *on_);
 	NameChip::place(*mix_, *dub_);
 
-	// SPINNER 1's ROW: Does, Petals, Ratio (Geared only); and its Edge, a pill as wide as the body.
-	const float third = (width - 2.0f * kStackGap) / 3.0f;
-	does_->setBounds(left, boxesY, third, ValueBox::kHeight);
-	petals_->setBounds(left + third + kStackGap, boxesY, third, ValueBox::kHeight);
-	ratio_->setBounds(left + 2.0f * (third + kStackGap), boxesY, third, ValueBox::kHeight);
+	// ROTOR 1's ROW: its On chip, its Petals, its Symmetry (the mode cell, the rest of the width); and its Edge, a pill.
+	const float chipW = 22.0f;
+	on_->setBounds(left, symY + 0.5f * (kCellHeight - SwitchChip::kHeight), chipW, SwitchChip::kHeight);
+	const float petalsX = left + chipW + kStackGap;
+	const float petalsW = 46.0f;
+	petals_->setBounds(petalsX, symY + 0.5f * (kCellHeight - ValueBox::kHeight), petalsW, ValueBox::kHeight);
+	const float symX = petalsX + petalsW + kStackGap;
+	sym_->setBounds(symX, symY, left + width - symX, kCellHeight);
 	edge_->setBounds(left, edgeY, width, kPillHeight);
-	const bool geared = laidOutKey_ == static_cast<int>(pw::Rotor::Geared);
 	for (visage::Frame* f : std::initializer_list<visage::Frame*> { view_.get(), top_.get(), trig_.get(), hits_.get(), notes_.get(),
-	                                                                does_.get(), wind_.get(), governor_.get(), depth_.get(),
-	                                                                mix_.get(), petals_.get(), edge_.get() }) {
+	                                                                brake_.get(), wind_.get(), depth_.get(), governor_.get(),
+	                                                                mix_.get(), on_.get(), petals_.get(), sym_.get(), edge_.get() }) {
 		f->setVisible(open);
 	}
-	ratio_->setVisible(open && geared); // the Ratio's gate: Geared
+	drive_->setVisible(open && driveFits);
+	(void)sym_->refresh();
 	refreshGreys();
 }
 
 void PinwheelCard::refreshGreys() {
-	// STEPS IS HEARD ONLY WITH THE GOVERNOR UP; SPINNER 1's CONTROLS ONLY WHILE IT IS ON (its "1" chip wakes them).
-	steps_->setEnabled(pinwheelStepsHeard(host_, device_));
-	const bool on = pinwheelSpinnerOn(host_, device_, 0);
-	depth_->setActive(on);
-	does_->setEnabled(on);
+	// ROTOR 1's PETALS WHILE IT IS ON (its "1" chip); ITS LAW WHILE ANYTHING HEARS IT; STEPS WITH ITS GOVERNOR UP.
+	const bool on = pinwheelRotorOn(host_, device_, 0);
+	const bool law = pinwheelLawHeard(host_, device_, 0);
 	petals_->setEnabled(on);
-	ratio_->setEnabled(on);
+	sym_->setEnabled(on);
 	edge_->setActive(on);
+	edge_->setReadout(control(pw::rotorParam(0, pw::RField::Edge)).text());
+	top_->setEnabled(law);
+	drive_->setEnabled(law);
+	governor_->setActive(law);
+	steps_->setEnabled(pinwheelStepsHeard(host_, device_, 0));
 }
 
 bool PinwheelCard::updateContent() {
 	bool changed = false;
-	if (stateKey() != laidOutKey_) {
-		layOut();
+	const bool stepsWas = steps_->enabled();
+	const bool onWas = petals_->enabled();
+	const bool lawWas = governor_->active();
+	refreshGreys();
+	if (steps_->enabled() != stepsWas || petals_->enabled() != onWas || governor_->active() != lawWas) {
 		changed = true;
 	}
-	const bool stepsWas = steps_->enabled();
-	const bool onWas = depth_->active();
-	refreshGreys();
-	if (steps_->enabled() != stepsWas || depth_->active() != onWas) {
+	if (sym_->refresh()) {
 		changed = true;
 	}
 	if (trig_->poll()) {
@@ -269,10 +340,9 @@ void PinwheelCard::drawContent(visage::Canvas& canvas) {
 	if (folded()) {
 		return;
 	}
-	// SPINNER 1's CONTROLS IN ITS COLOUR: a frame round each.
-	canvas.setColor(withAlpha(PinwheelView::ringColour(0), depth_->active() ? 0.85f : 0.35f));
-	for (const visage::Frame* f : std::initializer_list<const visage::Frame*> { does_.get(), depth_.get(), petals_.get(), ratio_.get(),
-	                                                                            edge_.get() }) {
+	// ROTOR 1's CONTROLS IN ITS COLOUR: a frame round each.
+	canvas.setColor(withAlpha(PinwheelView::ringColour(0), petals_->enabled() ? 0.85f : 0.35f));
+	for (const visage::Frame* f : std::initializer_list<const visage::Frame*> { on_.get(), petals_.get(), sym_.get(), edge_.get() }) {
 		if (f->isVisible()) {
 			canvas.roundedRectangleBorder(f->x() - 1.0f, f->y() - 1.0f, f->width() + 2.0f, f->height() + 2.0f, 3.0f, 1.0f);
 		}
@@ -281,39 +351,34 @@ void PinwheelCard::drawContent(visage::Canvas& canvas) {
 
 visage::Frame* PinwheelCard::widgetForTest(pw::Param p) const {
 	switch (p) {
-	case pw::Param::Top: return top_.get();
 	case pw::Param::Trig: return trig_.get();
 	case pw::Param::FeedHits: return hits_.get();
 	case pw::Param::FeedNotes: return notes_.get();
+	case pw::Param::Brake: return brake_.get();
 	case pw::Param::Wind: return wind_.get();
-	case pw::Param::Governor: return governor_.get();
-	case pw::Param::Steps: return steps_.get();
+	case pw::Param::Depth: return depth_.get();
 	case pw::Param::Mix: return mix_.get();
 	case pw::Param::Dub: return dub_.get();
 	default: break;
 	}
-	for (int k = 0; k < pw::kSpinners; ++k) {
-		if (p == pw::spinnerParam(k, pw::Field::Width)) {
+	for (int k = 0; k < pw::kRotors; ++k) {
+		if (p == pw::rotorParam(k, pw::RField::Width)) {
 			return view_.get();
 		}
 	}
-	if (p == pw::spinnerParam(0, pw::Field::Does)) {
-		return does_.get();
-	}
-	if (p == pw::spinnerParam(0, pw::Field::Depth)) {
-		return depth_.get();
-	}
-	if (p == pw::spinnerParam(0, pw::Field::On)) {
-		return on_.get();
-	}
-	if (p == pw::spinnerParam(0, pw::Field::Petals)) {
-		return petals_.get();
-	}
-	if (p == pw::spinnerParam(0, pw::Field::Ratio)) {
-		return ratio_.get();
-	}
-	if (p == pw::spinnerParam(0, pw::Field::Edge)) {
-		return edge_.get();
+	const auto is = [&](pw::RField f) { return p == pw::rotorParam(0, f); };
+	if (is(pw::RField::Top)) return top_.get();
+	if (is(pw::RField::Drive)) return drive_.get();
+	if (is(pw::RField::Governor)) return governor_.get();
+	if (is(pw::RField::Steps)) return steps_.get();
+	if (is(pw::RField::On)) return on_.get();
+	if (is(pw::RField::Petals)) return petals_.get();
+	if (is(pw::RField::Edge)) return edge_.get();
+	if (is(pw::RField::SymZone)) return sym_.get();
+	for (const pw::RField f : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymTwist }) {
+		if (is(f)) {
+			return sym_->boxFor(static_cast<size_t>(p));
+		}
 	}
 	return nullptr;
 }

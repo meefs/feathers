@@ -29,6 +29,7 @@
 #include "plugin/ui/fader_pill.h"
 #include "plugin/ui/fx_card.h"
 #include "plugin/ui/knob.h"
+#include "plugin/ui/mode_value_cell.h"
 #include "plugin/ui/pinwheel_view.h"
 #include "plugin/ui/switch_chip.h"
 #include "plugin/ui/trig_pad.h"
@@ -40,28 +41,26 @@
 #include <memory>
 #include <vector>
 
-// PINWHEEL'S CARD — the square flower is the hero, a column of the main controls beside it (the mock approved
+// PINWHEEL'S CARD — the square flower is the hero, a column of the main controls beside it (round 3, approved
 // 2026-12-25 after `docs/design/device-ui.md`).
 //
-//   ┌──────────────┐ [ Top ]          the main rotor's fastest turn
-//   │   the flower │  (◉)             the Trig, a gust on demand
-//   │   (square)   │ [Hits ]          what gusts it
-//   │              │ [Notes]
-//   └──────────────┘
-//   (◦)WIND (◦)Governor·Steps (◦)1·Depth (◦)Mix·Dub     spinner 1's Depth, its On chip the "1"
-//   [Gate ▾] [Petals] [Ratio]                             spinner 1's Does, Petals, Ratio (Geared only)
-//   Edge ▭▭▭▭▭▭▭▭▭▭▭▭▭▭▭                                  spinner 1's Edge
-//   [1] [2] [3] [Spin] [Speed]                             the outputs' foot, each spinner's in its colour
+//   ┌──────────────┐ [ Top ]          rotor 1's fastest turn
+//   │   the flower │ [Drive]          rotor 1 motored to its Top (where the column fits it)
+//   │   (square)   │  (◉)             the Trig, a gust on demand
+//   │              │ [Hits ]          what gusts it
+//   └──────────────┘ [Notes]
+//                    [BRAKE]          the master Brake
+//   (◦)Wind (◦)Depth (◦)Governor·Steps (◦)Mix·Dub   the overall Depth; rotor 1's Governor, its Steps the name chip
+//   [1] [Petals] [Symmetry ▾ coord]                  rotor 1's On, Petals and Symmetry (the house mode cell)
+//   Edge ▭▭▭▭▭▭▭▭▭▭▭▭▭▭▭                              rotor 1's Edge
+//   [1] [2] [3] [Spin] [Speed]                        the outputs' foot, each rotor's in its colour
 //
 // THE CARD IS NARROWER THAN IT IS TALL, so the square's side is the body's width less the column; the rows below take
-// the height it leaves (spinner 1's Does sits with its Petals and Ratio, not in the column, for that reason).
-//
-// Spinner 1's controls are framed in its colour (`tokens::kSpin1`) and greyed while it is off. Spinners 2 and 3 are the
+// the height it leaves. Rotor 1's controls are framed in its colour (`tokens::kSpin1`). Rotors 2 and 3 are the
 // window's, but their Widths are still their rings' handles here.
 //
-// WHAT REACHES WHAT: Top, Does, Petals and Ratio — value boxes; Hits, Notes — switch chips; Trig — the pad; Edge — an
-// amount-only fader pill; Steps, Dub and spinner 1's On — the name chips of Governor, Mix and Depth; every spinner's
-// Width — its ring's handle on the picture; the rest knobs; Enabled — the square in the head, drawn by `FxCard`.
+// GREYED, each because a control on this face wakes it: rotor 1's petal controls while it is off (its "1" chip); its
+// law (Top, Drive, Governor) while nothing hears it (`pinwheelLawHeard`); Steps with the Governor at 0.
 
 namespace feathers::ui {
 
@@ -84,12 +83,13 @@ public:
 	const backplane::DeviceHost* deviceHost() const override { return &host_; }
 	DeviceInstanceId device() const override { return device_; }
 
-	static constexpr float kPad = 10.0f;
-	static constexpr float kRowGap = 8.0f;
-	static constexpr float kStackGap = 6.0f;
+	static constexpr float kPad = 8.0f;
+	static constexpr float kRowGap = 6.0f;
+	static constexpr float kStackGap = 4.0f;
+	static constexpr float kColumnGap = 3.0f; ///< the column's: six controls in the square's height
 	static constexpr float kKnobDiameter = 30.0f;
 	static constexpr float kCellHeight = Knob::columnHeight(kKnobDiameter);
-	static constexpr float kColumnWidth = 46.0f;
+	static constexpr float kColumnWidth = 44.0f;
 	static constexpr float kPillHeight = 18.0f;
 	static constexpr size_t kCells = 4;
 
@@ -97,56 +97,66 @@ public:
 	[[nodiscard]] static constexpr float foldedHeight() { return kSlotHeadHeight; }
 
 	//-- test seams ---------------------------------------------------------------------------------//
-	/// THE WIDGET A CONTROL IS ON (every spinner's Width: the picture).
+	/// THE WIDGET A CONTROL IS ON (every rotor's Width: the picture; the Symmetry coordinates: their boxes in the cell).
 	[[nodiscard]] visage::Frame* widgetForTest(fx::pinwheel::Param p) const;
 	[[nodiscard]] PinwheelView* viewForTest() const { return view_.get(); }
+	[[nodiscard]] ModeValueCell* symForTest() const { return sym_.get(); }
 
 private:
 	device::Modulatable* enableModulatable() override;
 	[[nodiscard]] DeviceControl& control(fx::pinwheel::Param p) const;
 	void layOut();
 	void refreshGreys();
-	[[nodiscard]] int stateKey() const;
 
 	backplane::DeviceHost& host_;
 	DeviceInstanceId device_ = kNoInstance;
 	Notifier* notifier_ = nullptr;
-	int laidOutKey_ = -1;
 
 	mutable std::vector<std::unique_ptr<DeviceControl>> controls_;
 	std::unique_ptr<PinwheelView> view_;
 	std::unique_ptr<ValueBox> top_;
+	std::unique_ptr<SwitchChip> drive_;
 	std::unique_ptr<TrigPad> trig_;
 	std::unique_ptr<SwitchChip> hits_;
 	std::unique_ptr<SwitchChip> notes_;
-	std::unique_ptr<ValueBox> does_;
+	std::unique_ptr<SwitchChip> brake_;
 	std::unique_ptr<Knob> wind_;
-	std::unique_ptr<Knob> governor_;
 	std::unique_ptr<Knob> depth_;
+	std::unique_ptr<Knob> governor_;
 	std::unique_ptr<Knob> mix_;
+	std::unique_ptr<SwitchChip> on_;
 	std::unique_ptr<ValueBox> petals_;
-	std::unique_ptr<ValueBox> ratio_;
+	std::unique_ptr<ModeValueCell> sym_;
 	std::unique_ptr<FaderPill> edge_;
 	// THE NAME CHIPS, the knobs' children: declared after the knobs, so they go first.
 	std::unique_ptr<SwitchChip> steps_;
-	std::unique_ptr<SwitchChip> on_;
 	std::unique_ptr<SwitchChip> dub_;
 	ModState* mod_ = nullptr;
 	EditHistory* history_ = nullptr;
 };
 
+//-- what is heard, shared by the card and the window (the honesty rule, read from the engine) ----------------------//
 /// THE TRIG PAD's FIRE COUNT for a Pinwheel: every gust the engine counts (`pinwheel::Reading::GustSeq`).
 [[nodiscard]] bool pinwheelGustFires(const backplane::DeviceHost& host, DeviceInstanceId id, uint32_t& fires);
-/// WHETHER STEPS IS HEARD: only with the Governor up (the knob on the same face wakes it).
-[[nodiscard]] bool pinwheelStepsHeard(const backplane::DeviceHost& host, DeviceInstanceId id);
-/// WHETHER THE CLOCK BOX IS HEARD: while the Clock feed gusts, or the Governor holds the rotors to its one rate.
+/// WHETHER ROTOR k IS ON.
+[[nodiscard]] bool pinwheelRotorOn(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor);
+/// WHETHER ROTOR k's OWN LAW IS HEARD (its Mass, Drag, Top, Track, Drive, Governor): rotor 2 or 3 while it is on and its
+/// Clutch below 100%; rotor 1 while it is on, or Doppler follows it, or a rotor that is on is clutched to it at all.
+[[nodiscard]] bool pinwheelLawHeard(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor);
+/// WHETHER ROTOR k's RATIO IS HEARD: rotor 2 or 3, on, its Clutch above 0.
+[[nodiscard]] bool pinwheelRatioHeard(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor);
+/// WHETHER ROTOR k's STEPS IS HEARD: its law heard and its Governor up.
+[[nodiscard]] bool pinwheelStepsHeard(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor);
+/// WHETHER THE CLOCK BOX IS HEARD: while the Clock feed gusts, or some rotor's Governor holds it to the one Clock rate.
 [[nodiscard]] bool pinwheelClockHeard(const backplane::DeviceHost& host, DeviceInstanceId id);
-/// WHETHER AN EFFECT's SHARED SETTING IS HEARD: some spinner that is on uses it (the spinners' Does wake it).
-[[nodiscard]] bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id, fx::pinwheel::Does does);
-/// WHETHER SPINNER k IS ON (its controls greyed while it is not: its On chip on the same face wakes them).
-[[nodiscard]] bool pinwheelSpinnerOn(const backplane::DeviceHost& host, DeviceInstanceId id, int spinner);
+/// WHETHER AN EFFECT's KNOBS ARE HEARD: some rotor routed to it is on (its chips and the On chips wake them).
+[[nodiscard]] bool pinwheelEffectHeard(const backplane::DeviceHost& host, DeviceInstanceId id, fx::pinwheel::Effect effect);
 /// THE THREE RINGS' WIDTH CONTROLS, for the picture's handles.
-[[nodiscard]] std::array<device::Modulatable*, fx::pinwheel::kSpinners>
+[[nodiscard]] std::array<device::Modulatable*, fx::pinwheel::kRotors>
 pinwheelWidths(const std::function<DeviceControl&(fx::pinwheel::Param)>& control);
+/// ROTOR k's SYMMETRY: the house mode cell over its zone, a box per zone's coordinate.
+[[nodiscard]] std::unique_ptr<ModeValueCell> pinwheelSymCell(const backplane::DeviceHost& host, DeviceInstanceId id, int rotor,
+                                                             const std::function<DeviceControl&(fx::pinwheel::Param)>& control,
+                                                             float faceDiameter);
 
 } // namespace feathers::ui
