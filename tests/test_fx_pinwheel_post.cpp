@@ -21,6 +21,7 @@
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
+#include "device/tick_window.h"
 
 #include "fx/busutil/busutil_types.h"
 #include "fx/pinwheel/pinwheel.h"
@@ -32,6 +33,7 @@
 #include "rack/rack_state.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -347,66 +349,89 @@ float coreReading(const Held& h, size_t n) {
 
 } // namespace
 
-TEST_CASE("Pinwheel's six outputs reach its own Post-FX lane as its core sources: a route from Rotor 1 sets a Bus Utility's gain to the rotor's window, a tick-sized sub-block at a time") {
+TEST_CASE("Pinwheel's six outputs reach its own Post-FX lane per sample: a route from Rotor 1 moves a Bus Utility's gain along the rotor's own curve, sample by sample") {
 	using feathers::backplane::Destination;
 	using feathers::backplane::Source;
-	const pw::Settings s = settings();
-	Held dev(s);
-	const auto util = dev.add(feathers::fx::busutil::kDescriptor.traits.tag);
-	const size_t gain = controlNamed(feathers::fx::busutil::kDescriptor, "Bus Gain");
-	dev.lane().setField(util, gain, 0.0f);
-	dev.lane().setRouteAmount(Source::core(static_cast<size_t>(pw::Out::Rotor1)), Destination::control(util, gain), 1.0f);
-	auto twin = twinOf(s);
-	// THE SAME SOUND, THE SAME PIECES: the held device in host blocks of 512 (it cuts them in 64s), the twin in 64s, one
-	// sample first so its window at each sub-block's first sample can be read.
-	const std::vector<float> in = phrase(96000);
-	constexpr int kHost = 512;
-	const auto& inner = [&]() -> const feathers::rack::RackEngine& { return pw::postLaneOf(dev.mem)->engine(); };
-	REQUIRE(inner().axes().coreSources == static_cast<size_t>(pw::Out::kCount));
-	for (size_t n = 0; n < static_cast<size_t>(pw::Out::kCount); ++n) {
-		CAPTURE(n);
-		CHECK(inner().macroBipolar(n) == pw::kOutputs[n].bipolar); // each as the outer graph reads it: Spin -1..1
-	}
-	int checked = 0, moved = 0, lastDiffers = 0;
-	double worstCell = 0.0, worstGain = 0.0, worstSpin = 0.0;
-	for (size_t at = 0; at + kHost <= in.size(); at += kHost) {
-		std::vector<float> l(in.begin() + static_cast<long>(at), in.begin() + static_cast<long>(at + kHost)), r = l;
-		dev.audio.processStereo(dev.mem, l.data(), r.data(), kHost);
-		float first = 0.0f, last = 0.0f;
-		double lastTurn = 0.0;
-		for (int c = 0; c < kHost; c += 64) {
-			float tl = in[at + static_cast<size_t>(c)], tr = tl;
-			twin->processStereo(&tl, &tr, 1);
-			const auto w = static_cast<float>(twin->lastShapeForTest(0));
-			lastTurn = twin->lastTurnForTest();
-			std::vector<float> rl(in.begin() + static_cast<long>(at) + c + 1, in.begin() + static_cast<long>(at) + c + 64), rr = rl;
-			twin->processStereo(rl.data(), rr.data(), 63);
-			first = c == 0 ? w : first;
-			last = w;
+	namespace bu = feathers::fx::busutil;
+	const size_t gain = static_cast<size_t>(bu::Param::Gain);
+	const feathers::device::ParamDesc& pd = bu::kDescriptor.params[gain];
+	const double span = feathers::device::routeSpanOf(pd);
+	constexpr float kAmount = 0.8f;
+	// TWO HOST BLOCK SIZES: 64 (each call one whole lane tick) and 100 (calls that end and begin mid-tick).
+	for (const int host : { 64, 100 }) {
+		CAPTURE(host);
+		const pw::Settings s = settings();
+		Held dev(s);
+		const auto util = dev.add(bu::kTraits.tag);
+		dev.lane().setField(util, gain, 0.0f);
+		dev.lane().setRouteAmount(Source::core(static_cast<size_t>(pw::Out::Rotor1)), Destination::control(util, gain), kAmount);
+		auto twin = twinOf(s);
+		const auto& inner = [&]() -> const feathers::rack::RackEngine& { return pw::postLaneOf(dev.mem)->engine(); };
+		const float base = 0.0f;
+		const std::vector<float> in = phrase(96000);
+		// THE TWIN TAKES THE SAME PIECES (cut where a lane tick begins) and reads its look-ahead where the held one does, so
+		// its rotors are computed on the same schedule; each sample's window is then the one that sample's sound used.
+		int phase = 0;
+		int ticksChecked = 0, moving = 0;
+		double worst = 0.0, worstCell = 0.0, worstSpin = 0.0;
+		std::array<float, feathers::device::kTickWindow> scratch {};
+		for (size_t at = 0; at + static_cast<size_t>(host) <= in.size(); at += static_cast<size_t>(host)) {
+			std::vector<float> l(in.begin() + static_cast<long>(at), in.begin() + static_cast<long>(at) + host), r = l;
+			dev.audio.processStereo(dev.mem, l.data(), r.data(), host);
+			for (int done = 0; done < host;) {
+				const int n = std::min(host - done, feathers::device::kTickWindow - phase);
+				for (size_t o = 0; o < static_cast<size_t>(pw::Out::kCount); ++o) {
+					twin->sourceWindow(o, phase, scratch.data()); // the same look-ahead schedule
+				}
+				std::array<float, feathers::device::kTickWindow> rotor {};
+				double lastTurn = 0.0;
+				for (int k = 0; k < n; ++k) {
+					float tl = in[at + static_cast<size_t>(done + k)], tr = tl;
+					twin->processStereo(&tl, &tr, 1);
+					rotor[static_cast<size_t>(phase + k)] = static_cast<float>(twin->lastShapeForTest(0));
+					lastTurn = twin->lastTurnForTest();
+				}
+				const int from = phase;
+				phase = (phase + n) % feathers::device::kTickWindow;
+				done += n;
+				if (done < host || at < 24000) {
+					continue; // only the piece that ends the call can be read back: the lane's window is the latest piece's
+				}
+				// THE GAIN's PER-SAMPLE WINDOW IN THE LANE, over the samples this piece ran, against the route law restated.
+				const float* w = inner().controlWindowForTest(0, gain);
+				REQUIRE(w != nullptr);
+				bool anyMove = false;
+				for (int k = from; k < from + n; ++k) {
+					const double offset = static_cast<double>(kAmount) * static_cast<double>(rotor[static_cast<size_t>(k)]) * span;
+					const float want = offset != 0.0 ? static_cast<float>(feathers::device::withRouteOffset(pd, static_cast<double>(base), offset)) : base;
+					const float got = feathers::device::tickWindowFlat(w) ? inner().resolvedFieldForTest(0, gain) : w[k];
+					worst = std::max(worst, std::fabs(static_cast<double>(got) - want));
+					anyMove = anyMove || rotor[static_cast<size_t>(k)] != rotor[static_cast<size_t>(from)];
+				}
+				moving += anyMove && !feathers::device::tickWindowFlat(w) ? 1 : 0;
+				// AT A TICK's END, THE CELL IS ITS LAST SAMPLE; AND SPIN, BIPOLAR, ARRIVES AS ITSELF.
+				if (phase == 0) {
+					worstCell = std::max(worstCell, std::fabs(static_cast<double>(coreReading(dev, 0)) - rotor[63]));
+					worstSpin = std::max(worstSpin, std::fabs(static_cast<double>(coreReading(dev, static_cast<size_t>(pw::Out::Spin)))
+					                                          - std::sin(2.0 * 3.14159265358979323846 * lastTurn)));
+				}
+				++ticksChecked;
+			}
 		}
-		if (at < 24000) {
-			continue; // the breeze spins the rotor up; the lane's first blocks drain its add
+		CHECK(ticksChecked > 500);
+		CHECK(moving > 50); // not vacuous: the gain really moves within a tick, along the rotor's curve
+		CHECK(worst < 1e-6);
+		CHECK(worstCell < 1e-6);
+		CHECK(worstSpin < 1e-5);
+		for (size_t n = 0; n < static_cast<size_t>(pw::Out::kCount); ++n) {
+			CAPTURE(n);
+			CHECK(inner().macroBipolar(n) == pw::kOutputs[n].bipolar);
+			CHECK(inner().macroWindowed(n));
 		}
-		// THE CELL HOLDS THE LAST SUB-BLOCK's VALUE (the window at sample 448 of the block), not the block's first.
-		worstCell = std::max(worstCell, std::fabs(static_cast<double>(coreReading(dev, 0)) - last));
-		lastDiffers += first != last ? 1 : 0;
-		// AND THE ROUTE DELIVERS IT: the gain resolves to base 0 + 1 x the window.
-		worstGain = std::max(worstGain, std::fabs(static_cast<double>(inner().resolvedFieldForTest(0, gain)) - last));
-		// SPIN, BIPOLAR, ARRIVES AS ITSELF: sin(2 pi rotor 1's turn), not 2v - 1 of it.
-		worstSpin = std::max(worstSpin, std::fabs(static_cast<double>(coreReading(dev, static_cast<size_t>(pw::Out::Spin)))
-		                                          - std::sin(2.0 * 3.14159265358979323846 * lastTurn)));
-		moved += last > 0.0f ? 1 : 0;
-		++checked;
 	}
-	CHECK(checked > 100);
-	CHECK(moved > 20);       // not vacuous: petals pass
-	CHECK(lastDiffers > 20); // and a block's first sub-block and its last differ, so once a block would be seen
-	CHECK(worstCell < 1e-6);
-	CHECK(worstGain < 1e-6);
-	CHECK(worstSpin < 1e-5);
 }
 
-TEST_CASE("Pinwheel Off: its lane's core sources read the outputs' rest (0, Spin at its centre), as the outer graph's do") {
+TEST_CASE("Pinwheel Off: its lane's core sources read the outputs' rest (0, Spin at its centre) and lie flat, as the outer graph's do") {
 	using feathers::backplane::Destination;
 	using feathers::backplane::Source;
 	pw::Settings s = settings();
@@ -428,11 +453,16 @@ TEST_CASE("Pinwheel Off: its lane's core sources read the outputs' rest (0, Spin
 	for (size_t n = 0; n < static_cast<size_t>(pw::Out::kCount); ++n) {
 		CAPTURE(n);
 		CHECK(coreReading(dev, n) == 0.0f);
+		const float* w = pw::postLaneOf(dev.mem)->engine().macroWindowForTest(n);
+		REQUIRE(w != nullptr);
+		CHECK(feathers::device::tickWindowFlat(w)); // flat at rest, not the last curve
+		CHECK(w[0] == 0.0f);
+		CHECK(w[63] == 0.0f);
 	}
 	CHECK(pw::postLaneOf(dev.mem)->engine().resolvedFieldForTest(0, gain) == doctest::Approx(0.25f));
 }
 
-TEST_CASE("Pinwheel's lane routes from its outputs survive save and load: the rebuilt lane declares the sources again and the route delivers") {
+TEST_CASE("Pinwheel's lane routes from its outputs survive save and load: the rebuilt lane declares the sources again, per sample, and the route delivers") {
 	using feathers::backplane::Destination;
 	using feathers::backplane::Source;
 	std::vector<uint8_t> body;
@@ -455,10 +485,56 @@ TEST_CASE("Pinwheel's lane routes from its outputs survive save and load: the re
 	REQUIRE(pw::postLaneOf(fresh.mem) != nullptr);
 	const feathers::rack::RackEngine& inner = pw::postLaneOf(fresh.mem)->engine();
 	CHECK(inner.macroBipolar(static_cast<size_t>(pw::Out::Spin))); // declared on the rebuilt lane
+	CHECK(inner.macroWindowed(static_cast<size_t>(pw::Out::Speed))); // and read per sample there
 	std::vector<float> l = phrase(48000), r = l;
 	fresh.render(l, r, 512);
 	REQUIRE(inner.chainLength(0) == 1);
 	const float speed = coreReading(fresh, static_cast<size_t>(pw::Out::Speed));
 	CHECK(speed > 0.05f); // the breeze has it turning
 	CHECK(inner.resolvedFieldForTest(0, gain) == doctest::Approx(speed).epsilon(1e-6));
+}
+
+TEST_CASE("Pinwheel on a host that ticks and cuts on its tick: the lane reads each output's window as exactly the curve the outer graph renders") {
+	using feathers::backplane::Destination;
+	using feathers::backplane::Source;
+	namespace bu = feathers::fx::busutil;
+	Held dev(settings());
+	const auto util = dev.add(bu::kTraits.tag);
+	const size_t gain = static_cast<size_t>(bu::Param::Gain);
+	dev.lane().setRouteAmount(Source::core(static_cast<size_t>(pw::Out::Rotor1)), Destination::control(util, gain), 0.5f);
+	const device::ModOps& mod = *pw::kDescriptor.mod;
+	const std::vector<float> in = phrase(48000);
+	int ticks = 0, moving = 0;
+	bool same = true;
+	for (size_t at = 0; at + 64 <= in.size(); at += 64) {
+		// THE HOST's TICK, THEN THE CALL ON IT (phase 0): what the outer graph reads for this tick, read before the call.
+		mod.tick(dev.mem, device::ModTickContext {});
+		device::NoteContext note {};
+		note.tickPhase = 0;
+		dev.audio.setNoteContext(dev.mem, note);
+		std::array<std::array<float, feathers::device::kTickWindow>, static_cast<size_t>(pw::Out::kCount)> outer {};
+		for (size_t o = 0; o < outer.size(); ++o) {
+			REQUIRE(mod.renderWindow(dev.mem, o, false, 0, 0, 0, false, outer[o].data()));
+		}
+		std::vector<float> l(in.begin() + static_cast<long>(at), in.begin() + static_cast<long>(at) + 64), r = l;
+		dev.audio.processStereo(dev.mem, l.data(), r.data(), 64);
+		if (at < 24000) {
+			continue;
+		}
+		const feathers::rack::RackEngine& inner = pw::postLaneOf(dev.mem)->engine();
+		for (size_t o = 0; o < outer.size(); ++o) {
+			const float* w = inner.macroWindowForTest(o);
+			for (int k = 0; k < feathers::device::kTickWindow; ++k) {
+				// THE CELL's SPELLING OF THE OUTER CURVE: unipolar as itself; Spin (bipolar) as itself too, via (v+1)/2 then 2x-1.
+				const float v = outer[o][static_cast<size_t>(k)];
+				const float want = pw::kOutputs[o].bipolar ? 2.0f * (0.5f * (std::clamp(v, -1.0f, 1.0f) + 1.0f)) - 1.0f : std::clamp(v, 0.0f, 1.0f);
+				same = same && w[k] == want;
+			}
+			moving += o == 0 && !feathers::device::tickWindowFlat(w) ? 1 : 0;
+		}
+		++ticks;
+	}
+	CHECK(ticks > 300);
+	CHECK(moving > 50);
+	CHECK(same);
 }

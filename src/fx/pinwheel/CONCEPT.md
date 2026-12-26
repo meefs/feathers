@@ -329,12 +329,18 @@ armable and routable).
   the mix (the mono road as a pair, its left the stereo road's), its devices' latency the device's, its tail keeping the
   device awake, and its body saved under the stable lane id 0.
 - **The lane's core sources** are Pinwheel's six outputs in their order, each with the outer output's polarity (Spin
-  -1..1, the rest 0..1). The polarity is declared on every lane the device builds, before the audio thread sees it.
-  With a lane running, the ops cut each host block into 64-sample sub-blocks, the tick, and publish each output's
-  value at the sub-block's first sample before running it. That is the finest rate a lane can read: a core source is
-  one value per publish, and the lane's modulators run on the tick. Publishing once a host block would step a
-  16th-note gate every 512 samples. The engine running in pieces is the sound to the bit, as the mono road shows.
-  Off, the six read 0, the rest the rack publishes for a switched-off output, so the lane and the outer graph agree.
+  -1..1, the rest 0..1), and each READ PER SAMPLE. Both are declared on every lane the device builds, before the audio
+  thread sees it (`setCoreBipolar`, `setCoreWindowed`). Before each lane tick the ops publish every output's 64 values
+  (`publishCoreSourceWindow`): the very curve `renderWindow` gives the outer graph, from the same look-ahead. Their
+  end is also the cell, so a block-rate reader agrees with it. A windowed control in the lane, such as a Bus Utility's
+  gain, then follows a petal sample by sample, as it would on the outer graph.
+  - The lane's tick is put on the holder's, the host's tick phase where it says one.
+  - A host that cuts its blocks on the tick hands every call inside one tick, so nothing is cut, and `tick` has
+    already computed the look-ahead, so the sound is untouched.
+  - Without one, a block is cut only where a lane tick begins: the windows are read from the look-ahead before the
+    engine consumes it. A piece that starts mid-tick re-publishes from its phase.
+  - Off, the six lie flat at 0, the rest the rack publishes for a switched-off output, so the lane and the outer graph
+    agree.
   The routes are the lane's own, saved in its body.
 - **Enabled** is honoured by the device itself, because the rack calls its audio whatever Enabled says (the Post-FX
   lane must keep running). Off, the output crossfades to the input over 5 ms (out = chop + b (in - chop), b rising

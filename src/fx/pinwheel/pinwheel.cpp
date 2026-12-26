@@ -774,22 +774,31 @@ float Pinwheel::output(size_t o) const noexcept {
 	return window_[o][static_cast<size_t>(device::kTickWindow - 1)];
 }
 
-float Pinwheel::sourceNow(size_t o) noexcept {
+void Pinwheel::sourceWindow(size_t o, int phase, float* out) noexcept {
+	const int from = std::clamp(phase, 0, device::kTickWindow - 1);
 	if (o >= static_cast<size_t>(Out::kCount) || !target_.enabled) {
-		return 0.0f;
+		std::fill(out, out + device::kTickWindow, 0.0f);
+		return;
 	}
-	// THE NEXT SAMPLE's ROTORS, computed now if they are not yet (as `processFrames` would at that sample).
-	if (pending_ <= 0) {
-		advance(device::kTickWindow);
+	// THE REST OF THE TICK's ROTORS, computed now if they are not yet. On a host that ticks, `tick` has already computed
+	// them (it tops the look-ahead up to the tick's end), so this computes nothing and the sound is as it would be.
+	const int need = device::kTickWindow - from;
+	if (pending_ < need) {
+		advance(need - pending_);
 	}
-	const Ahead& a = ring_[static_cast<size_t>(read_)];
-	switch (static_cast<Out>(o)) {
-	case Out::Rotor1: return a.window[0];
-	case Out::Rotor2: return a.window[1];
-	case Out::Rotor3: return a.window[2];
-	case Out::Crown: return a.crown;
-	case Out::Spin: return a.spin;
-	default: return std::clamp(a.speed, 0.0f, 1.0f);
+	const auto at = [&](int i) -> float {
+		const Ahead& a = ring_[static_cast<size_t>((read_ + i) & (kRing - 1))];
+		switch (static_cast<Out>(o)) {
+		case Out::Rotor1: return a.window[0];
+		case Out::Rotor2: return a.window[1];
+		case Out::Rotor3: return a.window[2];
+		case Out::Crown: return a.crown;
+		case Out::Spin: return a.spin;
+		default: return std::clamp(a.speed, 0.0f, 1.0f);
+		}
+	};
+	for (int s = 0; s < device::kTickWindow; ++s) {
+		out[s] = at(std::max(0, s - from));
 	}
 }
 

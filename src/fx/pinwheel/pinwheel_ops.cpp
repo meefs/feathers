@@ -29,6 +29,7 @@
 #include "rack/lazy_lane.h"
 
 #include <algorithm>
+#include <array>
 #include <new>
 #include <vector>
 
@@ -42,8 +43,8 @@ namespace feathers::fx::pinwheel {
 namespace {
 
 /// THE LANE'S AXES: SKLITTER's road (backlog HF). Its core sources are Pinwheel's six outputs, Rotor 1, 2, 3, Crown, Spin
-/// and Speed, in `Out`'s order, so a device in the lane can be modulated by the pinwheel it sits in; no core destinations;
-/// sixteen slots.
+/// and Speed, in `Out`'s order, so a device in the lane can be modulated by the pinwheel it sits in, per sample (each
+/// published as a tick window, `RackEngine::setMacroWindowed`); no core destinations; sixteen slots.
 constexpr size_t kCoreSources = static_cast<size_t>(Out::kCount);
 constexpr backplane::Axes kLaneAxes {
 	.coreSources = kCoreSources,
@@ -60,18 +61,26 @@ struct OpsPinwheel {
 
 	OpsPinwheel() { lane.setOnBuilt(&declareSources); }
 	/// EACH CORE SOURCE's POLARITY, from the one table every outer reader is sized by (`kOutputs[n].bipolar`: Spin -1..1,
-	/// the rest 0..1), so a source means the same inside the lane as outside it.
+	/// the rest 0..1), so a source means the same inside the lane as outside it — AND READ PER SAMPLE (`setCoreWindowed`).
 	static void declareSources(rack::InnerChain& chain) {
 		for (size_t n = 0; n < kCoreSources; ++n) {
 			chain.setCoreBipolar(n, kOutputs[n].bipolar);
+			chain.setCoreWindowed(n, true);
 		}
 	}
-	/// THE SIX, PUBLISHED INWARD: each output at the sub-block's first sample (`Pinwheel::sourceNow`; 0 while Off).
-	void publishInward(rack::InnerChain& post) {
+	/// THE SIX, PUBLISHED INWARD AS TICK WINDOWS from `phase` to the tick's end (`Pinwheel::sourceWindow`; flat at rest
+	/// while Off): the lane reads each per sample, its cell the tick's end.
+	void publishInward(rack::InnerChain& post, int phase) {
+		std::array<float, device::kTickWindow> w {};
 		for (size_t n = 0; n < kCoreSources; ++n) {
-			post.publishCoreSource(n, engine.sourceNow(n));
+			engine.sourceWindow(n, phase, w.data());
+			post.publishCoreSourceWindow(n, w.data());
 		}
 	}
+	/// WHERE THE LANE STANDS IN ITS 64-SAMPLE TICK: the holder's own tick phase when the host says (`NoteContext::tickPhase`,
+	/// a host that cuts on the tick), else carried along the stream. The lane is put on it each block (`alignTickPhase`).
+	int lanePhase_ = 0;
+	int hostPhase_ = -1;
 	OpsPinwheel(const OpsPinwheel&) = delete;
 	OpsPinwheel& operator=(const OpsPinwheel&) = delete;
 
@@ -100,21 +109,35 @@ struct OpsPinwheel {
 		}
 	}
 
-	/// **WITH A LANE, IN TICK-SIZED SUB-BLOCKS** (`device::kTickWindow`, 64 samples): a core source is one value per
-	/// publish, and the lane's modulators run on the tick grid, so this is the finest a lane can read a chop. Once a host
-	/// block (SKLITTER's road) would step a 16th-note gate every 512 samples. The engine runs in pieces as the mono road
-	/// already does, which is the sound to the bit.
+	/// THE LANE's PHASE FOR THIS CALL: the host's, where it says.
+	void takePhase() {
+		if (hostPhase_ >= 0) {
+			lanePhase_ = hostPhase_ % device::kTickWindow;
+			hostPhase_ = -1;
+		}
+	}
+	void advancePhase(int frames) { lanePhase_ = (lanePhase_ + frames) % device::kTickWindow; }
+	/// **WITH A LANE, CUT ONLY WHERE A LANE TICK BEGINS.** Each piece publishes the six as tick windows from its phase, then
+	/// runs the engine and the lane over it. The lane resolves a windowed control over its whole tick at each piece and its
+	/// devices read from their phase, so a piece that starts mid-tick re-publishes the same look-ahead from there. A host
+	/// that cuts on the tick hands calls inside one tick: no cut at all. Without one, a block is cut at most once a tick:
+	/// the windows must be read from the look-ahead before the engine consumes it. The engine running in pieces is the
+	/// sound to the bit, as the mono road shows.
 	void processStereo(float* left, float* right, int frames) {
 		rack::InnerChain* const post = beginBlock();
+		takePhase();
 		if (post == nullptr) {
 			engine.processStereo(left, right, frames);
+			advancePhase(frames);
 		}
 		else {
+			post->alignTickPhase(lanePhase_);
 			for (int at = 0; at < frames;) {
-				const int n = std::min(frames - at, device::kTickWindow);
-				publishInward(*post);
+				const int n = std::min(frames - at, device::kTickWindow - lanePhase_);
+				publishInward(*post, lanePhase_);
 				engine.processStereo(left + at, right + at, n);
 				post->process(left + at, right + at, n);
+				advancePhase(n);
 				at += n;
 			}
 		}
@@ -122,17 +145,21 @@ struct OpsPinwheel {
 	}
 	void processMono(float* mono, int frames) {
 		rack::InnerChain* const post = beginBlock();
+		takePhase();
 		if (post == nullptr || monoRight.empty()) {
 			engine.processMono(mono, frames);
+			advancePhase(frames);
 		}
 		else {
 			// THE LANE IS STEREO: the mono road runs as a pair (its left is the stereo road's left), and the lane on that.
+			post->alignTickPhase(lanePhase_);
 			for (int at = 0; at < frames;) {
-				const int n = std::min({ frames - at, static_cast<int>(monoRight.size()), device::kTickWindow });
-				publishInward(*post);
+				const int n = std::min({ frames - at, static_cast<int>(monoRight.size()), device::kTickWindow - lanePhase_ });
+				publishInward(*post, lanePhase_);
 				std::copy(mono + at, mono + at + n, monoRight.begin());
 				engine.processStereo(mono + at, monoRight.data(), n);
 				post->process(mono + at, monoRight.data(), n);
+				advancePhase(n);
 				at += n;
 			}
 		}
@@ -204,6 +231,7 @@ const device::AudioOps kAudioOps {
 	// THE NOTE AND THE CLOCK REACH THE LANE TOO — a keytracking filter or a synced delay inside it needs them.
 	.setNoteContext = [](void* storage, const device::NoteContext& note) {
 		asWheel(storage)->engine.setTickPhase(note.tickPhase);
+		asWheel(storage)->hostPhase_ = note.tickPhase;
 		asWheel(storage)->lane.setNoteContext(note);
 	},
 	.setTransportClock = [](void* storage, const device::TransportClock& clock) {
