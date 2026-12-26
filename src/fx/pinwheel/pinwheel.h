@@ -143,6 +143,10 @@ public:
 	/// samples are the tick's window — the very ones the sound will be shaped by.
 	void tick() noexcept;
 	[[nodiscard]] float output(size_t o) const noexcept;
+	/// **OUTPUT o AT THE NEXT SAMPLE THE SOUND WILL READ** — what the Post-FX lane reads as its holder source o, published
+	/// once per tick-sized sub-block (`pinwheel_ops.cpp`). Its own reading (Spin -1..1, the rest 0..1), as `output` is.
+	/// Off: 0, the rest the rack publishes for a switched-off output, so the lane and the outer graph agree.
+	[[nodiscard]] float sourceNow(size_t o) noexcept;
 	[[nodiscard]] bool renderWindow(size_t o, float* window) const noexcept;
 
 	[[nodiscard]] bool holdsTail() const noexcept;

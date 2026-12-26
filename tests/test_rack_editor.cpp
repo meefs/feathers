@@ -11445,3 +11445,19 @@ TEST_CASE("Pinwheel's effects column is at most 238 px, its rows a cell narrower
 	CHECK(3.0f * X::kGroupWidth + 2.0f * X::kGroupGap < X::kContentWidth);
 	CHECK(X::kGroupWidth == 5.0f * X::kCell);
 }
+
+TEST_CASE("Pinwheel's Post-FX rail offers its lane's devices the six outputs, by the outer graph's names") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	const ui::FxLaneRail::Spec& spec = window->laneRailForTest().spec();
+	REQUIRE(spec.coreSources == static_cast<size_t>(pw::Out::kCount));
+	REQUIRE(spec.coreSourceName != nullptr);
+	for (size_t n = 0; n < spec.coreSources; ++n) {
+		CAPTURE(n);
+		CHECK(spec.coreSourceName(n) == std::string(pw::kOutputs[n].name));
+	}
+}

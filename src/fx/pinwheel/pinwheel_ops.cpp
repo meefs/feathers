@@ -41,9 +41,12 @@ namespace feathers::fx::pinwheel {
 
 namespace {
 
-/// THE LANE'S AXES: COMP's and the Delay's (no core sources or destinations; sixteen slots).
+/// THE LANE'S AXES: SKLITTER's road (backlog HF). Its core sources are Pinwheel's six outputs, Rotor 1, 2, 3, Crown, Spin
+/// and Speed, in `Out`'s order, so a device in the lane can be modulated by the pinwheel it sits in; no core destinations;
+/// sixteen slots.
+constexpr size_t kCoreSources = static_cast<size_t>(Out::kCount);
 constexpr backplane::Axes kLaneAxes {
-	.coreSources = 0,
+	.coreSources = kCoreSources,
 	.coreDestinations = 0,
 	.deviceSlots = 16,
 	.outputStride = device::kMaxDeviceOutputs,
@@ -55,7 +58,20 @@ struct OpsPinwheel {
 	rack::LazyLane lane { kLaneAxes, "post" };
 	std::vector<float> monoRight; ///< the mono road's other ear while the lane runs (sized at prepare)
 
-	OpsPinwheel() = default;
+	OpsPinwheel() { lane.setOnBuilt(&declareSources); }
+	/// EACH CORE SOURCE's POLARITY, from the one table every outer reader is sized by (`kOutputs[n].bipolar`: Spin -1..1,
+	/// the rest 0..1), so a source means the same inside the lane as outside it.
+	static void declareSources(rack::InnerChain& chain) {
+		for (size_t n = 0; n < kCoreSources; ++n) {
+			chain.setCoreBipolar(n, kOutputs[n].bipolar);
+		}
+	}
+	/// THE SIX, PUBLISHED INWARD: each output at the sub-block's first sample (`Pinwheel::sourceNow`; 0 while Off).
+	void publishInward(rack::InnerChain& post) {
+		for (size_t n = 0; n < kCoreSources; ++n) {
+			post.publishCoreSource(n, engine.sourceNow(n));
+		}
+	}
 	OpsPinwheel(const OpsPinwheel&) = delete;
 	OpsPinwheel& operator=(const OpsPinwheel&) = delete;
 
@@ -84,11 +100,23 @@ struct OpsPinwheel {
 		}
 	}
 
+	/// **WITH A LANE, IN TICK-SIZED SUB-BLOCKS** (`device::kTickWindow`, 64 samples): a core source is one value per
+	/// publish, and the lane's modulators run on the tick grid, so this is the finest a lane can read a chop. Once a host
+	/// block (SKLITTER's road) would step a 16th-note gate every 512 samples. The engine runs in pieces as the mono road
+	/// already does, which is the sound to the bit.
 	void processStereo(float* left, float* right, int frames) {
 		rack::InnerChain* const post = beginBlock();
-		engine.processStereo(left, right, frames);
-		if (post != nullptr) {
-			post->process(left, right, frames);
+		if (post == nullptr) {
+			engine.processStereo(left, right, frames);
+		}
+		else {
+			for (int at = 0; at < frames;) {
+				const int n = std::min(frames - at, device::kTickWindow);
+				publishInward(*post);
+				engine.processStereo(left + at, right + at, n);
+				post->process(left + at, right + at, n);
+				at += n;
+			}
 		}
 		endBlock();
 	}
@@ -100,7 +128,8 @@ struct OpsPinwheel {
 		else {
 			// THE LANE IS STEREO: the mono road runs as a pair (its left is the stereo road's left), and the lane on that.
 			for (int at = 0; at < frames;) {
-				const int n = std::min(frames - at, static_cast<int>(monoRight.size()));
+				const int n = std::min({ frames - at, static_cast<int>(monoRight.size()), device::kTickWindow });
+				publishInward(*post);
 				std::copy(mono + at, mono + at + n, monoRight.begin());
 				engine.processStereo(mono + at, monoRight.data(), n);
 				post->process(mono + at, monoRight.data(), n);

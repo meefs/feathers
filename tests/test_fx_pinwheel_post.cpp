@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <string>
 #include <string_view>
@@ -323,4 +324,141 @@ TEST_CASE("Pinwheel Off: the device passes the sound itself, bit for bit, and it
 	}
 	CHECK(peak > 0.05);
 	CHECK(worst < 1e-4 * peak);
+}
+
+namespace {
+
+/// A BARE ENGINE BESIDE THE HELD ONE: the same settings, as the ops read them from the row, prepared alike.
+std::unique_ptr<pw::Pinwheel> twinOf(const pw::Settings& s) {
+	pw::State st;
+	st.settings = s;
+	const pw::Row row = pw::rowOf(st);
+	auto e = std::make_unique<pw::Pinwheel>();
+	e->setTarget(pw::stateOf(row, row.size()).settings);
+	e->prepare(kSampleRate);
+	return e;
+}
+
+/// THE LANE's SOURCE n's CELL, AS ITS OWN READING (a bipolar cell stores 2v - 1's inverse, (v + 1) / 2).
+float coreReading(const Held& h, size_t n) {
+	const feathers::rack::RackEngine& inner = pw::postLaneOf(h.mem)->engine();
+	return inner.macroBipolar(n) ? 2.0f * inner.macro(n) - 1.0f : inner.macro(n);
+}
+
+} // namespace
+
+TEST_CASE("Pinwheel's six outputs reach its own Post-FX lane as its core sources: a route from Rotor 1 sets a Bus Utility's gain to the rotor's window, a tick-sized sub-block at a time") {
+	using feathers::backplane::Destination;
+	using feathers::backplane::Source;
+	const pw::Settings s = settings();
+	Held dev(s);
+	const auto util = dev.add(feathers::fx::busutil::kDescriptor.traits.tag);
+	const size_t gain = controlNamed(feathers::fx::busutil::kDescriptor, "Bus Gain");
+	dev.lane().setField(util, gain, 0.0f);
+	dev.lane().setRouteAmount(Source::core(static_cast<size_t>(pw::Out::Rotor1)), Destination::control(util, gain), 1.0f);
+	auto twin = twinOf(s);
+	// THE SAME SOUND, THE SAME PIECES: the held device in host blocks of 512 (it cuts them in 64s), the twin in 64s, one
+	// sample first so its window at each sub-block's first sample can be read.
+	const std::vector<float> in = phrase(96000);
+	constexpr int kHost = 512;
+	const auto& inner = [&]() -> const feathers::rack::RackEngine& { return pw::postLaneOf(dev.mem)->engine(); };
+	REQUIRE(inner().axes().coreSources == static_cast<size_t>(pw::Out::kCount));
+	for (size_t n = 0; n < static_cast<size_t>(pw::Out::kCount); ++n) {
+		CAPTURE(n);
+		CHECK(inner().macroBipolar(n) == pw::kOutputs[n].bipolar); // each as the outer graph reads it: Spin -1..1
+	}
+	int checked = 0, moved = 0, lastDiffers = 0;
+	double worstCell = 0.0, worstGain = 0.0, worstSpin = 0.0;
+	for (size_t at = 0; at + kHost <= in.size(); at += kHost) {
+		std::vector<float> l(in.begin() + static_cast<long>(at), in.begin() + static_cast<long>(at + kHost)), r = l;
+		dev.audio.processStereo(dev.mem, l.data(), r.data(), kHost);
+		float first = 0.0f, last = 0.0f;
+		double lastTurn = 0.0;
+		for (int c = 0; c < kHost; c += 64) {
+			float tl = in[at + static_cast<size_t>(c)], tr = tl;
+			twin->processStereo(&tl, &tr, 1);
+			const auto w = static_cast<float>(twin->lastShapeForTest(0));
+			lastTurn = twin->lastTurnForTest();
+			std::vector<float> rl(in.begin() + static_cast<long>(at) + c + 1, in.begin() + static_cast<long>(at) + c + 64), rr = rl;
+			twin->processStereo(rl.data(), rr.data(), 63);
+			first = c == 0 ? w : first;
+			last = w;
+		}
+		if (at < 24000) {
+			continue; // the breeze spins the rotor up; the lane's first blocks drain its add
+		}
+		// THE CELL HOLDS THE LAST SUB-BLOCK's VALUE (the window at sample 448 of the block), not the block's first.
+		worstCell = std::max(worstCell, std::fabs(static_cast<double>(coreReading(dev, 0)) - last));
+		lastDiffers += first != last ? 1 : 0;
+		// AND THE ROUTE DELIVERS IT: the gain resolves to base 0 + 1 x the window.
+		worstGain = std::max(worstGain, std::fabs(static_cast<double>(inner().resolvedFieldForTest(0, gain)) - last));
+		// SPIN, BIPOLAR, ARRIVES AS ITSELF: sin(2 pi rotor 1's turn), not 2v - 1 of it.
+		worstSpin = std::max(worstSpin, std::fabs(static_cast<double>(coreReading(dev, static_cast<size_t>(pw::Out::Spin)))
+		                                          - std::sin(2.0 * 3.14159265358979323846 * lastTurn)));
+		moved += last > 0.0f ? 1 : 0;
+		++checked;
+	}
+	CHECK(checked > 100);
+	CHECK(moved > 20);       // not vacuous: petals pass
+	CHECK(lastDiffers > 20); // and a block's first sub-block and its last differ, so once a block would be seen
+	CHECK(worstCell < 1e-6);
+	CHECK(worstGain < 1e-6);
+	CHECK(worstSpin < 1e-5);
+}
+
+TEST_CASE("Pinwheel Off: its lane's core sources read the outputs' rest (0, Spin at its centre), as the outer graph's do") {
+	using feathers::backplane::Destination;
+	using feathers::backplane::Source;
+	pw::Settings s = settings();
+	Held dev(s);
+	const auto util = dev.add(feathers::fx::busutil::kDescriptor.traits.tag);
+	const size_t gain = controlNamed(feathers::fx::busutil::kDescriptor, "Bus Gain");
+	dev.lane().setField(util, gain, 0.25f);
+	dev.lane().setRouteAmount(Source::core(static_cast<size_t>(pw::Out::Rotor1)), Destination::control(util, gain), 1.0f);
+	std::vector<float> l = phrase(48000), r = l;
+	dev.render(l, r, 512);
+	// SWITCHED OFF: the six at rest at the next block, the gain back at its base.
+	s.enabled = false;
+	pw::State st;
+	st.settings = s;
+	const pw::Row row = pw::rowOf(st);
+	dev.audio.setFields(dev.mem, row.data(), row.size());
+	std::vector<float> l2 = phrase(4096), r2 = l2;
+	dev.render(l2, r2, 512);
+	for (size_t n = 0; n < static_cast<size_t>(pw::Out::kCount); ++n) {
+		CAPTURE(n);
+		CHECK(coreReading(dev, n) == 0.0f);
+	}
+	CHECK(pw::postLaneOf(dev.mem)->engine().resolvedFieldForTest(0, gain) == doctest::Approx(0.25f));
+}
+
+TEST_CASE("Pinwheel's lane routes from its outputs survive save and load: the rebuilt lane declares the sources again and the route delivers") {
+	using feathers::backplane::Destination;
+	using feathers::backplane::Source;
+	std::vector<uint8_t> body;
+	size_t gain = 0;
+	{
+		Held dev(settings());
+		const auto util = dev.add(feathers::fx::busutil::kDescriptor.traits.tag);
+		gain = controlNamed(feathers::fx::busutil::kDescriptor, "Bus Gain");
+		dev.lane().setField(util, gain, 0.0f);
+		dev.lane().setRouteAmount(Source::core(static_cast<size_t>(pw::Out::Speed)), Destination::control(util, gain), 1.0f);
+		settle(dev);
+		const device::ByteSink sink { &body, [](void* ctx, const uint8_t* d, size_t n) {
+			                             auto* out = static_cast<std::vector<uint8_t>*>(ctx);
+			                             out->insert(out->end(), d, d + n);
+		                             } };
+		REQUIRE(dev.container.saveState(dev.mem, sink));
+	}
+	Held fresh(settings());
+	REQUIRE(fresh.container.loadState(fresh.mem, body.data(), body.size()));
+	REQUIRE(pw::postLaneOf(fresh.mem) != nullptr);
+	const feathers::rack::RackEngine& inner = pw::postLaneOf(fresh.mem)->engine();
+	CHECK(inner.macroBipolar(static_cast<size_t>(pw::Out::Spin))); // declared on the rebuilt lane
+	std::vector<float> l = phrase(48000), r = l;
+	fresh.render(l, r, 512);
+	REQUIRE(inner.chainLength(0) == 1);
+	const float speed = coreReading(fresh, static_cast<size_t>(pw::Out::Speed));
+	CHECK(speed > 0.05f); // the breeze has it turning
+	CHECK(inner.resolvedFieldForTest(0, gain) == doctest::Approx(speed).epsilon(1e-6));
 }

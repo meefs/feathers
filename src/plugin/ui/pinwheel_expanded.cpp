@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace feathers::ui {
 
@@ -94,6 +95,10 @@ bool offOn(const device::ParamDesc& d) {
 
 rack::InnerChain* laneOf(void* surface) {
 	return pw::postLaneOf(surface);
+}
+/// THE LANE's HOLDER SOURCES BY NAME: Pinwheel's outputs as the outer graph names them.
+std::string pinwheelSourceName(size_t index) {
+	return index < static_cast<size_t>(pw::Out::kCount) ? pw::kOutputs[index].name : "Source " + std::to_string(index + 1);
 }
 
 } // namespace
@@ -249,7 +254,10 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	dub_ = NameChip::attach(*mix_, control(pw::Param::Dub), "Mix");
 	// THE POST-FX RAIL — over the lane when there is one, a phantom while there is not (`followLane`). COMP's, collapsed to
 	// a strip to start, so the window keeps its size until the lane is opened.
-	lane_ = std::make_unique<FxLaneRail>(FxLaneRail::Spec { kLaneLabel, kLaneLine, &laneOf }, registry, notifier_);
+	// THE LANE OFFERS PINWHEEL's SIX OUTPUTS to its devices, by their names (`pinwheel_ops.cpp` publishes them inward).
+	lane_ = std::make_unique<FxLaneRail>(
+	    FxLaneRail::Spec { kLaneLabel, kLaneLine, &laneOf, static_cast<size_t>(pw::Out::kCount), &pinwheelSourceName }, registry,
+	    notifier_);
 	addChild(lane_.get());
 	lane_->onRailWidthChanged([this]() {
 		resized();

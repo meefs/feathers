@@ -774,6 +774,25 @@ float Pinwheel::output(size_t o) const noexcept {
 	return window_[o][static_cast<size_t>(device::kTickWindow - 1)];
 }
 
+float Pinwheel::sourceNow(size_t o) noexcept {
+	if (o >= static_cast<size_t>(Out::kCount) || !target_.enabled) {
+		return 0.0f;
+	}
+	// THE NEXT SAMPLE's ROTORS, computed now if they are not yet (as `processFrames` would at that sample).
+	if (pending_ <= 0) {
+		advance(device::kTickWindow);
+	}
+	const Ahead& a = ring_[static_cast<size_t>(read_)];
+	switch (static_cast<Out>(o)) {
+	case Out::Rotor1: return a.window[0];
+	case Out::Rotor2: return a.window[1];
+	case Out::Rotor3: return a.window[2];
+	case Out::Crown: return a.crown;
+	case Out::Spin: return a.spin;
+	default: return std::clamp(a.speed, 0.0f, 1.0f);
+	}
+}
+
 bool Pinwheel::renderWindow(size_t o, float* window) const noexcept {
 	if (o >= static_cast<size_t>(Out::kCount) || window == nullptr || !windowed_) {
 		return false;

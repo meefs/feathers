@@ -156,7 +156,8 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
 - **Post FX** (SKLITTER's): a lane of devices on Pinwheel's whole output, after its Mix, on the window's right edge (a
   rail collapsed to a strip to start, opened to a lane column). Putting devices after Pinwheel in the lane would sound
   the same; the point is that a whole Pinwheel patch, with what follows it, is saved as one preset. Empty (or never
-  opened), it costs nothing.
+  opened), it costs nothing. A device in the lane can be modulated by the pinwheel it sits in: the rail offers the
+  six outputs (Rotor 1, 2, 3, Crown, Spin, Speed) as sources there, so a reverb's send can open with each petal.
 - **Active/Off** (the head chip, on the card and the window): Off, Pinwheel passes the sound itself, after a short
   fade so it never clicks, while the Post-FX lane keeps running on it, so a reverb's tail there survives.
 - **What only shapes the result**:
@@ -327,6 +328,14 @@ armable and routable).
   (`pinwheel_ops.cpp`, above the rack, in `feathers-fx-sklitter`): built only when asked for, run on the output after
   the mix (the mono road as a pair, its left the stereo road's), its devices' latency the device's, its tail keeping the
   device awake, and its body saved under the stable lane id 0.
+- **The lane's core sources** are Pinwheel's six outputs in their order, each with the outer output's polarity (Spin
+  -1..1, the rest 0..1). The polarity is declared on every lane the device builds, before the audio thread sees it.
+  With a lane running, the ops cut each host block into 64-sample sub-blocks, the tick, and publish each output's
+  value at the sub-block's first sample before running it. That is the finest rate a lane can read: a core source is
+  one value per publish, and the lane's modulators run on the tick. Publishing once a host block would step a
+  16th-note gate every 512 samples. The engine running in pieces is the sound to the bit, as the mono road shows.
+  Off, the six read 0, the rest the rack publishes for a switched-off output, so the lane and the outer graph agree.
+  The routes are the lane's own, saved in its body.
 - **Enabled** is honoured by the device itself, because the rack calls its audio whatever Enabled says (the Post-FX
   lane must keep running). Off, the output crossfades to the input over 5 ms (out = chop + b (in - chop), b rising
   1/240 a sample at 48 kHz). Once b reaches 1 the device does no work and leaves the buffer as it came, bit for bit:
