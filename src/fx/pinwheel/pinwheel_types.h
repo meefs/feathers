@@ -381,11 +381,14 @@ inline constexpr double kWidthMin = 0.05;
 /// reaches (0 at the ring's inner edge, 1 at its outer) at u across it, from 0 at its side to 1 at its centre line. The
 /// picture draws exactly that radially; the sound is cut by exactly that over each pass (`petalShapeOf`).
 ///   ROUND (Edge 0): sin^2(pi u / 2) — a round petal, a smooth swell, a round tip.
-///   LOTUS (Edge 1): an ogee. Its sides bow out low on the petal — the BOW, 1 - (1 - u / kLotusBowWidth)^3, kLotusBow of
+///   LOTUS (Edge kLotusEdge, 0.6): an ogee. Its sides bow out low on the petal — the BOW, 1 - (1 - u / kLotusBowWidth)^3, kLotusBow of
 ///   the height, rising steeply off the side (the hard chop) — then curve in to meet at a sharp point — the SPIRE, a
 ///   1/x-like approach 1 - (1 - u)^kLotusSpire normalised, its cusp softened over tau (kLotusTipRound) so its slope at
 ///   the tip is finite.
-///   Between, the two blended by Edge.
+///   SQUARE (Edge 1): a hard gate — min(1, u / w), w = max(kSquareRise, the floor): it rises off each side over w and
+///   holds flat across the petal, square-shouldered, only the floor slowing its sides.
+///   Between: round to lotus linearly over 0 .. kLotusEdge (t = Edge / kLotusEdge, exactly today's old law), then lotus
+///   to square linearly over kLotusEdge .. 1, the lotus's tip flattening as its sides go vertical.
 /// Both the bow's rise and the spire's tau are never shorter than kMinEdgeSeconds at the pass rate (`sideMin`, in u), so
 /// even the hardest stab and the sharpest tip have no step.
 inline constexpr double kLotusBow = 0.7;
@@ -393,6 +396,8 @@ inline constexpr double kLotusBowWidth = 0.25;
 inline constexpr double kLotusSpire = 0.35;
 inline constexpr double kLotusTipRound = 0.003;
 inline constexpr double kMinEdgeSeconds = 0.0003;
+inline constexpr float kLotusEdge = 0.6f;     ///< the Edge that is the lotus, exactly
+inline constexpr double kSquareRise = 1.0e-3; ///< the square's side in u, before the floor
 [[nodiscard]] inline double lotusBowOf(double u, double sideMin = 0.0) noexcept {
 	const double width = std::min(1.0, std::max(kLotusBowWidth, sideMin));
 	const double t = 1.0 - std::clamp(u / width, 0.0, 1.0);
@@ -407,7 +412,13 @@ inline constexpr double kMinEdgeSeconds = 0.0003;
 	const double x = std::clamp(u, 0.0, 1.0);
 	const double round = std::sin(0.5 * std::numbers::pi * x) * std::sin(0.5 * std::numbers::pi * x);
 	const double lotus = kLotusBow * lotusBowOf(x, sideMin) + (1.0 - kLotusBow) * lotusSpireOf(x, sideMin);
-	return round + std::clamp(static_cast<double>(edge), 0.0, 1.0) * (lotus - round);
+	const double e = std::clamp(static_cast<double>(edge), 0.0, 1.0);
+	const double knee = static_cast<double>(kLotusEdge);
+	if (e <= knee) {
+		return round + (e / knee) * (lotus - round); // at the knee the very expression the old Edge 1 was
+	}
+	const double square = std::min(1.0, x / std::max(kSquareRise, sideMin));
+	return lotus + ((e - knee) / (1.0 - knee)) * (square - lotus);
 }
 /// THE STEEP PARTS' FLOOR in u, so that each lasts at least kMinEdgeSeconds at `passHz` passes a second over a petal of
 /// width w.
@@ -479,7 +490,8 @@ inline constexpr double kSymFadeIn = 0.5;
 inline constexpr double kSymWidthSpan = 0.8; ///< a petal's width at most 1 +- this x the rotor's
 inline constexpr double kSymEdgeSpan = 1.0;  ///< a petal's Edge at most +- a half of this from the rotor's
 inline constexpr double kSymPhaseSpan = 0.8; ///< a petal moved at most +- a half of this of its spacing
-inline constexpr double kSymAsymSpan = 0.8;  ///< a petal's peak moved at most this far toward a side (of its half-width)
+inline constexpr double kSymAsymSpan = 0.95; ///< the most-leaning petal's peak this far toward a side (of its half-width)
+inline constexpr double kSymAsymSpread = 0.3; ///< each petal's lean within +- this of the ring's common lean
 inline constexpr double kPhi = 1.618033988749895;
 inline constexpr double kPhiPowHalf = 1.272019649514069;      // phi^0.5
 inline constexpr double kPhiPowHalfDown = 0.7861513777574233; // phi^-0.5
@@ -493,8 +505,25 @@ struct Symmetry {
 	double width = 0.0;
 	double edge = 0.0;
 	double phase = 0.0;
-	double asym = 0.0;
+	double asym = 0.0; ///< SIGNED, -1 .. 1: the ring's COMMON lean, every petal's (+ toward the trailing side: a swell; - a pluck)
 };
+/// THE COMMON LEAN AT A COORDINATE: exactly c over the first unit (0 at 0, full at +-1, its sign the coordinate's — one way
+/// plucks, the other swells); past it golden triangles wander its amount and its sign, continuous at the unit, as the
+/// house zones wander theirs. `rate` is the zone's own (Asym's phi^-0.5, Twist's phi^2), so the two never agree.
+[[nodiscard]] inline double leanOf(double coord, double rate) noexcept {
+	if (!std::isfinite(coord) || std::fabs(coord) < kSymDeadZone) {
+		return 0.0;
+	}
+	const double a = std::fabs(coord);
+	const double sign = coord < 0.0 ? -1.0 : 1.0;
+	if (a <= 1.0) {
+		return sign * a;
+	}
+	const double past = a - 1.0;
+	const double turn = 1.0 - 2.0 * unitTriangle(0.5 * past * rate);        // 1 at the unit, through 0 to -1 and back
+	const double depth = 0.6 + 0.4 * (1.0 - unitTriangle(past * rate * kPhi)); // 1 at the unit, wandering to 0.6
+	return sign * turn * depth;
+}
 [[nodiscard]] inline Symmetry symmetryOf(int zone, double coord) noexcept {
 	Symmetry s;
 	if (!std::isfinite(coord) || std::fabs(coord) < kSymDeadZone) {
@@ -506,13 +535,13 @@ struct Symmetry {
 	case SymZone::Width: s.width = amount(kPhiPowHalfDown, 0.25); break;
 	case SymZone::Edge: s.edge = amount(kPhiPowHalfDown, 0.25); break;
 	case SymZone::Phase: s.phase = amount(kPhiPowHalfDown, 0.25); break;
-	case SymZone::Asym: s.asym = amount(kPhiPowHalfDown, 0.25); break;
+	case SymZone::Asym: s.asym = leanOf(coord, kPhiPowHalfDown); break;
 	default:
 		// TWIST: all four at once, each at its own golden rate, so turning it never comes back.
 		s.width = amount(kPhiPowHalf, 0.1);
 		s.edge = amount(kPhi, 0.3);
 		s.phase = amount(kPhiPowThreeHalves, 0.7);
-		s.asym = amount(kPhi * kPhi, 0.5);
+		s.asym = leanOf(coord, kPhi * kPhi);
 		break;
 	}
 	return s;
@@ -526,7 +555,7 @@ struct Symmetry {
 struct Petal {
 	double centre = 0.0;
 	double width = 0.5;
-	float edge = 0.2f;
+	float edge = 0.12f;
 	double skew = 0.0; ///< Asym: where its peak sits across it, -1 (its leading side) .. 1 (its trailing side); 0 centred
 };
 [[nodiscard]] inline Petal petalOf(int petal, int petals, double width, float edge, const Symmetry& s) noexcept {
@@ -535,9 +564,17 @@ struct Petal {
 	p.centre = (static_cast<double>(petal) + 0.5 + kSymPhaseSpan * s.phase * (petalTriangleOf(petal, 4) - 0.5)) / n;
 	p.width = std::clamp(width * (1.0 + kSymWidthSpan * s.width * (2.0 * petalTriangleOf(petal, 1) - 1.0)), kWidthMin, 1.0);
 	p.edge = static_cast<float>(std::clamp(static_cast<double>(edge) + kSymEdgeSpan * s.edge * (petalTriangleOf(petal, 3) - 0.5), 0.0, 1.0));
-	// ASYM: power 5, whose sequence is tri(5 (j + 1) phi) — none of Width's (1), Edge's (2) or Phase's (3); not power 2,
-	// which is power 1's (1 / phi^2 = 1 - 1 / phi). Both signs, so petals lean both ways.
-	p.skew = kSymAsymSpan * s.asym * (2.0 * petalTriangleOf(petal, 5) - 1.0);
+	// ASYM: THE RING's COMMON LEAN, every petal's, varied per petal by +- kSymAsymSpread (power 5, whose sequence is none
+	// of Width's (1), Edge's (3) or Phase's (4); not power 2, which is power 1's) — so no petal cancels while the lean is
+	// not 0. Normalised over the ring, so its most-leaning petal reaches exactly kSymAsymSpan x |lean|.
+	if (s.asym != 0.0) {
+		const auto factor = [](int j) { return 1.0 + kSymAsymSpread * (2.0 * petalTriangleOf(j, 5) - 1.0); };
+		double most = 0.0;
+		for (int j = 0; j < n; ++j) {
+			most = std::max(most, factor(j));
+		}
+		p.skew = kSymAsymSpan * std::clamp(s.asym, -1.0, 1.0) * factor(petal) / most;
+	}
 	return p;
 }
 /// ASYM — HOW FAR ACROSS A LEANING PETAL x IS: x from -1 (the side the reader meets first) to 1, the peak moved to x = k
@@ -767,17 +804,18 @@ inline constexpr device::Traits kTraits {
 	 .modulatable = true, .offsetsMayLeaveRange = false,                                                             \
 	 .tooltip = "How wide rotor " #N "'s petals are: narrow, a short tick each pass; wide, it nearly closes the gap to " \
 	            "the next. Drag its ring on the picture: outward is wider", .shortName = "Width"},                  \
-	{.key = "pinwheel_r" #N "_edge", .name = "Pinwheel " #N " Edge",                                                 \
+	{.key = "pinwheel_r" #N "_outline", .name = "Pinwheel " #N " Edge",                                              \
 	 .min = 0.0, .max = 1.0, .def = (defEdge), .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},       \
 	 .modulatable = true, .offsetsMayLeaveRange = false,                                                             \
-	 .tooltip = "Rotor " #N "'s petal outline, and the chop is its shape: at the bottom round, a smooth swell; at the " \
-	            "top a lotus, sides that bow out then curve in to a sharp point — a hard stab, never a click",      \
+	 .tooltip = "Rotor " #N "'s petal outline, and the chop is its shape: at the bottom round, a smooth swell; at "   \
+	            "60% a lotus, sides that bow out then curve in to a sharp point — a hard stab; at the top a square, "  \
+	            "a hard gate with a flat top. Never a click",                                                       \
 	 .shortName = "Edge"},                                                                                           \
 	{.key = "pinwheel_r" #N "_sym", .name = "Pinwheel " #N " Symmetry",                                              \
 	 .min = 0.0, .max = static_cast<double>(static_cast<int>(SymZone::kCount) - 1), .def = 0.0, .stepped = true,   \
 	 .unit = fx::ParamUnit::Choice, .names = kSymZoneNames, .modulatable = false, .offsetsMayLeaveRange = false,   \
 	 .tooltip = "How rotor " #N "'s petals differ from each other: Width, Edge, Phase (how far each is pushed off "  \
-	            "its even place), Asym (how each leans) or Twist, all four — each zone its own coordinate; at 0 "   \
+	            "its even place), Asym (how they lean) or Twist, all four — each zone its own coordinate; at 0 "   \
 	            "every petal is alike",                                                                             \
 	 .shortName = "Symmetry", .modeCell = true},                                                                     \
 	{.key = "pinwheel_r" #N "_sym_width", .name = "Pinwheel " #N " Symmetry Width",                                  \
@@ -801,8 +839,8 @@ inline constexpr device::Traits kTraits {
 	{.key = "pinwheel_r" #N "_sym_asym", .name = "Pinwheel " #N " Symmetry Asym",                                    \
 	 .min = -kSymCoordMax, .max = kSymCoordMax, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number,        \
 	 .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,                                                \
-	 .tooltip = "Asym: each petal leans — a sharp attack and a slow release, or a swell that cuts off, each its own way; " \
-	            "0 all symmetric", .zones = 0, .modSpan = 1.0, .gateControl = rotorControl(N - 1, RField::SymZone),   \
+	 .tooltip = "Asym: the whole ring leans one way — up from 0 a swell that cuts off, down a sharp attack and a slow " \
+	            "release (a pluck); each petal a little its own; 0 all symmetric", .zones = 0, .modSpan = 1.0, .gateControl = rotorControl(N - 1, RField::SymZone),   \
 	 .gateMask = (1u << static_cast<unsigned>(SymZone::Asym)), .shortName = "Asym"},                                \
 	{.key = "pinwheel_r" #N "_sym_twist", .name = "Pinwheel " #N " Symmetry Twist",                                  \
 	 .min = -kSymCoordMax, .max = kSymCoordMax, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number,        \
@@ -934,13 +972,13 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .tooltip = "How deep the crown rings the sound: at 0 none; at a half a full tremolo at the pitch; at the top a true "
 	            "ring modulation, the note itself gone and only its shimmering sidebands left", .shortName = "Depth"},
 	PINWHEEL_ON(1, 1.0),
-	PINWHEEL_ROTOR_BODY(1, -1, 0u, 4.0, 0.5, 0.2),
+	PINWHEEL_ROTOR_BODY(1, -1, 0u, 4.0, 0.5, 0.12),
 	PINWHEEL_ON(2, 0.0),
 	PINWHEEL_GEAR(2),
 	PINWHEEL_ROTOR_BODY(2, -1, 0u, 4.0, 0.5, 0.0),
 	PINWHEEL_ON(3, 0.0),
 	PINWHEEL_GEAR(3),
-	PINWHEEL_ROTOR_BODY(3, -1, 0u, 4.0, 0.25, 1.0),
+	PINWHEEL_ROTOR_BODY(3, -1, 0u, 4.0, 0.25, 0.6),
 	PINWHEEL_DEPTH("repeat", "Repeat", "Repeat: how much of each petal's roll is heard against the live sound", 1.0),
 	{.key = "pinwheel_repeat_slice", .name = "Pinwheel Repeat Slice",
 	 .min = 0.0, .max = static_cast<double>(kSliceBeats.size()) - 1.0, .def = static_cast<double>(kSliceDefault),
@@ -1090,7 +1128,7 @@ struct RotorSettings {
 	bool steps = false;
 	int petals = 4;
 	float width = 0.5f;
-	float edge = 0.2f;
+	float edge = 0.12f;
 	int symZone = 0;
 	std::array<float, static_cast<size_t>(SymZone::kCount)> sym {}; ///< each zone's own coordinate
 

@@ -228,6 +228,39 @@ std::string ValueBox::readout() const {
 	return formatValue(control_.desc(), control_.value());
 }
 
+bool ValueBox::textFits() const {
+	const visage::Font& captionFace = font(kKnobLabelSize);
+	const float captionWidth = label_.empty() ? 0.0f : trackedWidth(captionFace, label_, 0.0f);
+	float widest = 0.0f;
+	if (!elide_) {
+		const device::ParamDesc& d = control_.desc();
+		const auto shown = [&](double v) { return formatter_ ? formatter_(v) : formatValue(d, v); };
+		const visage::Font& face = font(kKnobReadoutSize);
+		const auto measure = [&](double v) { widest = std::max(widest, trackedWidth(face, shown(v), 0.0f)); };
+		const bool stepped = d.stepped && d.max - d.min <= 256.0;
+		if (stepped) {
+			for (double v = d.min; v <= d.max + 0.5; v += 1.0) {
+				measure(std::min(v, d.max));
+			}
+		}
+		else {
+			measure(d.min);
+			measure(d.max);
+			measure(d.def);
+		}
+		measure(control_.value());
+	}
+	const ReadoutBox rb = readoutBox();
+	if (widest > rb.width) {
+		return false;
+	}
+	if (compact_) {
+		// CAPTION LEFT FROM THE PAD, THE NUMBER RIGHT-ALIGNED TO THE READOUT's RIGHT: at least 2 px between.
+		return label_.empty() || kCompactPadX + captionWidth + 2.0f + widest <= rb.x + rb.width;
+	}
+	return captionWidth <= captionBox().width;
+}
+
 FittedName ValueBox::fittedReadout() const {
 	const std::string text = readout();
 	if (!elide_) {

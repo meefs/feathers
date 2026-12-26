@@ -10366,7 +10366,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	ui::PinwheelCard* card = pinwheelCardIn(f, id);
 	auto* edge = dynamic_cast<ui::FaderPill*>(card->widgetForTest(pw::rotorParam(0, pw::RField::Edge)));
 	REQUIRE(edge != nullptr);
-	CHECK(edge->readout() == "20%");
+	CHECK(edge->readout() == "12%"); // the old 20%, on Edge's new scale (round 0, lotus 0.6, square 1)
 }
 
 TEST_CASE("Pinwheel's window is 878 x 585 with its Post-FX rail collapsed: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
@@ -11031,7 +11031,8 @@ TEST_CASE("Pinwheel's effect rows are balanced: no row uses more than a cell mor
 		}
 		CHECK(right <= row.x() + ui::PinwheelExpanded::kEffectLabel + used + 0.01f);
 	}
-	CHECK(widest - narrowest <= ui::PinwheelExpanded::kCell + 0.01f);
+	// A CELL's SPREAD: the stacked cells (Slice over Rev, Type over Key) are the widest, 56 px so their words fit.
+	CHECK(widest - narrowest <= ui::PinwheelExpanded::kBoxCell + 0.01f);
 	CHECK(ui::PinwheelExpanded::kEffectLabel + widest <= ui::PinwheelExpanded::kEffectsWidth + 0.01f);
 	CHECK(window->minimumSize().x - window->laneRailForTest().width() < 886.0f);
 	// THE FILTER: Type (a dropdown) over Key, then Cutoff, Reso and Drive as the house three-pill cell, each pill reading
@@ -11303,4 +11304,103 @@ TEST_CASE("Pinwheel's crown letters fade in with the ear's confidence, the heard
 	const ui::PinwheelView* small = card->viewForTest();
 	CHECK(small->letterSize() >= 5.0f);
 	CHECK(small->letterRingRadius() + 0.5f * small->letterSize() <= small->radius() + 0.01f);
+}
+
+TEST_CASE("Pinwheel's picture at Edge 1 draws a square-shouldered tab: flat across the top, its sides sampled where they rise, the stroke 1 px up them") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	pinwheelSet(f, id, 0, pw::RField::Edge, 1.0f);
+	PinwheelPicture pic(f, id);
+	ui::PinwheelView& view = *pic.view;
+	(void)view.refresh();
+	// THE DRAWN OUTLINE IS THE OUTLINE THAT CUTS: flat at the outer edge across the petal, down at the corners.
+	for (int i = 0; i <= 2 * ui::PinwheelView::kOutlineSteps; ++i) {
+		const float x = ui::PinwheelView::outlineSampleX(i);
+		const double u = 1.0 - std::fabs(static_cast<double>(x));
+		const float want = view.ringInner(0) + static_cast<float>(pw::petalOutlineOf(u, 1.0f)) * (view.ringOuter(0) - view.ringInner(0));
+		CHECK(view.outlineRadius(0, 0, x) == doctest::Approx(want).epsilon(1e-5));
+	}
+	CHECK(view.outlineRadius(0, 0, 0.0f) == doctest::Approx(view.ringOuter(0)));
+	CHECK(view.outlineRadius(0, 0, 0.99f) == doctest::Approx(view.ringOuter(0))); // the top corner, still flat
+	CHECK(view.outlineRadius(0, 0, 1.0f) == doctest::Approx(view.ringInner(0)));
+	// SAMPLED ON ITS SIDES: the samples next to each corner fall inside the square's rise, so the side is drawn upright.
+	CHECK(ui::PinwheelView::outlineSampleX(0) == -1.0f);
+	CHECK(ui::PinwheelView::outlineSampleX(2 * ui::PinwheelView::kOutlineSteps) == 1.0f);
+	CHECK(ui::PinwheelView::outlineSampleX(ui::PinwheelView::kOutlineSteps) == 0.0f);
+	CHECK(1.0f + ui::PinwheelView::outlineSampleX(1) < static_cast<float>(pw::kSquareRise));
+	// THE TAPER AT A SQUARE: 1 px up the sides and at the top corners (|x| near 1), heaviest across the top's middle.
+	CHECK(view.strokeWidthAt(0, 0.999f) == doctest::Approx(1.0f).epsilon(0.01));
+	CHECK(view.strokeWidthAt(0, 0.5f) == doctest::Approx(view.strokeOf(0)));
+}
+
+TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on the card, fits every choice it can show") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	// THE WIDEST FACES ON: every rotor, the Crown, the Filter on, Post-FX open — so the dropdowns that hide are seen.
+	for (int k = 0; k < pw::kRotors; ++k) {
+		pinwheelSet(f, id, k, pw::RField::On, 1.0f);
+	}
+	std::vector<std::string> misfits;
+	int boxes = 0, segments = 0;
+	std::function<void(visage::Frame*)> walk = [&](visage::Frame* at) {
+		if (!at->isVisible()) {
+			return;
+		}
+		if (auto* box = dynamic_cast<ui::ValueBox*>(at); box != nullptr && box->width() > 0.0f) {
+			++boxes;
+			if (!box->textFits()) {
+				misfits.push_back(std::string("box ") + (box->label().empty() ? box->control().desc().name : box->label()));
+			}
+		}
+		else if (auto* seg = dynamic_cast<ui::SegmentedControl*>(at); seg != nullptr && seg->width() > 0.0f) {
+			++segments;
+			if (!seg->labelsFit()) {
+				misfits.push_back("segments");
+			}
+		}
+		for (visage::Frame* child : at->children()) {
+			walk(child);
+		}
+	};
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	walk(window.get());
+	const int windowBoxes = boxes;
+	walk(pinwheelCardIn(f, id));
+	CAPTURE(misfits.size());
+	for (const std::string& m : misfits) {
+		MESSAGE(m);
+	}
+	CHECK(misfits.empty());
+	CHECK(windowBoxes >= 10); // Top, Track, Petals, Ratio x2, the Filter's Type, the Crown's Ratio, Slice, ...
+	CHECK(boxes > windowBoxes);
+}
+
+TEST_CASE("Pinwheel's Track is a stacked box under Top, caption over value, neither overlapping the other") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	auto* top = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::rotorParam(0, pw::RField::Top)));
+	auto* track = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::rotorParam(0, pw::RField::Track)));
+	REQUIRE(top != nullptr);
+	REQUIRE(track != nullptr);
+	CHECK_FALSE(track->isCompact());
+	CHECK(track->height() == ui::ValueBox::kHeight);
+	CHECK(track->y() >= top->y() + top->height());          // under Top, not on it
+	CHECK(track->y() + track->height() <= top->y() + 59.0f + 1.0f); // inside the column
+	CHECK(track->textFits());
+	for (const float v : { 0.0f, 1.0f, 2.0f }) {
+		pinwheelSet(f, id, 0, pw::RField::Track, v);
+		(void)window->updateContent();
+		CHECK(track->textFits());
+	}
+	pinwheelSet(f, id, 0, pw::RField::Track, 2.0f);
+	CHECK(track->readout() == "Pitch");
 }

@@ -29,7 +29,7 @@ param pinwheel pinwheel_r1_governor unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r1_steps unit=choice choice=Governor|Steps
 param pinwheel pinwheel_r1_petals unit=number min=1 max=8 stepped=1
 param pinwheel pinwheel_r1_width unit=percent min=0 max=1 stepped=0
-param pinwheel pinwheel_r1_edge unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r1_outline unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r1_sym unit=choice choice=Width|Edge|Phase|Asym|Twist
 param pinwheel pinwheel_r1_sym_width unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r1_sym_edge unit=number min=-8388608 max=8388608 stepped=0
@@ -48,7 +48,7 @@ param pinwheel pinwheel_r2_governor unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r2_steps unit=choice choice=Governor|Steps
 param pinwheel pinwheel_r2_petals unit=number min=1 max=8 stepped=1
 param pinwheel pinwheel_r2_width unit=percent min=0 max=1 stepped=0
-param pinwheel pinwheel_r2_edge unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r2_outline unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r2_sym unit=choice choice=Width|Edge|Phase|Asym|Twist
 param pinwheel pinwheel_r2_sym_width unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r2_sym_edge unit=number min=-8388608 max=8388608 stepped=0
@@ -67,7 +67,7 @@ param pinwheel pinwheel_r3_governor unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r3_steps unit=choice choice=Governor|Steps
 param pinwheel pinwheel_r3_petals unit=number min=1 max=8 stepped=1
 param pinwheel pinwheel_r3_width unit=percent min=0 max=1 stepped=0
-param pinwheel pinwheel_r3_edge unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r3_outline unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r3_sym unit=choice choice=Width|Edge|Phase|Asym|Twist
 param pinwheel pinwheel_r3_sym_width unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r3_sym_edge unit=number min=-8388608 max=8388608 stepped=0

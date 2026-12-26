@@ -211,6 +211,12 @@ float PinwheelView::petalAngle(int ring, int petal) const {
 	return kTwoPi * (turn + static_cast<float>(r.petal[static_cast<size_t>(j)].centre)) - 0.25f * kTwoPi;
 }
 
+float PinwheelView::outlineSampleX(int i) {
+	// DENSER TOWARD THE CORNERS (cubic), so a square's near-vertical sides are drawn as sides, not slopes.
+	const float a = static_cast<float>(i) / static_cast<float>(kOutlineSteps) - 1.0f; // -1 .. 1
+	return a < 0.0f ? -(1.0f - (1.0f + a) * (1.0f + a) * (1.0f + a)) : 1.0f - (1.0f - a) * (1.0f - a) * (1.0f - a);
+}
+
 float PinwheelView::strokeOf(int ring) const {
 	const Ring& r = model_.rings[static_cast<size_t>(ring)];
 	const double u = (std::log2(std::max(1.0e-6, r.mass)) - pw::kMassLog2Min) / (pw::kMassLog2Max - pw::kMassLog2Min);
@@ -530,7 +536,7 @@ void PinwheelView::drawRing(visage::Canvas& canvas, int k) const {
 		std::array<visage::Point, kPts> pts {};
 		std::array<float, kPts> xs {};
 		for (size_t i = 0; i < kPts; ++i) {
-			const float x = -1.0f + static_cast<float>(i) / static_cast<float>(kOutlineSteps);
+			const float x = outlineSampleX(static_cast<int>(i));
 			xs[i] = x;
 			pts[i] = at(outlineRadius(k, j, x), t + x * half);
 		}

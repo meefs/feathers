@@ -222,8 +222,9 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 			const DeviceControl* adapter = &control(f(pw::RField::Top));
 			g.top->setReadoutFormatter([adapter](double at) { return adapter->textAt(at); });
 		}
+		// TRACK STACKED, CAPTION OVER ITS VALUE, AS TOP IS: a compact row was 40 px for "Track" and "Pitch" side by side
+		// (20 + 20 + the caret) and they met. `textFits` is the case that says so.
 		g.track = box(f(pw::RField::Track), "Track");
-		g.track->setCompact(true);
 		g.drive = chip(f(pw::RField::Drive), "Drive");
 		g.governor = knob(f(pw::RField::Governor), "");
 		g.petals = box(f(pw::RField::Petals), "Petals");
@@ -517,9 +518,12 @@ void PinwheelExpanded::layOut() {
 		g.mass->setBounds(cellX(1), a, kCell, kCellHeight);
 		g.drag->setBounds(cellX(2), a, kCell, kCellHeight);
 		{
-			const float top = a + 0.5f * (kCellHeight - ValueBox::kHeight - kStackGap - SwitchChip::kHeight);
+			// TWO STACKED BOXES (2 x 28) IN THE 59 px COLUMN, 2 px between, the pair centred.
+			constexpr float kPairGap = 2.0f;
+			static_assert(2.0f * ValueBox::kHeight + kPairGap <= kCellHeight);
+			const float top = a + 0.5f * (kCellHeight - 2.0f * ValueBox::kHeight - kPairGap);
 			g.top->setBounds(cellX(3) + 2.0f, top, kCell - 4.0f, ValueBox::kHeight);
-			g.track->setBounds(cellX(3) + 2.0f, top + ValueBox::kHeight + kStackGap, kCell - 4.0f, SwitchChip::kHeight);
+			g.track->setBounds(cellX(3) + 2.0f, top + ValueBox::kHeight + kPairGap, kCell - 4.0f, ValueBox::kHeight);
 		}
 		g.drive->setBounds(cellX(4) + 2.0f, chipY(a), kCell - 4.0f, SwitchChip::kHeight);
 		g.governor->setBounds(cellX(5), a, kCell, kCellHeight);

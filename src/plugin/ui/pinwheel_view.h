@@ -144,6 +144,10 @@ public:
 	/// RING k's FULL STROKE (mid-side), px: kMinStroke at the lightest Mass, kMaxStroke at the heaviest, by log Mass.
 	[[nodiscard]] float strokeOf(int ring) const;
 	static constexpr int kOutlineSteps = 16;
+	/// WHERE THE DRAWN OUTLINE's SAMPLE i (0 .. 2 kOutlineSteps) SITS ACROSS THE PETAL, x in -1 .. 1: cubic, denser toward
+	/// the corners, so a square's near-vertical sides are drawn as sides. The stroke's taper (`strokeWidthAt`) reads x,
+	/// so at a square the band is 1 px up the sides and at the top corners, heaviest across the middle of the top.
+	[[nodiscard]] static float outlineSampleX(int i);
 	/// WHETHER RING k's SCOPE IS DRAWN (its rotor on), and its point i, in the view's coordinates: left to right
 	/// across the flower, oldest first, high while a petal acts.
 	[[nodiscard]] bool scopeDrawn(int ring) const;

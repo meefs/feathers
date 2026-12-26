@@ -151,7 +151,22 @@ double outlineRestated(double u, double edge, double floorU) {
 	const double spire = 1.0 - (std::pow(1.0 - x + tau, pw::kLotusSpire) - std::pow(tau, pw::kLotusSpire))
 	                               / (std::pow(1.0 + tau, pw::kLotusSpire) - std::pow(tau, pw::kLotusSpire));
 	const double lotus = pw::kLotusBow * (1.0 - t * t * t) + (1.0 - pw::kLotusBow) * spire;
-	return round + edge * (lotus - round);
+	// ROUND TO LOTUS OVER 0 .. 0.6, LOTUS TO SQUARE OVER 0.6 .. 1; the square rising over max(1e-3, the floor).
+	const double knee = static_cast<double>(0.6f);
+	const double e = std::clamp(static_cast<double>(static_cast<float>(edge)), 0.0, 1.0);
+	if (e <= knee) {
+		return round + (e / knee) * (lotus - round);
+	}
+	const double square = std::min(1.0, x / std::max(1.0e-3, floorU));
+	return lotus + ((e - knee) / (1.0 - knee)) * (square - lotus);
+}
+
+/// TODAY's OLD LAW, for Edge 0.6 to be checked against: round blended by an old Edge into the lotus.
+double oldOutline(double u, double oldEdge, double floorU) {
+	const double x = std::clamp(u, 0.0, 1.0);
+	const double round = std::sin(0.5 * kPi * x) * std::sin(0.5 * kPi * x);
+	const double lotus = pw::kLotusBow * pw::lotusBowOf(x, floorU) + (1.0 - pw::kLotusBow) * pw::lotusSpireOf(x, floorU);
+	return round + std::clamp(oldEdge, 0.0, 1.0) * (lotus - round);
 }
 
 /// SYMMETRY, RESTATED: each zone's amount from its triangle, the fade over the first half unit.
@@ -170,12 +185,19 @@ pw::Symmetry symmetryRestated(int zone, double c) {
 	if (zone == 0) s.width = amt(1.0 / std::sqrt(phi), 0.25);
 	if (zone == 1) s.edge = amt(1.0 / std::sqrt(phi), 0.25);
 	if (zone == 2) s.phase = amt(1.0 / std::sqrt(phi), 0.25);
-	if (zone == 3) s.asym = amt(1.0 / std::sqrt(phi), 0.25);
+	// THE LEAN: c itself over the first unit; past it a turn through the opposite sign times a wandering depth.
+	const auto lean = [&](double rate) {
+		const double a = std::fabs(c);
+		const double sign = c < 0.0 ? -1.0 : 1.0;
+		if (a <= 1.0) return sign * a;
+		return sign * (1.0 - 2.0 * tri(0.5 * (a - 1.0) * rate)) * (0.6 + 0.4 * (1.0 - tri((a - 1.0) * rate * phi)));
+	};
+	if (zone == 3) s.asym = lean(1.0 / std::sqrt(phi));
 	if (zone == 4) {
 		s.width = amt(std::sqrt(phi), 0.1);
 		s.edge = amt(phi, 0.3);
 		s.phase = amt(phi * std::sqrt(phi), 0.7);
-		s.asym = amt(phi * phi, 0.5);
+		s.asym = lean(phi * phi);
 	}
 	return s;
 }
@@ -192,7 +214,11 @@ double windowRestated(double turn, int petals, double width, double edge, const 
 		const double centre = (j + 0.5 + pw::kSymPhaseSpan * sym.phase * (tri((j + 1) / std::pow(phi, 4)) - 0.5)) / petals;
 		const double w = std::clamp(width * (1.0 + pw::kSymWidthSpan * sym.width * (2.0 * tri((j + 1) / phi) - 1.0)), pw::kWidthMin, 1.0);
 		const double e = std::clamp(edge + pw::kSymEdgeSpan * sym.edge * (tri((j + 1) / std::pow(phi, 3)) - 0.5), 0.0, 1.0);
-		const double k = pw::kSymAsymSpan * sym.asym * (2.0 * tri((j + 1) / std::pow(phi, 5)) - 1.0);
+		// THE COMMON LEAN, each petal 1 +- 0.3 x its golden point, the ring's most-leaning petal at 0.95 x |lean|.
+		const auto vary = [&](int i) { return 1.0 + 0.3 * (2.0 * tri((i + 1) / std::pow(phi, 5)) - 1.0); };
+		double most = 0.0;
+		for (int i = 0; i < petals; ++i) most = std::max(most, vary(i));
+		const double k = sym.asym == 0.0 ? 0.0 : 0.95 * sym.asym * vary(j) / most;
 		const double sd = wrapHalf(turn - centre) * petals;
 		const double d = std::fabs(sd);
 		if (d >= 0.5 * w) {
@@ -230,16 +256,16 @@ TEST_CASE("Pinwheel's laws: a rotor balances where freeSpeedOf says, the outline
 	}
 	const auto bend = [](double u) {
 		const double h = 1.0e-3;
-		return pw::petalOutlineOf(u + h, 1.0f) - 2.0 * pw::petalOutlineOf(u, 1.0f) + pw::petalOutlineOf(u - h, 1.0f);
+		return pw::petalOutlineOf(u + h, 0.6f) - 2.0 * pw::petalOutlineOf(u, 0.6f) + pw::petalOutlineOf(u - h, 0.6f);
 	};
 	CHECK(bend(0.1) < 0.0); // the sides bow out low
 	CHECK(bend(0.9) > 0.0); // then curve in to the point
-	CHECK((1.0 - pw::petalOutlineOf(0.999, 1.0f)) / 0.001 > 1.0);
+	CHECK((1.0 - pw::petalOutlineOf(0.999, 0.6f)) / 0.001 > 1.0);
 	CHECK((1.0 - pw::petalOutlineOf(0.999, 0.0f)) / 0.001 < 0.01);
-	const double atTip = (1.0 - pw::petalOutlineOf(1.0 - 1.0e-7, 1.0f)) / 1.0e-7;
+	const double atTip = (1.0 - pw::petalOutlineOf(1.0 - 1.0e-7, 0.6f)) / 1.0e-7;
 	CHECK(std::isfinite(atTip));
 	CHECK(atTip < 1.0e3);
-	CHECK((1.0 - pw::petalOutlineOf(1.0 - 1.0e-7, 1.0f, 0.05)) / 1.0e-7 < atTip); // floored, blunter in the sound
+	CHECK((1.0 - pw::petalOutlineOf(1.0 - 1.0e-7, 0.6f, 0.05)) / 1.0e-7 < atTip); // floored, blunter in the sound
 	// THE LADDER AT 120 BPM, in turns, straight rungs only: a turn every 4, 2, 1, 1/2, 1/4, 1/8 beats is 0.5 .. 16 a second.
 	CHECK(pw::rungOf(5.0, 0, 64.0, 0.5) == 3);
 	CHECK(pw::rungOf(6.0, 3, 64.0, 0.5) == 3);
@@ -803,6 +829,71 @@ TEST_CASE("Pinwheel's partial Clutch does not phase-lock: it drifts around the b
 	CHECK(pw::clutchPhaseWeightOf(1.0) == 1.0);
 }
 
+TEST_CASE("Pinwheel's Edge runs round to lotus to square: 0.6 is the old lotus to the bit, 1 a flat-topped gate with vertical sides, monotone between") {
+	// EDGE 0.6 IS TODAY's OLD EDGE 1, exactly, with and without a floor.
+	for (const double floorU : { 0.0, 0.01, 0.05 }) {
+		for (int i = 0; i <= 200; ++i) {
+			const double u = i / 200.0;
+			CHECK(pw::petalOutlineOf(u, 0.6f, floorU) == oldOutline(u, 1.0, floorU));
+		}
+	}
+	// AND EDGE 0.3 IS THE OLD 0.5: the first half is the old law, rescaled.
+	for (int i = 0; i <= 50; ++i) {
+		const double u = i / 50.0;
+		CHECK(pw::petalOutlineOf(u, 0.3f) == doctest::Approx(oldOutline(u, static_cast<double>(0.3f) / static_cast<double>(0.6f), 0.0)).epsilon(1e-12));
+	}
+	// EDGE 1: FLAT ACROSS THE TOP, the sides rising within max(kSquareRise, the floor) — only the floor slows them.
+	for (const double floorU : { 0.0, 0.02 }) {
+		CAPTURE(floorU);
+		const double rise = std::max(pw::kSquareRise, floorU);
+		for (int i = 0; i <= 100; ++i) {
+			const double u = rise + (1.0 - rise) * i / 100.0;
+			CHECK(pw::petalOutlineOf(u, 1.0f, floorU) == 1.0); // flat
+		}
+		CHECK(pw::petalOutlineOf(0.0, 1.0f, floorU) == 0.0);
+		CHECK(pw::petalOutlineOf(0.5 * rise, 1.0f, floorU) == doctest::Approx(0.5).epsilon(1e-12)); // straight up the side
+	}
+	// MONOTONE IN EDGE WITHIN EACH HALF, at every u: no overshoot. Round to lotus moves each point one way (out at the
+	// shoulders, in toward the lotus's point, which lies inside the round petal near its tip); lotus to square moves every
+	// point out (the square contains the lotus), the point flattening into the top.
+	for (int i = 1; i < 100; ++i) {
+		const double u = i / 100.0;
+		CAPTURE(u);
+		const auto oneWay = [&](int from, int to) {
+			const double first = pw::petalOutlineOf(u, static_cast<float>(from) / 100.0f);
+			const double last = pw::petalOutlineOf(u, static_cast<float>(to) / 100.0f);
+			const double sign = last >= first ? 1.0 : -1.0;
+			double was = first;
+			bool ok = true;
+			for (int k = from + 1; k <= to; ++k) {
+				const double now = pw::petalOutlineOf(u, static_cast<float>(k) / 100.0f);
+				ok = ok && sign * (now - was) >= -1.0e-12;
+				was = now;
+			}
+			return std::pair<bool, double> { ok, sign };
+		};
+		CHECK(oneWay(0, 60).first);
+		const auto [squareOk, squareSign] = oneWay(60, 100);
+		CHECK(squareOk);
+		CHECK(squareSign > 0.0); // the square only ever widens the lotus
+	}
+	// THE RESTATEMENT AT EVERY EDGE (the window's tests use it), and the window of one square petal is the outline.
+	for (const float e : { 0.0f, 0.2f, 0.6f, 0.75f, 1.0f }) {
+		for (const double u : { 0.0005, 0.05, 0.3, 0.7, 0.999 }) {
+			CHECK(pw::petalOutlineOf(u, e, 0.01) == doctest::Approx(outlineRestated(u, e, 0.01)).epsilon(1e-12));
+		}
+	}
+	std::array<pw::Petal, pw::kPetalsMax> sq {};
+	sq[0] = pw::Petal { 0.5, 0.6, 1.0f, 0.0 };
+	int flat = 0, covered = 0;
+	for (int i = 0; i < 100000; ++i) {
+		const double w = pw::ringWindowOf(i / 100000.0, 1, sq, 1.0);
+		covered += w > 0.0 ? 1 : 0;
+		flat += w == 1.0 ? 1 : 0;
+	}
+	CHECK(static_cast<double>(flat) / covered > 0.95); // a gate: nearly all of the petal at the top
+}
+
 TEST_CASE("Pinwheel's Asym leans a petal: its peak moves to x = k, its sides take (1 + k) and (1 - k) of it, its width unchanged; at 0 symmetric, exactly") {
 	// THE MAP, restated: [-1, k] onto 0..1, [k, 1] onto 1..0.
 	for (const double k : { -0.6, -0.2, 0.3, 0.7 }) {
@@ -862,6 +953,75 @@ TEST_CASE("Pinwheel's Asym leans a petal: its peak moves to x = k, its sides tak
 	}
 }
 
+TEST_CASE("Pinwheel's Asym leans every petal one common way, strongly: each within 30% of the ring's lean, the most at 0.95, none at 0; 0 exact") {
+	const int asym = static_cast<int>(pw::SymZone::Asym);
+	const int twist = static_cast<int>(pw::SymZone::Twist);
+	for (const int petals : { 1, 3, 5, 8, 12 }) {
+		CAPTURE(petals);
+		// THE FIRST UNIT IS THE LEAN ITSELF: at 0.3, every petal leans, and the same way; at -0.3, the other way.
+		for (const double c : { 0.3, -0.3, 0.05, 1.0, -1.0 }) {
+			CAPTURE(c);
+			const pw::Symmetry sym = pw::symmetryOf(asym, c);
+			CHECK(sym.asym == c); // straight: 0 to full over the first unit, its sign the coordinate's
+			double most = 0.0;
+			for (int j = 0; j < petals; ++j) {
+				const double k = pw::petalOf(j, petals, 0.6, 0.12f, sym).skew;
+				CAPTURE(j);
+				CHECK(k * c > 0.0);                                               // non-zero, the common sign
+				CHECK(std::fabs(k) >= 0.95 * std::fabs(c) * 0.7 / 1.3 - 1e-12);  // no petal far below the most
+				CHECK(std::fabs(k) <= 0.95 * std::fabs(c) + 1e-12);
+				most = std::max(most, std::fabs(k));
+			}
+			CHECK(most == doctest::Approx(0.95 * std::fabs(c)).epsilon(1e-12)); // the most-leaning at 0.95 x the lean
+		}
+		// AT FULL LEAN THE STRONGEST PETAL REACHES 0.95 OF ITS HALF-WIDTH, and each is within +-30% of the common lean.
+		const pw::Symmetry full = pw::symmetryOf(asym, 1.0);
+		for (int j = 0; j < petals; ++j) {
+			const double tri = pw::petalTriangleOf(j, 5);
+			const double vary = 1.0 + 0.3 * (2.0 * tri - 1.0);
+			const double common = pw::petalOf(j, petals, 0.6, 0.12f, full).skew / vary; // the same for every petal
+			CHECK(common == doctest::Approx(pw::petalOf(0, petals, 0.6, 0.12f, full).skew / (1.0 + 0.3 * (2.0 * pw::petalTriangleOf(0, 5) - 1.0))).epsilon(1e-12));
+			CHECK(vary >= 0.7 - 1e-12);
+			CHECK(vary <= 1.3 + 1e-12);
+		}
+		// COORDINATE 0: symmetric, exactly, for Asym and Twist.
+		for (const int z : { asym, twist }) {
+			const pw::Symmetry none = pw::symmetryOf(z, 0.0);
+			CHECK(none.asym == 0.0);
+			for (int j = 0; j < petals; ++j) {
+				CHECK(pw::petalOf(j, petals, 0.6, 0.12f, none).skew == 0.0);
+			}
+		}
+		// TWIST LEANS THE RING TOGETHER TOO, by the same law at its own rate: every petal one way at a modest coordinate.
+		const pw::Symmetry tw = pw::symmetryOf(twist, 0.3);
+		CHECK(tw.asym == 0.3);
+		for (int j = 0; j < petals; ++j) {
+			CHECK(pw::petalOf(j, petals, 0.6, 0.12f, tw).skew > 0.0);
+		}
+	}
+	// PAST THE UNIT IT WANDERS, continuous at the unit, and reaches the other sign.
+	CHECK(pw::leanOf(1.0 + 1.0e-9, pw::kPhiPowHalfDown) == doctest::Approx(1.0).epsilon(1e-6));
+	bool flips = false;
+	for (int i = 0; i < 4000; ++i) {
+		flips = flips || pw::leanOf(1.0 + i * 0.01, pw::kPhiPowHalfDown) < -0.5;
+	}
+	CHECK(flips);
+	// THE LEAN REACHES THE SOUND: at 0.3, a lean of the window's peak off every petal's centre, the same way.
+	pw::Settings s = base();
+	s.breeze = 0.6f;
+	only(s, pw::Effect::Gate, 0.0f);
+	rot(s, 0).petals = 5;
+	rot(s, 0).symZone = asym;
+	rot(s, 0).sym[static_cast<size_t>(asym)] = 0.3f;
+	auto e = made(s);
+	float l = 0.0f, r = 0.0f;
+	e->tick();
+	e->processStereo(&l, &r, 1);
+	for (int j = 0; j < 5; ++j) {
+		CHECK(e->petalForTest(0, j).skew > 0.0);
+	}
+}
+
 TEST_CASE("Pinwheel's window is the petals' outline across each, at their Symmetry: 0 alike and even, each zone by value") {
 	for (const int zone : { 0, 1, 2, 3, 4 }) {
 		for (const double coord : { 0.0, 0.7, 3.3 }) {
@@ -891,7 +1051,9 @@ TEST_CASE("Pinwheel's window is the petals' outline across each, at their Symmet
 				inside += want > 0.0 ? 1 : 0;
 			}
 			CHECK(inside > 1000);
-			CHECK(worst < 1e-5);
+			// 5e-5: a petal Symmetry's Edge zone pushes past 0.6 has the square's near-vertical sides (slope ~ 1 / 1e-3),
+			// where the angle's float rounding (~1e-8 of a turn) moves the window by ~1e-5.
+			CHECK(worst < 5e-5);
 			// AT 0, EVERY PETAL ALIKE AND EVEN, exactly; past it, the zone's own differ and the rest do not.
 			const pw::Petal p0 = e->petalForTest(0, 0);
 			bool widths = false, edges = false, centres = false, skews = false;
@@ -919,7 +1081,8 @@ TEST_CASE("Pinwheel's window is the petals' outline across each, at their Symmet
 				CHECK(centres == (zone == 2 || zone == 4));
 				CHECK(skews == (zone == 3 || zone == 4)); // Twist includes Asym
 				if (zone == 3) {
-					CHECK(leansBoth); // petals lean both ways
+					CHECK_FALSE(leansBoth); // every petal one common way (the ring's lean), varied in amount only
+					CHECK((lo < 0.0) != (hi > 0.0)); // one side only
 				}
 			}
 		}
@@ -2216,7 +2379,7 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		{ 15, "pinwheel_crown_on" }, { 16, "pinwheel_crown_ratio" }, { 17, "pinwheel_crown_depth" },
 	};
 	int at = 18;
-	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "edge",
+	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "outline",
 		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_asym", "sym_twist" };
 	for (int k = 0; k < 3; ++k) {
 		const std::string r = "pinwheel_r" + std::to_string(k + 1) + "_";

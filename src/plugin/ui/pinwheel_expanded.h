@@ -117,7 +117,7 @@ public:
 	static constexpr float kEffectRowGap = 6.0f;
 	static constexpr float kSmallKnob = 22.0f; ///< a secondary setting's face
 	static constexpr float kSmallCell = 38.0f;
-	static constexpr float kBoxCell = 44.0f;
+	static constexpr float kBoxCell = 56.0f; ///< a stacked cell of compact boxes: "Slice" beside "1/64" and the caret is 51 px
 	/// THE ROWS, BALANCED (no row more than a cell wider than another): each effect's settings in cells, a cell one knob or
 	/// a STACK — a box and a chip, or the Filter's Type, Key and Drive — so the widest (Repeat's and the Filter's) is Depth,
 	/// a stack and two small knobs.

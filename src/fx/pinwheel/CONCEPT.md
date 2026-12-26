@@ -77,15 +77,18 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
   - Width: how much of each petal's share of the ring it covers. Its handle is on the picture: drag the ring outward
     for wider.
   - Edge: the petal's outline, and the chop is its shape. The picture draws it and the sound is cut by it, through one
-    function. At the bottom the petal is round, a smooth swell. At the top it is a lotus, an ogee: sides that bow out
+    function. At the bottom the petal is round, a smooth swell. At 60% it is a lotus, an ogee: sides that bow out
     low on the petal, then curve in to meet at a sharp point. The bow rises steeply off the side, a hard chop, so stabs
-    stay stabs. Every steep part lasts at least about 0.3 ms, so the point never clicks.
+    stay stabs. At the top it is a square, a hard gate: the sides rise straight up and the top is flat across the
+    petal. From the lotus to the square the point flattens out as the sides go upright. Every steep part lasts at
+    least about 0.3 ms, so neither the point nor the square's sides click.
   - Symmetry: a house mode cell with five zones (Width, Edge, Phase, Asym, Twist), each with its own unbounded
     coordinate. At 0 every petal is identical, symmetric and evenly spaced, exactly. Moving the coordinate varies the
     petals one from another on phi triangles, as Murmuration's Motion and Disperser's Twist do. Width varies their
-    widths, Edge their outlines, Phase their spacing, and Asym how each leans: one side steeper, the other longer, so
-    the chop's attack and release differ — a sharp attack with a slow release (a plucked chop) or a swell that cuts
-    off — each petal its own way. Twist moves all four at once at incommensurate rates. The sound and the picture use
+    widths, Edge their outlines, Phase their spacing, and Asym how they lean: one side steeper, the other longer, so
+    the chop's attack and release differ. Asym leans the whole ring one way together. Turned up from 0, every petal
+    swells and cuts off; turned down, every petal gets a sharp attack and a slow release (a plucked chop). Each petal's lean differs a little from the ring's (within 30%), but none cancels. Twist moves all four at
+    once at incommensurate rates, its lean by the same law. The sound and the picture use
     the same per-petal values.
 - **The effects**, a column left of the picture, one of each, acting in this order:
   - Repeat (Depth, Slice, Decay, Pitch, Rev): each petal catches a slice of the sound as it arrives and rolls it while
@@ -151,9 +154,11 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
 
 The picture is an abstract line-art flower, face on, centred, with no stem, drawn from the engine. Each rotor is a ring
 of petals at its own radius, rotor 1 innermost, turning at its own real speed. Each petal is drawn by its outline
-(`petalOutlineOf`, the very curve that cuts the sound) at its own centre, width, edge and lean from Symmetry. A petal's
-outline is a stroke whose weight is its rotor's Mass: a band between two copies of the outline offset in width, tapering
-to 1 px at the tip and at both base corners. It brightens while it acts. A ring that is off is a faint dotted circle.
+(`petalOutlineOf`, the very curve that cuts the sound) at its own centre, width, edge and lean from Symmetry. Its
+points are packed tighter toward the corners, so a square petal's upright sides are drawn upright. A petal's outline
+is a stroke whose weight is its rotor's Mass: a band between two copies of the outline offset in width, tapering to
+1 px at the tip and at both base corners. The taper follows the position across the petal, so on a square petal it
+is 1 px up the sides and at the top corners, and heaviest across the middle of the top. It brightens while it acts. A ring that is off is a faint dotted circle.
 The crown is a fine violet fringe of many thin petals in a band of its own round the centre gauge, inside rotor 1's
 ring. It is drawn whenever the crown is on: faint while nothing is heard, so you can see where it is, brightening as the
 ear grows sure (after its Hold), and as dense as the pitch heard is high. It is hidden only when the crown is off.
@@ -179,8 +184,8 @@ armable and routable).
    rotor 3 for **Repeat**, a roll on every pass. Add **Doppler** for a rotary wobble.
 5. On drums, turn on **Hits** and raise **Gust**: every hit shoves the rotors, so a busy fill spins them up and a
    breakdown lets them coast.
-6. On a dubstep bass, set **Gate** with Depth full and **Edge** high (lotus petals) for stabs, or route **Filter**
-   with some **Reso** for the wub. Turn **Governor** to its top with **Steps** on: the bass chops on the grid, and
+6. On a dubstep bass, set **Gate** with Depth full and **Edge** at 60% (lotus petals) for stabs, or at the top for a
+   square gate, or route **Filter** with some **Reso** for the wub. Turn **Governor** to its top with **Steps** on: the bass chops on the grid, and
    playing harder (or a **Gust** on **Notes**) climbs it from eighths to sixteenths and lets it fall back. Pull rotor
    2's **Clutch** down and give it a light **Mass**, so it climbs first. Route **Rotor 1** to a second bass's volume
    or a reverb's send so they move in the same rhythm.
@@ -215,17 +220,27 @@ armable and routable).
   once the free speed is two thirds of an octave from it), so a steady sound never flickers between rates. Each rotor
   with its own law chooses its own.
 - **A petal's shape** over its pass is its outline across it: u = 1 - d / (w / 2), d the turn's distance from the
-  petal's centre in petal shares, and petalOutlineOf(u) = sin^2(pi u / 2) blended by Edge into the lotus:
-  kLotusBow x (1 - (1 - u / kLotusBowWidth)^3), the bow, plus the rest x a spire,
-  1 - ((1 - u + tau)^m - tau^m) / ((1 + tau)^m - tau^m), m = kLotusSpire, tau the tip's rounding. Both steep parts are
-  floored at about 0.3 ms. A rotor's window is the largest over its petals.
+  petal's centre in petal shares. petalOutlineOf(u) has three shapes:
+  - the round, sin^2(pi u / 2);
+  - the lotus, kLotusBow x (1 - (1 - u / kLotusBowWidth)^3) (the bow) plus the rest x a spire,
+    1 - ((1 - u + tau)^m - tau^m) / ((1 + tau)^m - tau^m), with m = kLotusSpire and tau the tip's rounding;
+  - the square, min(1, u / w), with w = max(1e-3, the floor).
+  Edge blends them in two linear halves: round to lotus by Edge / 0.6 over 0 .. 0.6, so 0.6 is exactly what Edge 1
+  was before, then lotus to square by (Edge - 0.6) / 0.4 over 0.6 .. 1. Each half moves every point of the outline
+  one way (the square holds the lotus, so the second half only widens). Every steep part, the square's sides among
+  them, is floored at about 0.3 ms. A rotor's window is the largest over its petals. Edge is stored under the key
+  `pinwheel_rN_outline`; the old `pinwheel_rN_edge`, on the old scale, is dropped, since nothing has shipped.
 - **Symmetry** gives each zone's amount as fade x (0.4 + 0.6 x tri(coord x rate + offset)), fading in over the first
-  half unit and exactly 0 at 0. Width, Edge, Phase and Asym use rate phi^-1/2; Twist uses phi^1/2, phi, phi^3/2 and
-  phi^2 for width, edge, phase and asym. Petal j takes the triangle tri((j + 1) / phi^p) (p = 1 width, 3 edge, 4
+  half unit and exactly 0 at 0. Width, Edge and Phase use rate phi^-1/2; Twist uses phi^1/2, phi and phi^3/2 for
+  width, edge and phase. The lean is signed instead, `leanOf(c, rate)`, with rate phi^-1/2 for Asym and phi^2 for
+  Twist. Over the first unit it is c itself, so it runs 0 to full and takes the coordinate's sign. Past that it is
+  sign(c) x (1 - 2 tri((|c| - 1) rate / 2)) x (0.6 + 0.4 (1 - tri((|c| - 1) rate phi))), which is continuous at the
+  unit and wanders both the amount and the sign. Petal j takes the triangle tri((j + 1) / phi^p) (p = 1 width, 3 edge, 4
   phase, 5 asym — since phi^-n is an integer plus F(n) phi, these are tri(F(n) (j + 1) phi) for F = 1, 2, 3, 5, four
   distinct sequences; not 2, whose triangles are 1's, since 1 / phi^2 = 1 - 1 / phi): its centre
   (j + 1/2 + 0.8 phase (t - 1/2)) / P, its width w (1 + 0.8 width (2t - 1)), its edge E + edge (t - 1/2), and its skew
-  k = 0.8 asym (2t - 1), both signs.
+  k = 0.95 lean (1 + 0.3 (2t - 1)) / max over the ring's petals of (1 + 0.3 (2t - 1)). Every petal has the lean's sign
+  and lies within 30% of it, and the most-leaning petal sits at exactly 0.95 x |lean| of its half-width.
 - **Asym's lean** maps x across the petal (-1 the side the reader meets first, 1 the other) onto the symmetric
   outline's 0..1 with the peak moved to x = k: [-1, k] onto its rise, [k, 1] onto its fall, u = (x + 1) / (k + 1) or
   (1 - x) / (1 - k). The petal's width is unchanged; its sides take (1 + k) and (1 - k) of it, each side's steep part
