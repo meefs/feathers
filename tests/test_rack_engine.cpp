@@ -6845,3 +6845,75 @@ TEST_CASE("a reset empties the made-note ledger: the voices it would end are gon
 	rig.send(device::NoteEvent::Kind::Off, 60);
 	CHECK(tallyKey(rig.all, 72).offs == 0);
 }
+
+TEST_CASE("a core source its holder declares windowed is read per sample by a windowed control; one nobody declares reads its cell, as before") {
+	namespace bu = feathers::fx::busutil;
+	SlotRig rig;
+	constexpr DeviceInstanceId kBus = 21;
+	const size_t gain = static_cast<size_t>(bu::Param::Gain);
+	const device::ParamDesc& pd = bu::kDescriptor.params[gain];
+	const double span = device::routeSpanOf(pd);
+	rack::ChainState s(kAxes.deviceSlots, 1);
+	REQUIRE(s.append(0, defaultRow(bu::kTraits.tag, bu::kDescriptor, kBus)));
+	rig.publish(s);
+	rig.drain();
+	const size_t lane = rig.laneOf(kBus);
+	constexpr float kAmount = 0.5f;
+	rig.engine.setRouteAmount(backplane::Source::core(0), backplane::Destination::control(kBus, gain), kAmount);
+	rig.engine.setRouteAmount(backplane::Source::core(1), backplane::Destination::control(kBus, gain), kAmount);
+	const float base = rig.engine.fieldAt(lane, gain);
+	// UNDECLARED: macro 0 at 0.3 and macro 1 at 0.2, cells only — the control is flat at their sum, exactly as before.
+	rig.engine.setMacro(0, 0.3f);
+	rig.engine.setMacro(1, 0.2f);
+	rig.block();
+	const float* w = rig.engine.controlWindowForTest(lane, gain);
+	REQUIRE(w != nullptr);
+	CHECK(device::tickWindowFlat(w));
+	CHECK_FALSE(rig.engine.macroWindowed(0));
+	// DECLARED: macro 0 a ramp across the tick, macro 1 still a cell. The control follows the ramp sample by sample,
+	// macro 1 adding its cell at every sample.
+	rig.engine.setMacroWindowed(0, true);
+	std::array<float, device::kTickWindow> ramp {};
+	for (int i = 0; i < device::kTickWindow; ++i) {
+		ramp[static_cast<size_t>(i)] = static_cast<float>(i) / 63.0f;
+	}
+	rig.engine.setMacro(0, ramp.back());
+	rig.engine.setMacroWindow(0, ramp.data());
+	rig.block();
+	w = rig.engine.controlWindowForTest(lane, gain);
+	REQUIRE(w != nullptr);
+	REQUIRE_FALSE(device::tickWindowFlat(w));
+	bool perSample = true;
+	for (int i = 0; i < device::kTickWindow; ++i) {
+		CAPTURE(i);
+		// RESTATED: the two routes' terms summed in double, `resolveWindowInto`'s order (macro 0's then macro 1's).
+		const double offset = static_cast<double>(kAmount) * static_cast<double>(ramp[static_cast<size_t>(i)]) * span
+		                      + static_cast<double>(kAmount) * static_cast<double>(0.2f) * span;
+		const float want = static_cast<float>(device::withRouteOffset(pd, static_cast<double>(base), offset));
+		perSample = perSample && w[i] == want;
+	}
+	CHECK(perSample);
+	CHECK(rig.engine.macro(0) == ramp.back()); // the cell is the tick's end
+	// A SCALAR WRITE AFTER IT FLATTENS THE WINDOW AT THE NEW CELL: no stale ramp behind it.
+	rig.engine.setMacro(0, 0.4f);
+	const float* mw = rig.engine.macroWindowForTest(0);
+	REQUIRE(mw != nullptr);
+	CHECK(device::tickWindowFlat(mw));
+	CHECK(mw[0] == 0.4f);
+	CHECK(mw[63] == 0.4f);
+	rig.block();
+	CHECK(device::tickWindowFlat(rig.engine.controlWindowForTest(lane, gain)));
+	CHECK(rig.engine.resolvedFieldForTest(lane, gain)
+	      == doctest::Approx(device::withRouteOffset(pd, static_cast<double>(base),
+	                                                 static_cast<double>(kAmount) * static_cast<double>(0.4f) * span
+	                                                     + static_cast<double>(kAmount) * static_cast<double>(0.2f) * span))
+	             .epsilon(1e-6));
+	// BIPOLAR: the window spells each sample as the cell does, 2v - 1.
+	rig.engine.setMacroBipolar(0, true);
+	rig.engine.setMacro(0, ramp.back());
+	rig.engine.setMacroWindow(0, ramp.data());
+	mw = rig.engine.macroWindowForTest(0);
+	CHECK(mw[0] == -1.0f);
+	CHECK(mw[63] == 1.0f);
+	CHECK(mw[63] == rig.engine.macroReading(0));
+}

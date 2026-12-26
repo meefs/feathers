@@ -539,6 +539,46 @@ TEST_CASE("a published source is clamped to the range its polarity declares") {
 	CHECK(chain.engine().macro(1) == doctest::Approx(1.0f));
 }
 
+TEST_CASE("a source published as a tick window reaches the macro's window as itself, sample by sample, its end the cell") {
+	InnerChain chain { rack::kRackAxes };
+	chain.prepare(kRate, 4096);
+	chain.adopt(kProbes);
+	// UNDECLARED: a window handed in changes the cell (its end) and leaves no window behind — the macro reads as before.
+	std::array<float, device::kTickWindow> bi {}, uni {};
+	for (int i = 0; i < device::kTickWindow; ++i) {
+		bi[static_cast<size_t>(i)] = -1.0f + 2.0f * static_cast<float>(i) / 63.0f; // -1 .. +1, 0 near the middle
+		uni[static_cast<size_t>(i)] = 0.25f + 0.5f * static_cast<float>(i) / 63.0f;
+	}
+	chain.setCoreBipolar(0, true);
+	chain.setCoreWindowed(0, true);
+	chain.setCoreWindowed(1, true);
+	chain.publishCoreSourceWindow(0, bi.data());
+	chain.publishCoreSourceWindow(1, uni.data());
+	const float* w0 = chain.engine().macroWindowForTest(0);
+	const float* w1 = chain.engine().macroWindowForTest(1);
+	REQUIRE(w0 != nullptr);
+	REQUIRE(w1 != nullptr);
+	CHECK_FALSE(device::tickWindowFlat(w0));
+	CHECK_FALSE(device::tickWindowFlat(w1));
+	double worst0 = 0.0, worst1 = 0.0;
+	for (int i = 0; i < device::kTickWindow; ++i) {
+		// THE BIPOLAR ONE AS ITSELF (-1 .. +1, not 2v - 1 of itself), THE UNIPOLAR ONE STRAIGHT THROUGH.
+		worst0 = std::max(worst0, std::fabs(static_cast<double>(w0[i]) - bi[static_cast<size_t>(i)]));
+		worst1 = std::max(worst1, std::fabs(static_cast<double>(w1[i]) - uni[static_cast<size_t>(i)]));
+	}
+	CHECK(worst0 < 1e-6);
+	CHECK(worst1 < 1e-6);
+	// THE CELL IS THE TICK's END, so a block-rate reader agrees with it.
+	CHECK(chain.engine().macroReading(0) == w0[63]);
+	CHECK(chain.engine().macroReading(1) == w1[63]);
+	// A FLAT WINDOW IS FLAGGED FLAT.
+	std::array<float, device::kTickWindow> still {};
+	still.fill(0.5f);
+	chain.publishCoreSourceWindow(1, still.data());
+	CHECK(device::tickWindowFlat(w1));
+	CHECK(w1[10] == 0.5f);
+}
+
 //================================================================================================//
 // THE BODY — ContainerOps::saveState / loadState                                                  //
 //================================================================================================//

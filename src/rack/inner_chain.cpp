@@ -28,6 +28,7 @@
 #include "device/tick_window.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -398,6 +399,24 @@ void InnerChain::publishCoreSource(size_t index, float value) {
 	const float v = engine_.macroBipolar(index) ? 0.5f * (std::clamp(value, -1.0f, 1.0f) + 1.0f)
 	                                            : std::clamp(value, 0.0f, 1.0f);
 	engine_.setMacro(index, v);
+}
+
+void InnerChain::setCoreWindowed(size_t index, bool windowed) { engine_.setMacroWindowed(index, windowed); }
+
+void InnerChain::publishCoreSourceWindow(size_t index, const float* window) {
+	if (window == nullptr) {
+		return;
+	}
+	// `publishCoreSource`'s un-mapping, per sample: the source's reading in, the macro's 0..1 stored units out.
+	std::array<float, device::kTickWindow> raw {};
+	const bool bipolar = engine_.macroBipolar(index);
+	for (int s = 0; s < device::kTickWindow; ++s) {
+		const float v = window[s];
+		raw[static_cast<size_t>(s)] = !std::isfinite(v) ? v : bipolar ? 0.5f * (std::clamp(v, -1.0f, 1.0f) + 1.0f) : std::clamp(v, 0.0f, 1.0f);
+	}
+	// THE CELL FIRST, AT THE TICK's END (it re-flattens the window), THEN THE WINDOW.
+	engine_.setMacro(index, raw[static_cast<size_t>(device::kTickWindow - 1)]);
+	engine_.setMacroWindow(index, raw.data());
 }
 
 /// End the inner block in flight, if one is.

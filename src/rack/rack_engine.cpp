@@ -328,6 +328,7 @@ RackEngine::RackEngine(const backplane::Axes& axes, const device::Catalogue& cat
       graphOwned_(std::make_unique<backplane::Graph>(axes, 1, edgeCapacityFor(axes), ids_)),
       graphPtr_(graphOwned_.get()), slots_(axes.deviceSlots),
       macros_(axes.coreSources, 0.0f), macroRaw_(axes.coreSources, 0.0f), macroMod_(axes.coreSources, 0.0f), macroBipolar_(axes.coreSources, 0),
+      macroWindow_(axes.coreSources * static_cast<size_t>(device::kTickWindowStride), 0.0f), macroWindowed_(axes.coreSources, 0),
       macroType_(axes.coreSources, device::MacroType::Knob), macroName_(axes.coreSources),
       readings_(axes.deviceSlots), readingHops_(axes.deviceSlots) {
 	for (size_t slot = 0; slot < readingHops_.size(); ++slot) {
@@ -337,8 +338,11 @@ RackEngine::RackEngine(const backplane::Axes& axes, const device::Catalogue& cat
 	// graph's, and a lane past it is never handed out.)
 	// THE PLAN AND ITS TWO ROUTE COPIES, AT THEIR STARTING ROOM — the old per-slot budget's size, so nothing
 	// allocates more than it did until a patch routes past it. They GROW (`reserveRoutes`, backlog OJ); nothing in
-	// them ever moves. `macros_` is sized above and never again — an input may point into it.
+	// them ever moves. `macros_` is sized above and never again — an input may point into it; `macroWindow_` alike.
 	reserveRoutes(axes.deviceSlots * 66 + axes.coreDestinations);
+	for (size_t m = 0; m < macroWindowed_.size(); ++m) {
+		macroWindow_[m * static_cast<size_t>(device::kTickWindowStride) + static_cast<size_t>(device::kTickWindow)] = 1.0f; // flat
+	}
 	inputs_ = inputPool_.view(); // what every rebuild re-takes (`rebuildInputs`)
 	// THE PARKING, SIZED FROM THE AXES HERE — twice the slots plus slack — and never resized after
 	// (backlog CF). In the body rather than the initialiser list so its place among the members is
@@ -1456,7 +1460,49 @@ void RackEngine::setMacro(size_t index, float value) {
 		// every reader of the cell is one pointer load with nothing to decide.
 		const float effective = std::clamp(value + macroMod_[index], 0.0f, 1.0f);
 		macros_[index] = macroBipolar_[index] != 0 ? 2.0f * effective - 1.0f : effective;
+		// A WINDOWED MACRO's WINDOW, FLAT AT THE NEW CELL: a scalar write is a value for the whole tick (its holder's
+		// `setMacroWindow` that follows replaces it). A macro nobody windows is not touched.
+		if (macroWindowed_[index] != 0) {
+			float* w = &macroWindow_[index * static_cast<size_t>(device::kTickWindowStride)];
+			std::fill(w, w + device::kTickWindow, macros_[index]);
+			w[device::kTickWindow] = 1.0f;
+		}
 	}
+}
+
+void RackEngine::setMacroWindowed(size_t index, bool windowed) {
+	if (index < macroWindowed_.size() && (macroWindowed_[index] != 0) != windowed) {
+		macroWindowed_[index] = windowed ? 1 : 0;
+		float* w = &macroWindow_[index * static_cast<size_t>(device::kTickWindowStride)];
+		std::fill(w, w + device::kTickWindow, macros_[index]);
+		w[device::kTickWindow] = 1.0f;
+		routesDirty_ = true; // the inputs from it point at the window, or stop, at the next rebuild
+	}
+}
+
+bool RackEngine::macroWindowed(size_t index) const {
+	return index < macroWindowed_.size() && macroWindowed_[index] != 0;
+}
+
+void RackEngine::setMacroWindow(size_t index, const float* raw) {
+	if (index >= macroWindowed_.size() || macroWindowed_[index] == 0 || raw == nullptr) {
+		return;
+	}
+	// EACH SAMPLE AS `setMacro` SPELLS THE CELL: held to 0..1, plus the host's offset, through the polarity. A sample that
+	// is not a number is the cell's value, as `setMacro` keeps what it had.
+	float* w = &macroWindow_[index * static_cast<size_t>(device::kTickWindowStride)];
+	const bool bipolar = macroBipolar_[index] != 0;
+	bool flat = true;
+	for (int s = 0; s < device::kTickWindow; ++s) {
+		float v = macros_[index];
+		if (std::isfinite(raw[s])) {
+			const float effective = std::clamp(std::clamp(raw[s], 0.0f, 1.0f) + macroMod_[index], 0.0f, 1.0f);
+			v = bipolar ? 2.0f * effective - 1.0f : effective;
+		}
+		w[s] = v;
+		flat = flat && v == w[0];
+	}
+	w[device::kTickWindow] = flat ? 1.0f : 0.0f;
 }
 
 void RackEngine::setMacroMod(size_t index, float offset) {
@@ -2683,6 +2729,12 @@ void RackEngine::rebuildInputs() noexcept {
 			// AN OUTER SOURCE'S WINDOW, when its host publishes one (a container's lane does): the same per-sample ramp a source inside the chain gives.
 			if (r.source.isOuter() && outer_.window != nullptr) {
 				window = outer_.window(outer_.host, r.source.inner());
+				windowR = window;
+			}
+			// A CORE SOURCE ITS HOLDER PUBLISHES PER SAMPLE (`setMacroWindowed`): its window, both ears; every other macro none.
+			else if (!r.source.isOuter() && !r.source.isDevice() && r.source.index < macroWindowed_.size()
+			         && macroWindowed_[r.source.index] != 0) {
+				window = &macroWindow_[r.source.index * static_cast<size_t>(device::kTickWindowStride)];
 				windowR = window;
 			}
 			uint32_t sourceLane = UINT32_MAX;

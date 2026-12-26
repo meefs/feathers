@@ -245,6 +245,12 @@ public:
 	/// is the polarity the chain reads. Call `setCoreBipolar` once, at adopt, to declare it.
 	void setCoreBipolar(size_t index, bool bipolar);
 	void publishCoreSource(size_t index, float value);
+	/// **A CORE SOURCE PER SAMPLE.** Declare it once, as the polarity is (`setCoreWindowed`), then before each inner tick
+	/// hand its 64 values in the source's own reading: each is un-mapped exactly as `publishCoreSource` un-maps one, the
+	/// last also becomes the cell (so a block-rate reader agrees with the tick's end), and every route from it reads the
+	/// window per sample. A holder that never declares is unchanged. (SKLITTER publishes block-rate; it could adopt this.)
+	void setCoreWindowed(size_t index, bool windowed);
+	void publishCoreSourceWindow(size_t index, const float* window);
 
 	/// `AudioOps::beginPerVoiceBlock` — **the drain point once a host has one** (trap T3). Returns
 	/// whether any inner device runs per voice.
