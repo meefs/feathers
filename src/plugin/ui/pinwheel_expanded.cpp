@@ -60,27 +60,32 @@ namespace {
 /// for a stepped choice); a cell of more is a STACK of compact boxes and chips, one over the next.
 struct EffectCell {
 	std::array<int, 3> sets { -1, -1, -1 };
-	bool pills = false; ///< the three as the house PillStack (one knob cell, three pills and a readout)
+	bool pills = false; ///< the three as the house PillStack (one cell, three pills and a readout)
+	/// BOXES WITHOUT A CAPTION, by place in `sets` (bit i): a two-way choice whose names say what it is ("Flip" or
+	/// "Sweep", "12 dB" or "24 dB"), so a compact box can give the caption's room to its value.
+	unsigned bare = 0u;
 	[[nodiscard]] int count() const { return (sets[0] >= 0) + (sets[1] >= 0) + (sets[2] >= 0); }
 };
-using EffectCells = std::array<EffectCell, 5>;
+using EffectCells = std::array<EffectCell, 4>;
 constexpr int S(size_t n) { return static_cast<int>(n); }
+/// EACH ROW, PACKED: its minor settings three to a pill cell, its choices stacked as boxes and chips; a 22-px knob only for
+/// the one setting a row reaches for beside its pills. Repeat and Pan 152 px, Crush and Gate 172, the Filter 190.
 constexpr std::array<EffectCells, pw::kEffects> kEffectCells { {
-	// REPEAT: [Slice over Rev] | Decay | Pitch | Stutter
-	{ { { { S(pw::set::kSlice), S(pw::set::kReverse), -1 } }, { { S(pw::set::kDecay), -1, -1 } }, { { S(pw::set::kPitch), -1, -1 } },
-	    { { S(pw::set::kStutter), -1, -1 } }, {} } },
-	// CRUSH: Bits/Rate | Jitter | Tone | Fold | Mix
-	{ { { { S(pw::set::kBalance), -1, -1 } }, { { S(pw::set::kJitter), -1, -1 } }, { { S(pw::set::kTone), -1, -1 } },
-	    { { S(pw::set::kFold), -1, -1 } }, { { S(pw::set::kMix), -1, -1 } } } },
-	// FILTER: [Type (a dropdown) over Key] | [Cutoff, Reso, Drive: the three-pill cell] | Env | Slope (a box)
-	{ { { { S(pw::set::kType), S(pw::set::kKey), -1 } }, { { S(pw::set::kHz), S(pw::set::kReso), S(pw::set::kDrive) }, true },
-	    { { S(pw::set::kEnv), -1, -1 } }, { { S(pw::set::kSlope), -1, -1 } }, {} } },
-	// GATE: Inv | Smooth | Duck | Hold | Shape
-	{ { { { S(pw::set::kInvert), -1, -1 } }, { { S(pw::set::kSmooth), -1, -1 } }, { { S(pw::set::kDuck), -1, -1 } },
-	    { { S(pw::set::kHold), -1, -1 } }, { { S(pw::set::kShape), -1, -1 } } } },
-	// PAN: Spread | Width | Mode (a box: Flip, Sweep) | Haas
-	{ { { { S(pw::set::kSpread), -1, -1 } }, { { S(pw::set::kWidth), -1, -1 } }, { { S(pw::set::kMode), -1, -1 } },
-	    { { S(pw::set::kHaas), -1, -1 } }, {} } },
+	// REPEAT: [Slice over Rev] | [Decay, Pitch, Stutter]
+	{ { { { S(pw::set::kSlice), S(pw::set::kReverse), -1 } },
+	    { { S(pw::set::kDecay), S(pw::set::kPitch), S(pw::set::kStutter) }, true }, {}, {} } },
+	// CRUSH: [Bits/Rate, Jitter, Tone] | Fold | Mix ("BITS/RATE" is wider than a small knob's caption room)
+	{ { { { S(pw::set::kBalance), S(pw::set::kJitter), S(pw::set::kTone) }, true }, { { S(pw::set::kFold), -1, -1 } },
+	    { { S(pw::set::kMix), -1, -1 } }, {} } },
+	// FILTER: [Type (a dropdown) over Key over Slope (a bare box)] | [Cutoff, Reso, Drive] | Env
+	{ { { { S(pw::set::kType), S(pw::set::kKey), S(pw::set::kSlope) }, false, 1u << 2 },
+	    { { S(pw::set::kHz), S(pw::set::kReso), S(pw::set::kDrive) }, true }, { { S(pw::set::kEnv), -1, -1 } }, {} } },
+	// GATE: Inv | [Smooth, Hold, Shape] | Duck
+	{ { { { S(pw::set::kInvert), -1, -1 } }, { { S(pw::set::kSmooth), S(pw::set::kHold), S(pw::set::kShape) }, true },
+	    { { S(pw::set::kDuck), -1, -1 } }, {} } },
+	// PAN: [Spread, Width, Haas] | [Mode] (a bare box, its own stacked cell)
+	{ { { { S(pw::set::kSpread), S(pw::set::kWidth), S(pw::set::kHaas) }, true }, { { S(pw::set::kMode), -1, -1 }, false, 1u },
+	    {}, {} } },
 } };
 
 bool offOn(const device::ParamDesc& d) {
@@ -142,8 +147,10 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	breeze_ = knob(pw::Param::Breeze, "Breeze");
 	retrig_ = chip(pw::Param::Retrig, "Retrig");
 	phase_ = knob(pw::Param::Phase, "Phase");
-	doppler_ = knob(pw::Param::Doppler, "Doppler");
-	air_ = knob(pw::Param::Air, "Air");
+	around_ = std::make_unique<PillStack>(
+	    std::array<PillStack::Spec, 2> { PillStack::Spec { &control(pw::Param::Doppler), nullptr, "Doppler" },
+	                                     PillStack::Spec { &control(pw::Param::Air), nullptr, "Air" } },
+	    "Around");
 	seed_ = box(pw::Param::Seed, "Seed");
 	rate_ = box(pw::Param::Rate, "Clock");
 	hpWet_ = std::make_unique<FaderPill>(control(pw::Param::HpWet), "HP");
@@ -172,8 +179,10 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 				addChild(row.pills.get());
 				continue;
 			}
-			const bool stacked = cell.count() > 1;
-			for (const int n : cell.sets) {
+			// A STACKED CELL: more than one setting, or a bare box (its cell a box cell, so its value has the room).
+			const bool stacked = cell.count() > 1 || cell.bare != 0u;
+			for (size_t place = 0; place < cell.sets.size(); ++place) {
+				const int n = cell.sets[place];
 				if (n < 0 || ep.setting[static_cast<size_t>(n)] == pw::kNoParam) {
 					continue;
 				}
@@ -186,7 +195,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 				else if (stacked || d.stepped) {
 					// A BOX: a stepped choice (the Filter's Type a dropdown, its choices offered by the box's menu), or any
 					// setting stacked in a shared cell, compact there.
-					auto b = box(p, d.shortName);
+					auto b = box(p, (cell.bare & (1u << place)) != 0u ? "" : d.shortName);
 					b->setCompact(stacked);
 					w = std::move(b);
 				}
@@ -257,7 +266,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), brakeTime_.get(),
 	         crownOn_.get(), crownRatio_.get(), crownDepth_.get(), trig_.get(),
 	         hits_.get(), notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), retrig_.get(), phase_.get(),
-	         doppler_.get(), air_.get(),
+	         around_.get(),
 	         seed_.get(), rate_.get(), hpWet_.get(), subThru_.get(), mix_.get() }) {
 		addChild(fr);
 	}
@@ -332,7 +341,7 @@ void PinwheelExpanded::modulationBound(ModState* mod, EditHistory* history) {
 		addChild(outputArms_[n].get());
 	}
 	layOutOutputArms();
-	for (Knob* k : { gust_.get(), breeze_.get(), phase_.get(), doppler_.get(), air_.get(), mix_.get(), brakeTime_.get(),
+	for (Knob* k : { gust_.get(), breeze_.get(), phase_.get(), mix_.get(), brakeTime_.get(),
 	                 crownDepth_.get() }) {
 		k->setModulation(mod, history);
 	}
@@ -391,7 +400,6 @@ void PinwheelExpanded::layOut() {
 	const float width = std::max(kContentWidth, visage::Frame::width() - rail - 2.0f * kPad);
 	const float y0 = kPad;
 	const auto boxY = [&](float rowY) { return rowY + (kCellHeight - ValueBox::kHeight) * 0.5f; };
-	const auto chipY = [&](float rowY) { return rowY + (kCellHeight - SwitchChip::kHeight) * 0.5f; };
 
 	// THE EFFECTS COLUMN, left, centred down the flower's height: a row each, in their order.
 	{
@@ -419,7 +427,7 @@ void PinwheelExpanded::layOut() {
 					x += kPillCell;
 					continue;
 				}
-				if (count == 1) {
+				if (count == 1 && cell.bare == 0u) {
 					visage::Frame* w = row.setting[static_cast<size_t>(cell.sets[0])].get();
 					if (dynamic_cast<Knob*>(w) != nullptr) {
 						w->setBounds(x, y + 0.5f * (kCellHeight - Knob::columnHeight(kSmallKnob)), kSmallCell, Knob::columnHeight(kSmallKnob));
@@ -496,38 +504,41 @@ void PinwheelExpanded::layOut() {
 		crownDepth_->setBounds(x + 0.5f * (kBrakeWidth - kCell), cy, kCell, kCellHeight);
 	}
 
-	// THE ROTORS' GROUPS, side by side. Row a its law: Clutch (2, 3), Mass, Drag, Top over Track, Drive, Governor·Steps;
-	// row b its petals: Ratio (2, 3), Petals, Width, Edge, Symmetry (two cells).
+	// THE ROTORS' GROUPS, side by side, five cells each. The caption line: On at the left, Drive at the right. Row a its
+	// law: Clutch (2, 3), Mass, Drag, Top over Track, Governor·Steps; row b its petals: Ratio (2, 3) over Petals, Width,
+	// Edge, Symmetry (two cells).
 	const float groupsTop = y0 + kFlower + kRowGap;
 	for (int k = 0; k < pw::kRotors; ++k) {
 		Group& g = rotors_[static_cast<size_t>(k)];
 		const float gx = left + static_cast<float>(k) * (kGroupWidth + kGroupGap);
 		groups_[static_cast<size_t>(k)] = { gx - 4.0f, groupsTop - 2.0f, kGroupWidth + 8.0f, kGroupHeight };
-		g.on->setBounds(gx + 2.0f, groupsTop + 0.5f * (kCaptionHeight - SwitchChip::kHeight), 58.0f, SwitchChip::kHeight);
+		const float captionChipY = groupsTop + 0.5f * (kCaptionHeight - SwitchChip::kHeight);
+		g.on->setBounds(gx + 2.0f, captionChipY, 58.0f, SwitchChip::kHeight);
+		g.drive->setBounds(gx + kGroupWidth - kCell + 2.0f, captionChipY, kCell - 4.0f, SwitchChip::kHeight);
 		const float a = groupsTop + kCaptionHeight;
 		const float b = a + kCellHeight + kStackGap;
 		const auto cellX = [&](int c) { return gx + static_cast<float>(c) * kCell; };
+		// TWO STACKED BOXES (2 x 28) IN THE 59 px COLUMN, 2 px between, the pair centred: Top over Track, Ratio over Petals.
+		constexpr float kPairGap = 2.0f;
+		static_assert(2.0f * ValueBox::kHeight + kPairGap <= kCellHeight);
+		const auto pairTop = [&](float rowY) { return rowY + 0.5f * (kCellHeight - 2.0f * ValueBox::kHeight - kPairGap); };
 		if (g.clutch != nullptr) {
 			g.clutch->setBounds(cellX(0), a, kCell, kCellHeight);
-			g.ratio->setBounds(cellX(0) + 2.0f, boxY(b), kCell - 4.0f, ValueBox::kHeight);
+			g.ratio->setBounds(cellX(0) + 2.0f, pairTop(b), kCell - 4.0f, ValueBox::kHeight);
+			g.petals->setBounds(cellX(0) + 2.0f, pairTop(b) + ValueBox::kHeight + kPairGap, kCell - 4.0f, ValueBox::kHeight);
+		}
+		else {
+			g.petals->setBounds(cellX(0) + 2.0f, boxY(b), kCell - 4.0f, ValueBox::kHeight);
 		}
 		g.mass->setBounds(cellX(1), a, kCell, kCellHeight);
 		g.drag->setBounds(cellX(2), a, kCell, kCellHeight);
-		{
-			// TWO STACKED BOXES (2 x 28) IN THE 59 px COLUMN, 2 px between, the pair centred.
-			constexpr float kPairGap = 2.0f;
-			static_assert(2.0f * ValueBox::kHeight + kPairGap <= kCellHeight);
-			const float top = a + 0.5f * (kCellHeight - 2.0f * ValueBox::kHeight - kPairGap);
-			g.top->setBounds(cellX(3) + 2.0f, top, kCell - 4.0f, ValueBox::kHeight);
-			g.track->setBounds(cellX(3) + 2.0f, top + ValueBox::kHeight + kPairGap, kCell - 4.0f, ValueBox::kHeight);
-		}
-		g.drive->setBounds(cellX(4) + 2.0f, chipY(a), kCell - 4.0f, SwitchChip::kHeight);
-		g.governor->setBounds(cellX(5), a, kCell, kCellHeight);
+		g.top->setBounds(cellX(3) + 2.0f, pairTop(a), kCell - 4.0f, ValueBox::kHeight);
+		g.track->setBounds(cellX(3) + 2.0f, pairTop(a) + ValueBox::kHeight + kPairGap, kCell - 4.0f, ValueBox::kHeight);
+		g.governor->setBounds(cellX(4), a, kCell, kCellHeight);
 		NameChip::place(*g.governor, *g.steps);
-		g.petals->setBounds(cellX(1) + 2.0f, boxY(b), kCell - 4.0f, ValueBox::kHeight);
-		g.width->setBounds(cellX(2), b, kCell, kCellHeight);
-		g.edge->setBounds(cellX(3), b, kCell, kCellHeight);
-		g.sym->setBounds(cellX(4), b, 2.0f * kCell, kCellHeight);
+		g.width->setBounds(cellX(1), b, kCell, kCellHeight);
+		g.edge->setBounds(cellX(2), b, kCell, kCellHeight);
+		g.sym->setBounds(cellX(3), b, 2.0f * kCell, kCellHeight);
 		(void)g.sym->refresh();
 	}
 
@@ -540,8 +551,13 @@ void PinwheelExpanded::layOut() {
 	trig_->setBounds(left + 0.5f * (kCell - TrigPad::kDiameter), y + 0.5f * (kCellHeight - TrigPad::kDiameter), TrigPad::kDiameter,
 	                 TrigPad::kDiameter);
 	float x = left + kCell;
-	hits_->setBounds(x + 2.0f, pairTop(y), chipCell - 4.0f, SwitchChip::kHeight);
-	notes_->setBounds(x + 2.0f, pairLow(y), chipCell - 4.0f, SwitchChip::kHeight);
+	// RETRIG UNDER HITS AND NOTES: three chips in the cell, where a note lands the pattern beside the feeds that bring them.
+	{
+		const float stackTop = y + 0.5f * (kCellHeight - 3.0f * SwitchChip::kHeight - 2.0f * 2.0f);
+		hits_->setBounds(x + 2.0f, stackTop, chipCell - 4.0f, SwitchChip::kHeight);
+		notes_->setBounds(x + 2.0f, stackTop + SwitchChip::kHeight + 2.0f, chipCell - 4.0f, SwitchChip::kHeight);
+		retrig_->setBounds(x + 2.0f, stackTop + 2.0f * (SwitchChip::kHeight + 2.0f), chipCell - 4.0f, SwitchChip::kHeight);
+	}
 	x += chipCell;
 	clock_->setBounds(x + 2.0f, pairTop(y), chipCell - 4.0f, SwitchChip::kHeight);
 	poisson_->setBounds(x + 2.0f, pairLow(y), chipCell - 4.0f, SwitchChip::kHeight);
@@ -550,14 +566,12 @@ void PinwheelExpanded::layOut() {
 	gust_->setBounds(x, y, kCell, kCellHeight);
 	breeze_->setBounds(x + kCell, y, kCell, kCellHeight);
 	x += 2.0f * kCell;
-	// RETRIG AND PHASE: where a note lands the pattern, beside the feeds that bring the notes.
-	retrig_->setBounds(x + 2.0f, y + 0.5f * (kCellHeight - SwitchChip::kHeight), chipCell - 4.0f, SwitchChip::kHeight);
-	phase_->setBounds(x + chipCell, y, kCell, kCellHeight);
-	x += chipCell + kCell;
+	// PHASE: where a retrigger lands.
+	phase_->setBounds(x, y, kCell, kCellHeight);
+	x += kCell;
 	aroundX_ = x + kStripGap;
-	doppler_->setBounds(aroundX_, y, kCell, kCellHeight);
-	air_->setBounds(aroundX_ + kCell, y, kCell, kCellHeight);
-	x = aroundX_ + 2.0f * kCell + kStripGap;
+	around_->setBounds(aroundX_, y, kPillCell, kCellHeight);
+	x = aroundX_ + kPillCell + kStripGap;
 	{
 		const float gap = 2.0f; // two boxes in one knob cell's height
 		const float top = y + 0.5f * (kCellHeight - 2.0f * ValueBox::kHeight - gap);
@@ -628,7 +642,7 @@ void PinwheelExpanded::refreshGreys() {
 		}
 		if (row.pills != nullptr) {
 			// THE FILTER's CUTOFF, RESO AND DRIVE: a static filter's, heard whenever its Type is not Off.
-			row.pills->setActive(!filter || pinwheelFilterOn(host_, device_));
+			row.pills->setActive(filter ? pinwheelFilterOn(host_, device_) : heard); // with its row, as its knobs are
 		}
 	}
 	// EACH ROTOR: its law (Clutch below 100% for 2 and 3), its Ratio (Clutch above 0), its petals (On), its Steps.
@@ -674,6 +688,7 @@ bool PinwheelExpanded::updateContent() {
 			changed = row.pills->refresh() || changed;
 		}
 	}
+	changed = around_->refresh() || changed;
 	if (trig_->poll()) {
 		changed = true;
 	}
@@ -774,8 +789,8 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 	case pw::Param::CrownOn: return crownOn_.get();
 	case pw::Param::CrownRatio: return crownRatio_.get();
 	case pw::Param::CrownDepth: return crownDepth_.get();
-	case pw::Param::Doppler: return doppler_.get();
-	case pw::Param::Air: return air_.get();
+	case pw::Param::Doppler: return &around_->pill(0);
+	case pw::Param::Air: return &around_->pill(1);
 	case pw::Param::HpWet: return hpWet_.get();
 	case pw::Param::SubThru: return subThru_.get();
 	case pw::Param::Mix: return mix_.get();

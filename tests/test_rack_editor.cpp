@@ -10317,7 +10317,8 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(cutoff.text() == "500 Hz");
 	ui::DeviceControl filterDepth(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::FilterDepth), nullptr, nullptr);
 	CHECK(filterDepth.text() == "+3.0 oct");
-	// PHASE IN DEGREES; RETRIG A CHIP AND PHASE A KNOB, IN THE WIND & FEEDS ROW (Mix's row), right of Breeze.
+	// PHASE IN DEGREES; RETRIG A CHIP UNDER HITS AND NOTES (the feeds that bring the notes) AND PHASE A KNOB RIGHT OF
+	// BREEZE, in the WIND & FEEDS row (Mix's row).
 	ui::DeviceControl phase(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::Phase), nullptr, nullptr);
 	CHECK(phase.text() == "0\u00b0");
 	CHECK(phase.textAt(0.25) == "90\u00b0");
@@ -10327,11 +10328,15 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	REQUIRE(dynamic_cast<const ui::SwitchChip*>(retrigW) != nullptr);
 	REQUIRE(dynamic_cast<const ui::Knob*>(phaseW) != nullptr);
 	const visage::Frame* breezeW = window->widgetForTest(pw::Param::Breeze);
-	CHECK(retrigW->x() >= breezeW->x() + breezeW->width());
-	CHECK(phaseW->x() >= retrigW->x() + retrigW->width());
+	const visage::Frame* notesW = window->widgetForTest(pw::Param::FeedNotes);
+	const visage::Frame* hitsW = window->widgetForTest(pw::Param::FeedHits);
+	CHECK(retrigW->x() == notesW->x());
+	CHECK(retrigW->y() >= notesW->y() + notesW->height());
+	CHECK(notesW->y() >= hitsW->y() + hitsW->height());
+	CHECK(phaseW->x() >= breezeW->x() + breezeW->width());
 	CHECK(phaseW->y() == breezeW->y());
-	CHECK(retrigW->y() > breezeW->y());
-	CHECK(retrigW->y() + retrigW->height() < breezeW->y() + breezeW->height());
+	CHECK(hitsW->y() >= breezeW->y());
+	CHECK(retrigW->y() + retrigW->height() <= breezeW->y() + breezeW->height());
 	CHECK(cutoff.textAt(pw::kFilterHzLog2Max) == "18.0 kHz");
 	// THE FILTER's TYPE IS A DROPDOWN IN ITS ROW: a box offering its four choices from its menu.
 	auto* type = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::FilterType));
@@ -10371,7 +10376,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(edge->readout() == "12%"); // the old 20%, on Edge's new scale (round 0, lotus 0.6, square 1)
 }
 
-TEST_CASE("Pinwheel's window is 878 x 585 with its Post-FX rail collapsed: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
+TEST_CASE("Pinwheel's window is 824 x 585 with its Post-FX rail collapsed: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -10379,7 +10384,7 @@ TEST_CASE("Pinwheel's window is 878 x 585 with its Post-FX rail collapsed: under
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
 	const visage::Point size = window->minimumSize();
-	CHECK(size.x == 878.0f); // the face's 844 (narrower than the 886 the Filter row once drove) and the collapsed rail's strip
+	CHECK(size.x == 824.0f); // the face (the effects column and the picture, 762) and the collapsed rail's strip
 	CHECK(size.y == 585.0f);
 	CHECK(size.y >= 560.0f);
 	CHECK(size.y <= 600.0f);
@@ -11337,7 +11342,7 @@ TEST_CASE("Pinwheel's picture at Edge 1 draws a square-shouldered tab: flat acro
 	CHECK(view.strokeWidthAt(0, 0.5f) == doctest::Approx(view.strokeOf(0)));
 }
 
-TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on the card, fits every choice it can show") {
+TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on the card, fits every choice it can show; every knob and pill its caption") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -11362,6 +11367,17 @@ TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on 
 			++segments;
 			if (!seg->labelsFit()) {
 				misfits.push_back("segments");
+			}
+		}
+		// AND THE KNOBS' AND PILLS' CAPTIONS, whole in their cells (the rotor cells are 40 px).
+		else if (auto* k = dynamic_cast<ui::Knob*>(at); k != nullptr && k->width() > 0.0f) {
+			if (k->captionCut()) {
+				misfits.push_back("knob " + k->fullName() + " w=" + std::to_string(k->width()) + " cap=" + std::to_string(k->captionWidth()));
+			}
+		}
+		else if (auto* pill = dynamic_cast<ui::FaderPill*>(at); pill != nullptr && pill->width() > 0.0f) {
+			if (!pill->captionFits()) {
+				misfits.push_back("pill");
 			}
 		}
 		for (visage::Frame* child : at->children()) {
@@ -11405,4 +11421,27 @@ TEST_CASE("Pinwheel's Track is a stacked box under Top, caption over value, neit
 	}
 	pinwheelSet(f, id, 0, pw::RField::Track, 2.0f);
 	CHECK(track->readout() == "Pitch");
+}
+
+TEST_CASE("Pinwheel's effects column is at most 256 px, its rows a cell narrower than before, and it is what sets the window's width") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	using X = ui::PinwheelExpanded;
+	// THE COLUMN: its label and the widest row (the Filter's: Depth, [Type over Key over Slope], its pills, Env).
+	CHECK(X::kEffectsWidth <= 256.0f);
+	const float rows[] = { 158.0f, 178.0f, 196.0f, 178.0f, 158.0f }; // Repeat, Crush, Filter, Gate, Pan
+	for (int e = 0; e < pw::kEffects; ++e) {
+		CAPTURE(e);
+		const float used = window->effectRowUsedForTest(static_cast<pw::Effect>(e));
+		CHECK(used == rows[e]);
+		CHECK(X::kEffectLabel + used <= X::kEffectsWidth);
+	}
+	// THE WIDTH IS THE EFFECTS AND THE PICTURE's: the rotor groups (five cells each) and the strip under them fit inside it.
+	CHECK(X::kContentWidth == X::kEffectsWidth + X::kGroupGap + X::kPictureWidth);
+	CHECK(3.0f * X::kGroupWidth + 2.0f * X::kGroupGap < X::kContentWidth);
+	CHECK(X::kGroupWidth == 5.0f * X::kCell);
 }

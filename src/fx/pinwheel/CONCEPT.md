@@ -58,7 +58,7 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     - Mass: how long it takes to spin up and coast down.
     - Drag: how fast the turning dies once the wind drops, and so how fast a given wind can spin it. It reads as the
       coast time from Top to a stop at this rotor's Mass.
-    - Top, with Track beside it: the fastest the rotor turns, as a grid value: a turn every 1/1, 1/2, 1/4, 1/8, 1/16
+    - Top, with Track under it: the fastest the rotor turns, as a grid value: a turn every 1/1, 1/2, 1/4, 1/8, 1/16
       or 1/32 of the song's grid. Past 1/32 it runs on into Hz, for an audio-rate buzz. With no tempo it reads in Hz.
       Track sets what Top follows: Off; Note, the note played into the lane; or Pitch, the pitch the crown's ear
       hears in the sound, so a rotor can follow a sung or played line. Middle C plays Top itself.

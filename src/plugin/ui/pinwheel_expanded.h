@@ -97,7 +97,7 @@ public:
 	static constexpr float kRowGap = 10.0f;
 	static constexpr float kKnobDiameter = 30.0f;
 	static constexpr float kCellHeight = Knob::columnHeight(kKnobDiameter);
-	static constexpr float kCell = 44.0f;
+	static constexpr float kCell = 46.0f; ///< "CLUTCH" (39.8 px tracked) and "BREEZE" whole, less the caption's 3 px margins
 	static constexpr float kGroupGap = 12.0f;
 	static constexpr float kLabelHeight = 12.0f;
 	static constexpr float kCaptionHeight = 18.0f; ///< a rotor group's caption line, its On chip on it
@@ -118,16 +118,14 @@ public:
 	static constexpr float kSmallKnob = 22.0f; ///< a secondary setting's face
 	static constexpr float kSmallCell = 38.0f;
 	static constexpr float kBoxCell = 56.0f; ///< a stacked cell of compact boxes: "Slice" beside "1/64" and the caret is 51 px
-	/// THE ROWS, BALANCED (no row more than a cell wider than another): each effect's settings in cells, a cell one knob or
-	/// a STACK — a box and a chip, or the Filter's Type, Key and Drive — so the widest (Repeat's and the Filter's) is Depth,
-	/// a stack and two small knobs.
+	/// THE ROWS, PACKED AND BALANCED (no row more than a box cell wider than another): each effect's minor settings three to
+	/// a pill cell, its choices stacked as boxes and chips, a small knob only beside them — 158 .. 196 px.
 	static constexpr float kPillCell = PillStack::kMinWidth;
-	/// THE WIDEST ROW, the Filter's: Depth, [Type over Key], the pills, Env and the Slope box — 250 px, which with the
-	/// picture is exactly the rotors' row, so the window does not grow (the others 214 .. 234).
-	static constexpr float kEffectsWidth = kEffectLabel + kCell + kBoxCell + kPillCell + kSmallCell + kBoxCell;
+	/// THE WIDEST ROW, the Filter's: Depth, [Type over Key over Slope], its pills and Env (the others a cell narrower).
+	static constexpr float kEffectsWidth = kEffectLabel + kCell + kBoxCell + kPillCell + kSmallCell;
 	/// A THREE-PILL CELL (`PillStack`), at a row's height.
 	/// THE ROTORS' ROW: three groups of six cells; and the top row, the effects then the picture (the widest).
-	static constexpr float kGroupWidth = 6.0f * kCell;
+	static constexpr float kGroupWidth = 5.0f * kCell;
 	static constexpr float kPictureWidth =
 	    2.0f * (kFaderWidth + kFaderGap + PinwheelMeter::kWidth + kFaderGap) + kFlower + kFaderGap + kBrakeWidth;
 	static constexpr float kContentWidth = std::max(3.0f * kGroupWidth + 2.0f * kGroupGap, kEffectsWidth + kGroupGap + kPictureWidth);
@@ -241,8 +239,7 @@ private:
 	std::unique_ptr<Knob> breeze_;
 	std::unique_ptr<SwitchChip> retrig_; ///< a note snaps the pattern back to Phase
 	std::unique_ptr<Knob> phase_;
-	std::unique_ptr<Knob> doppler_;
-	std::unique_ptr<Knob> air_;
+	std::unique_ptr<PillStack> around_; ///< AROUND: Doppler and Air, the two-pill form
 	std::unique_ptr<ValueBox> seed_;
 	std::unique_ptr<ValueBox> rate_;
 	std::unique_ptr<FaderPill> hpWet_;
