@@ -102,7 +102,7 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     shorter, from the Seed. Tone is a lowpass after the crush to soften its edge, open at the top. Fold drives
     the sound up and folds it back on itself before the bits, a bright hollow edge. Mix sets the crushed sound against
     the clean one under each petal, all crushed at the top.
-  - Filter (Type, Cutoff, Reso, Depth, Drive, Key, Env, Slope): the synth's filter. Type is Off, LP, BP or HP; Off
+  - Filter (Type, Cutoff, Reso, Depth, Drive, Key, Slope): the synth's filter. Type is Off, LP, BP or HP; Off
     (the default) is the sound itself, bit for bit, and costs nothing. Any other Type filters all the time at Cutoff (Hz, 20 Hz to 18 kHz),
     petals or not: LP at 20 Hz is near silence. Depth is bipolar, in octaves (up to six either way): a routed petal
     moves the cutoff from Cutoff by Depth x shape octaves, up to open it (the classic wub from a low Cutoff), down to
@@ -110,7 +110,6 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     the static filter.
     - Drive saturates the sound into the filter: grit under the wub.
     - Key: Cutoff follows the note played into the lane; middle C plays Cutoff itself.
-    - Env: Cutoff follows the sound's level, up to six octaves either way: up opens as it gets louder.
     - Slope: 12 dB an octave, or 24 (two stages).
   - Gate (Depth, Inv, Smooth, Duck, Hold, Shape): the level dips by Depth, shown in dB; at full Depth it cuts to silence. Inv opens
     the sound under each petal and cuts it between them. Smooth adds an attack and release of up to 20 ms beyond what
@@ -123,7 +122,7 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     as each petal covers, to mono at the top. Haas delays the far ear by up to 20 ms under each petal, for width
     without a change of level.
   - Every further setting starts where it changes nothing (Decay 0, Pitch 0, Rev off, Stutter 0, Jitter 0, Tone open,
-    Fold 0, Mix full, Drive 0, Key off, Env 0, Slope 12 dB, Inv off, Smooth off, Duck 0, Hold off, Shape 0, Width 0,
+    Fold 0, Mix full, Drive 0, Key off, Slope 12 dB, Inv off, Smooth off, Duck 0, Hold off, Shape 0, Width 0,
     Mode Flip, Haas off), so an effect sounds as it did until one is moved.
   - Three routing chips per effect, R1 red, R2 orange, R3 green, choose which rotors drive it. To start, rotor 1 drives
     Gate alone. An effect acts by the largest window of its routed rotors.
@@ -286,9 +285,9 @@ armable and routable).
     reflected back). Mix m: the output is clean + m (crushed - clean).
   - Filter: Drive feeds the filter tanh(g x) / g (g = 1 + 9 Drive, unity for small signals). Key is
     Cutoff x 2^((note - 60) / 12) once a note is played (Key is a note listener, as the Notes feed and Track are).
-    Env e: e x the sound's wind (its level, 0 .. 1, the one Duck uses) octaves are added to the petal's, whenever Type
-    is on. Slope 24: two stages of the Type in series at the same frequency, the first at Butterworth damping
-    (k = sqrt 2), Reso on the second.
+    Slope 24: two stages of the Type in series at the same frequency, the first at Butterworth damping (k = sqrt 2),
+    Reso on the second. (The Filter once had an Env, Cutoff following the sound's level; it is gone, and its key,
+    `pinwheel_filter_env`, is retired: a patch holding it loads, the value dropped with its reason.)
   - Gate: the drive is the window through a one-pole of Smooth x 20 ms, 1 minus it with Inv, and the depth is
     Depth x (1 - Duck + Duck x the sound's wind). Shape c raises the drive to 2^(-2c) first. Hold h then keeps the
     drive at its deepest for h x 100 ms once it begins to lift, and lets it go no faster than a whole dip in 0.3 ms.

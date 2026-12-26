@@ -95,7 +95,7 @@ enum class Param : int {
 	// THE EFFECTS, in their order in the chain: Repeat, Crush, Filter, Gate, Pan.
 	RepeatDepth, RepeatSlice, RepeatDecay, RepeatPitch, RepeatReverse, RepeatStutter, RepeatR1, RepeatR2, RepeatR3,
 	CrushDepth, CrushBalance, CrushJitter, CrushTone, CrushFold, CrushMix, CrushR1, CrushR2, CrushR3,
-	FilterDepth, FilterType, FilterHz, FilterReso, FilterDrive, FilterKey, FilterEnv, FilterSlope, FilterR1, FilterR2, FilterR3,
+	FilterDepth, FilterType, FilterHz, FilterReso, FilterDrive, FilterKey, FilterSlope, FilterR1, FilterR2, FilterR3,
 	GateDepth, GateInvert, GateSmooth, GateDuck, GateHold, GateShape, GateR1, GateR2, GateR3,
 	PanDepth, PanSpread, PanWidth, PanMode, PanHaas, PanR1, PanR2, PanR3,
 	Doppler,   ///< 0..1: how far the tips bend the pitch, on rotor 1's turn
@@ -123,7 +123,7 @@ inline constexpr int kNoParam = -1;
 [[nodiscard]] constexpr Param rotorParam(int rotor, RField f) noexcept { return static_cast<Param>(rotorParamIndex(rotor, f)); }
 [[nodiscard]] constexpr int16_t rotorControl(int rotor, RField f) noexcept { return static_cast<int16_t>(rotorParamIndex(rotor, f)); }
 /// EFFECT e's DEPTH, ITS SETTINGS IN THEIR ORDER ON ITS ROW (kNoParam past the last) AND ITS ROUTE CHIP FOR ROTOR 1.
-inline constexpr size_t kEffectSettings = 7;
+inline constexpr size_t kEffectSettings = 6;
 struct EffectParams {
 	Param depth;
 	std::array<int, kEffectSettings> setting;
@@ -132,27 +132,25 @@ struct EffectParams {
 inline constexpr int P(Param p) { return static_cast<int>(p); }
 inline constexpr std::array<EffectParams, kEffects> kEffectParams { {
 	{ Param::RepeatDepth,
-	  { P(Param::RepeatSlice), P(Param::RepeatDecay), P(Param::RepeatPitch), P(Param::RepeatReverse), P(Param::RepeatStutter), kNoParam,
-	    kNoParam },
+	  { P(Param::RepeatSlice), P(Param::RepeatDecay), P(Param::RepeatPitch), P(Param::RepeatReverse), P(Param::RepeatStutter), kNoParam },
 	  Param::RepeatR1 },
 	{ Param::CrushDepth,
-	  { P(Param::CrushBalance), P(Param::CrushJitter), P(Param::CrushTone), P(Param::CrushFold), P(Param::CrushMix), kNoParam, kNoParam },
+	  { P(Param::CrushBalance), P(Param::CrushJitter), P(Param::CrushTone), P(Param::CrushFold), P(Param::CrushMix), kNoParam },
 	  Param::CrushR1 },
 	{ Param::FilterDepth,
-	  { P(Param::FilterType), P(Param::FilterHz), P(Param::FilterReso), P(Param::FilterDrive), P(Param::FilterKey), P(Param::FilterEnv),
-	    P(Param::FilterSlope) },
+	  { P(Param::FilterType), P(Param::FilterHz), P(Param::FilterReso), P(Param::FilterDrive), P(Param::FilterKey), P(Param::FilterSlope) },
 	  Param::FilterR1 },
 	{ Param::GateDepth,
-	  { P(Param::GateInvert), P(Param::GateSmooth), P(Param::GateDuck), P(Param::GateHold), P(Param::GateShape), kNoParam, kNoParam },
+	  { P(Param::GateInvert), P(Param::GateSmooth), P(Param::GateDuck), P(Param::GateHold), P(Param::GateShape), kNoParam },
 	  Param::GateR1 },
-	{ Param::PanDepth, { P(Param::PanSpread), P(Param::PanWidth), P(Param::PanMode), P(Param::PanHaas), kNoParam, kNoParam, kNoParam },
+	{ Param::PanDepth, { P(Param::PanSpread), P(Param::PanWidth), P(Param::PanMode), P(Param::PanHaas), kNoParam, kNoParam },
 	  Param::PanR1 },
 } };
 /// EACH EFFECT's SETTINGS BY NAME, their index in its `setting` list and its `EffectSettings::v`.
 namespace set {
 inline constexpr size_t kSlice = 0, kDecay = 1, kPitch = 2, kReverse = 3, kStutter = 4;               // Repeat
 inline constexpr size_t kBalance = 0, kJitter = 1, kTone = 2, kFold = 3, kMix = 4;                     // Crush
-inline constexpr size_t kType = 0, kHz = 1, kReso = 2, kDrive = 3, kKey = 4, kEnv = 5, kSlope = 6;     // Filter
+inline constexpr size_t kType = 0, kHz = 1, kReso = 2, kDrive = 3, kKey = 4, kSlope = 5;               // Filter
 inline constexpr size_t kInvert = 0, kSmooth = 1, kDuck = 2, kHold = 3, kShape = 4;                    // Gate
 inline constexpr size_t kSpread = 0, kWidth = 1, kMode = 2, kHaas = 3;                                 // Pan
 } // namespace set
@@ -741,8 +739,8 @@ inline constexpr int kRepeatHold = kRepeatLine / 2;
 ///   CRUSH Fold f: before the bits, the sound driven by 1 + kFoldGain f a (a = Depth x window) and folded back into
 ///   +-1 (`foldOf`, a triangle fold: the identity inside +-1). Mix m: the crushed sound against the clean, clean +
 ///   m (crushed - clean); at 1, all crushed (today's).
-///   FILTER Env e octaves: Cutoff moved by e x the sound's level (its wind, 0..1) whenever Type is on. Slope 24: a
-///   second stage in series of the same type, the first damped at Butterworth's (k = sqrt 2), Reso on the second.
+///   FILTER Slope 24: a second stage in series of the same type, the first damped at Butterworth's (k = sqrt 2), Reso
+///   on the second.
 ///   GATE Hold h: the dip held at its deepest for h x kGateHoldSeconds after it begins to lift, then let go no faster
 ///   than kMinEdgeSeconds a whole dip. Shape c: the drive raised to 2^(-2c) — up a fuller dip (deep sooner), down a
 ///   narrower one.
@@ -807,6 +805,11 @@ inline constexpr float kSnap = 1.0e-15f;
 
 inline constexpr const char* kTags[] = { "modulation", "tremolo", "chopper", "rotary", "stutter", "fx" };
 
+/// KEYS THAT NO LONGER NAME A CONTROL, never to be reused: a patch holding one loads, the value dropped with its reason.
+inline constexpr device::RetiredKey kRetiredKeys[] = {
+	{ "pinwheel_filter_env", "2026-12-26", "the Filter's Env, Cutoff following the sound's level; dropped, the Filter row tightened in its place" },
+};
+
 inline constexpr device::Traits kTraits {
 	.tag = "pinwheel",
 	.name = "Pinwheel",
@@ -819,6 +822,7 @@ inline constexpr device::Traits kTraits {
 	.tags = kTags,
 	// THE FIVE OUTPUTS IN ONE ROW of equal cells, each printing its short name (1, 2, 3, Spin, Speed).
 	.outputGridColumns = 6,
+	.retiredKeys = kRetiredKeys,
 };
 
 /// A ROTOR's OWN ROTOR CONTROLS (Mass .. Steps), its petals (Petals, Width, Edge) and its Symmetry. GATE is a gate for
@@ -1125,11 +1129,6 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,
 	 .tooltip = "Filter: Cutoff follows the note played into this lane — middle C plays Cutoff itself", .shortName = "Key"},
-	{.key = "pinwheel_filter_env", .name = "Pinwheel Filter Env",
-	 .min = -kFilterDepthOctaves, .max = kFilterDepthOctaves, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number,
-	 .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
-	 .tooltip = "Filter: Cutoff follows the sound's level, in octaves — up opens as it gets louder, down closes; at 0 "
-	            "still", .shortName = "Env"},
 	{.key = "pinwheel_filter_slope", .name = "Pinwheel Filter Slope",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kSlopeNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,

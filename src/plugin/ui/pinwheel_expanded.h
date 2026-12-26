@@ -121,8 +121,9 @@ public:
 	/// THE ROWS, PACKED AND BALANCED (no row more than a box cell wider than another): each effect's minor settings three to
 	/// a pill cell, its choices stacked as boxes and chips, a small knob only beside them — 158 .. 196 px.
 	static constexpr float kPillCell = PillStack::kMinWidth;
-	/// THE WIDEST ROW, the Filter's: Depth, [Type over Key over Slope], its pills and Env (the others a cell narrower).
-	static constexpr float kEffectsWidth = kEffectLabel + kCell + kBoxCell + kPillCell + kSmallCell;
+	/// THE WIDEST ROWS, Crush's and the Gate's: Depth, a pill cell and two small cells (Repeat, the Filter and Pan a small
+	/// cell less: Depth, a stack and a pill cell).
+	static constexpr float kEffectsWidth = kEffectLabel + kCell + kPillCell + 2.0f * kSmallCell;
 	/// A THREE-PILL CELL (`PillStack`), at a row's height.
 	/// THE ROTORS' ROW: three groups of six cells; and the top row, the effects then the picture (the widest).
 	static constexpr float kGroupWidth = 5.0f * kCell;

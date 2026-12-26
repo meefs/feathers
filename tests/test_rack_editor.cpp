@@ -10376,7 +10376,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 	CHECK(edge->readout() == "12%"); // the old 20%, on Edge's new scale (round 0, lotus 0.6, square 1)
 }
 
-TEST_CASE("Pinwheel's window is 824 x 585 with its Post-FX rail collapsed: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
+TEST_CASE("Pinwheel's window is 806 x 585 with its Post-FX rail collapsed: under 600 tall and 1000 wide, as asked, and it fits its minimum") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -10384,7 +10384,7 @@ TEST_CASE("Pinwheel's window is 824 x 585 with its Post-FX rail collapsed: under
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
 	const visage::Point size = window->minimumSize();
-	CHECK(size.x == 824.0f); // the face (the effects column and the picture, 762) and the collapsed rail's strip
+	CHECK(size.x == 806.0f); // the face (the effects column and the picture, 744) and the collapsed rail's strip
 	CHECK(size.y == 585.0f);
 	CHECK(size.y >= 560.0f);
 	CHECK(size.y <= 600.0f);
@@ -11423,7 +11423,7 @@ TEST_CASE("Pinwheel's Track is a stacked box under Top, caption over value, neit
 	CHECK(track->readout() == "Pitch");
 }
 
-TEST_CASE("Pinwheel's effects column is at most 256 px, its rows a cell narrower than before, and it is what sets the window's width") {
+TEST_CASE("Pinwheel's effects column is at most 238 px, its rows a cell narrower than before, and it is what sets the window's width") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -11431,9 +11431,9 @@ TEST_CASE("Pinwheel's effects column is at most 256 px, its rows a cell narrower
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
 	using X = ui::PinwheelExpanded;
-	// THE COLUMN: its label and the widest row (the Filter's: Depth, [Type over Key over Slope], its pills, Env).
-	CHECK(X::kEffectsWidth <= 256.0f);
-	const float rows[] = { 158.0f, 178.0f, 196.0f, 178.0f, 158.0f }; // Repeat, Crush, Filter, Gate, Pan
+	// THE COLUMN: its label and the widest rows (Crush's and the Gate's: Depth, a pill cell, two small knobs).
+	CHECK(X::kEffectsWidth <= 238.0f);
+	const float rows[] = { 158.0f, 178.0f, 158.0f, 178.0f, 158.0f }; // Repeat, Crush, Filter, Gate, Pan
 	for (int e = 0; e < pw::kEffects; ++e) {
 		CAPTURE(e);
 		const float used = window->effectRowUsedForTest(static_cast<pw::Effect>(e));

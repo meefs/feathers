@@ -482,7 +482,6 @@ void Pinwheel::reset() noexcept {
 	lastTurn_ = 0.0;
 	lastShape_ = {};
 	lastAcross_ = {};
-	lastFilterEnv_ = 0.0;
 	lastAngle_ = {};
 	lastPassHz_ = {};
 	lastDrive_ = {};
@@ -989,11 +988,8 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 				break;
 			case Effect::Filter: {
 				const double hz = keyedCutoffHzOf(filterCutoffHzOf(fl.v[set::kHz]), fl.v[set::kKey] >= 0.5f, key_);
-				// ENV: the level's octaves beside the petal's; 0 adds nothing (and leaves the old sum's bits).
-				const double env = fl.v[set::kEnv] != 0.0f ? static_cast<double>(fl.v[set::kEnv]) * windOf(env_) : 0.0;
-				lastFilterEnv_ = env;
-				filter_.process(wl, wr, env != 0.0 ? depth[es] * shape + env : depth[es] * shape, filterType, hz, fl.v[set::kReso],
-				                sampleRate_, fl.v[set::kDrive], fl.v[set::kSlope] >= 0.5f);
+				filter_.process(wl, wr, depth[es] * shape, filterType, hz, fl.v[set::kReso], sampleRate_, fl.v[set::kDrive],
+				                fl.v[set::kSlope] >= 0.5f);
 				break;
 			}
 			case Effect::Gate:
@@ -1216,8 +1212,7 @@ bool formatText(size_t control, double value, const device::TextView& view, char
 		std::snprintf(out, size, "%.0f\u00b0", 360.0 * std::clamp(value, 0.0, 1.0));
 		return true;
 	}
-	case Param::FilterDepth:
-	case Param::FilterEnv: {
+	case Param::FilterDepth: {
 		std::snprintf(out, size, "%+.1f oct", std::clamp(value, -kFilterDepthOctaves, kFilterDepthOctaves));
 		return true;
 	}

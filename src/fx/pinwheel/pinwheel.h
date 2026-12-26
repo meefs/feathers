@@ -49,7 +49,7 @@ struct FilterDoes {
 	std::array<Svf, 2> svf2 {}; ///< Slope 24's second stage
 	double lastHz = 0.0; ///< the frequency the last sample was filtered at; 0 while bypassed (a seam)
 	void reset() noexcept { svf = {}; svf2 = {}; lastHz = 0.0; }
-	/// `octaves`: how far this sample moves the cutoff (the petal's Depth x overall x shape, and Env x the level).
+	/// `octaves`: how far this sample's petal moves the cutoff (Depth x overall x shape, bipolar).
 	void process(double& l, double& r, double octaves, FilterType type, double cutoffHz, float reso, double sampleRate,
 	             float drive = 0.0f, bool steep = false) noexcept;
 };
@@ -171,7 +171,6 @@ public:
 	[[nodiscard]] double lastAngleForTest(int k) const noexcept { return lastAngle_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastShapeForTest(int k) const noexcept { return lastShape_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastAcrossForTest(int k) const noexcept { return lastAcross_[static_cast<size_t>(k)]; }
-	[[nodiscard]] double lastFilterEnvForTest() const noexcept { return lastFilterEnv_; }
 	[[nodiscard]] const PanDoes& panForTest() const noexcept { return pan_; }
 	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
@@ -332,7 +331,6 @@ private:
 	double lastTurn_ = 0.0;
 	std::array<double, kRotors> lastShape_ {};
 	std::array<double, kRotors> lastAcross_ {};
-	double lastFilterEnv_ = 0.0; ///< the octaves Env moved the Filter by, last sample
 	std::array<double, kRotors> lastAngle_ {};
 	std::array<double, kRotors> lastPassHz_ {};
 	std::array<double, kEffects> lastDrive_ {};

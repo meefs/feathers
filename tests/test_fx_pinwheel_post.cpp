@@ -29,12 +29,14 @@
 #include "plugin/device_registry.h"
 #include "rack/inner_chain.h"
 #include "rack/rack_bridge.h"
+#include "rack/rack_state.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -257,4 +259,39 @@ TEST_CASE("Pinwheel's mono road runs through the Post-FX lane too: the stereo ro
 	std::vector<float> p = in;
 	plain.renderMono(p);
 	CHECK(p != m); // the lane did act on the mono road
+}
+
+TEST_CASE("Pinwheel's retired Filter Env: a patch that holds it loads every other value, the Env dropped with its reason and never reused") {
+	using Kind = feathers::rack::LoadReport::Kind;
+	namespace pw = feathers::fx::pinwheel;
+	const feathers::device::Descriptor& d = pw::kDescriptor;
+	// A PATCH FROM BEFORE: every control at a value off its default, and the Env at +3 octaves.
+	std::vector<float> saved(d.params.size());
+	for (size_t i = 0; i < d.params.size(); ++i) {
+		const feathers::device::ParamDesc& p = d.params[i];
+		saved[i] = static_cast<float>(p.stepped ? p.max : p.min + 0.37 * (p.max - p.min));
+	}
+	feathers::rack::RackPatch::Device dev;
+	feathers::rack::valuesOfRow(d, saved, saved.size(), &dev);
+	dev.values.push_back(feathers::rack::RackPatch::Value::of("pinwheel_filter_env", 3.0f));
+	std::vector<float> row(d.params.size() + d.traits.extraState);
+	feathers::rack::LoadReport report;
+	feathers::rack::RackPatch::Device carried;
+	(void)feathers::rack::rowOfValues(d, dev, row, &report, "Pinwheel", &carried);
+	CHECK(report.countOf(Kind::KeyRetired) == 1);
+	CHECK(report.firstOf(Kind::KeyRetired).what == "pinwheel_filter_env");
+	CHECK(report.firstOf(Kind::KeyRetired).why.find("Env") != std::string::npos);
+	CHECK(report.countOf(Kind::KeyUnknown) == 0);
+	CHECK(carried.values.empty()); // dropped, not carried to a later save
+	bool same = true;
+	for (size_t i = 0; i < d.params.size(); ++i) {
+		if (row[i] != saved[i]) {
+			MESSAGE(std::string(d.params[i].key) << " saved " << saved[i] << " loaded " << row[i]);
+		}
+		same = same && row[i] == saved[i];
+	}
+	CHECK(same); // every control the patch held lands where it was
+	for (const feathers::device::ParamDesc& p : d.params) {
+		CHECK(std::string_view(p.key) != "pinwheel_filter_env"); // the key is never reused
+	}
 }

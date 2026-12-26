@@ -69,7 +69,7 @@ struct EffectCell {
 using EffectCells = std::array<EffectCell, 4>;
 constexpr int S(size_t n) { return static_cast<int>(n); }
 /// EACH ROW, PACKED: its minor settings three to a pill cell, its choices stacked as boxes and chips; a 22-px knob only for
-/// the one setting a row reaches for beside its pills. Repeat and Pan 152 px, Crush and Gate 172, the Filter 190.
+/// the one setting a row reaches for beside its pills. Repeat, the Filter and Pan 158 px, Crush and Gate 178.
 constexpr std::array<EffectCells, pw::kEffects> kEffectCells { {
 	// REPEAT: [Slice over Rev] | [Decay, Pitch, Stutter]
 	{ { { { S(pw::set::kSlice), S(pw::set::kReverse), -1 } },
@@ -77,9 +77,9 @@ constexpr std::array<EffectCells, pw::kEffects> kEffectCells { {
 	// CRUSH: [Bits/Rate, Jitter, Tone] | Fold | Mix ("BITS/RATE" is wider than a small knob's caption room)
 	{ { { { S(pw::set::kBalance), S(pw::set::kJitter), S(pw::set::kTone) }, true }, { { S(pw::set::kFold), -1, -1 } },
 	    { { S(pw::set::kMix), -1, -1 } }, {} } },
-	// FILTER: [Type (a dropdown) over Key over Slope (a bare box)] | [Cutoff, Reso, Drive] | Env
+	// FILTER: [Type (a dropdown) over Key over Slope (a bare box)] | [Cutoff, Reso, Drive]
 	{ { { { S(pw::set::kType), S(pw::set::kKey), S(pw::set::kSlope) }, false, 1u << 2 },
-	    { { S(pw::set::kHz), S(pw::set::kReso), S(pw::set::kDrive) }, true }, { { S(pw::set::kEnv), -1, -1 } }, {} } },
+	    { { S(pw::set::kHz), S(pw::set::kReso), S(pw::set::kDrive) }, true }, {}, {} } },
 	// GATE: Inv | [Smooth, Hold, Shape] | Duck
 	{ { { { S(pw::set::kInvert), -1, -1 } }, { { S(pw::set::kSmooth), S(pw::set::kHold), S(pw::set::kShape) }, true },
 	    { { S(pw::set::kDuck), -1, -1 } }, {} } },

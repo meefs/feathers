@@ -2392,11 +2392,11 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 			keys.push_back({ at++, r + b });
 		}
 	}
-	const std::pair<const char*, int> fx[] = { { "repeat", 5 }, { "crush", 5 }, { "filter", 7 }, { "gate", 5 }, { "pan", 4 } };
+	const std::pair<const char*, int> fx[] = { { "repeat", 5 }, { "crush", 5 }, { "filter", 6 }, { "gate", 5 }, { "pan", 4 } };
 	const char* depths[] = { "depth", "depth", "octaves", "depth", "depth" };
 	const char* settings[][7] = { { "slice", "decay", "pitch", "reverse", "stutter", "", "" },
 		                          { "balance", "jitter", "tone", "fold", "mix", "", "" },
-		                          { "type", "freq", "reso", "drive", "key", "env", "slope" },
+		                          { "type", "freq", "reso", "drive", "key", "slope", "" },
 		                          { "invert", "smooth", "duck", "hold", "shape", "", "" },
 		                          { "spread", "width", "mode", "haas", "", "", "" } };
 	for (int e = 0; e < 5; ++e) {
@@ -2534,7 +2534,7 @@ TEST_CASE("Pinwheel's Crush Fold folds the driven sound back into +-1 before the
 	CHECK(worst < 1e-15);
 }
 
-TEST_CASE("Pinwheel's Filter Slope 24 is two stages of its type, Butterworth then Reso; Env moves Cutoff by Env x the level") {
+TEST_CASE("Pinwheel's Filter Slope 24 is two stages of its type, Butterworth then Reso") {
 	// THE TWO STAGES, RESTATED (TPT SVF), against FilterDoes at 24.
 	struct S { double ic1 = 0.0, ic2 = 0.0; };
 	const auto step = [](S& f, double x, double g, double k, int type) {
@@ -2578,37 +2578,6 @@ TEST_CASE("Pinwheel's Filter Slope 24 is two stages of its type, Butterworth the
 	CHECK(g12 < -30.0);
 	CHECK(g12 > -42.0);
 	CHECK(g24 < -60.0);
-	// ENV: the octaves it adds are Env x the sound's level, both ways; and the filter runs at Cutoff x 2^(petal + env).
-	for (const float env : { 3.0f, -3.0f }) {
-		CAPTURE(env);
-		pw::Settings s = base();
-		s.breeze = 0.5f;
-		only(s, pw::Effect::Filter, 1.0f);
-		eff(s, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(pw::FilterType::LP);
-		eff(s, pw::Effect::Filter).v[pw::set::kHz] = static_cast<float>(std::log2(500.0));
-		eff(s, pw::Effect::Filter).v[pw::set::kEnv] = env;
-		auto e = made(s);
-		double hzWorst = 0.0, settled = 0.0;
-		for (int n = 0; n < 48000; ++n) {
-			float l = 0.5f, r = 0.5f;
-			if (n % kTick == 0) e->tick();
-			e->processStereo(&l, &r, 1);
-			const double oct = 1.0 * e->lastDriveForTest(pw::Effect::Filter) + e->lastFilterEnvForTest();
-			const double want = pw::filterHzOf(500.0, oct, kSampleRate);
-			hzWorst = std::max(hzWorst, std::fabs(e->filterForTest().lastHz - want) / want);
-			settled = e->lastFilterEnvForTest();
-		}
-		CHECK(hzWorst < 1e-5);
-		CHECK(settled / env > 0.2); // a loud sound moves it, Env's way
-		CHECK(std::fabs(settled) <= std::fabs(env) + 1e-6);
-		// SILENCE: the level is 0, and so is Env's move.
-		for (int n = 0; n < 96000; ++n) {
-			float l = 0.0f, r = 0.0f;
-			if (n % kTick == 0) e->tick();
-			e->processStereo(&l, &r, 1);
-		}
-		CHECK(std::fabs(e->lastFilterEnvForTest()) < 0.02 * std::fabs(env));
-	}
 }
 
 TEST_CASE("Pinwheel's Gate Hold keeps the dip at its deepest Hold x 100 ms, then lets go over the floor; Shape raises the drive to 2^(-2 Shape)") {
@@ -2721,7 +2690,6 @@ TEST_CASE("Pinwheel's filled-out settings start where they change nothing: each 
 	CHECK(def(pw::Effect::Repeat, pw::set::kStutter) == 0.0f);
 	CHECK(def(pw::Effect::Crush, pw::set::kFold) == 0.0f);
 	CHECK(def(pw::Effect::Crush, pw::set::kMix) == 1.0f);
-	CHECK(def(pw::Effect::Filter, pw::set::kEnv) == 0.0f);
 	CHECK(def(pw::Effect::Filter, pw::set::kSlope) == 0.0f);
 	CHECK(def(pw::Effect::Gate, pw::set::kHold) == 0.0f);
 	CHECK(def(pw::Effect::Gate, pw::set::kShape) == 0.0f);

@@ -98,7 +98,6 @@ param pinwheel pinwheel_filter_freq unit=number min=4.321928094887363 max=14.135
 param pinwheel pinwheel_filter_reso unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_filter_drive unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_filter_key unit=choice choice=Off|On
-param pinwheel pinwheel_filter_env unit=number min=-6 max=6 stepped=0
 param pinwheel pinwheel_filter_slope unit=choice choice=12 dB|24 dB
 param pinwheel pinwheel_filter_r1 unit=choice choice=Off|On
 param pinwheel pinwheel_filter_r2 unit=choice choice=Off|On
@@ -133,3 +132,4 @@ out pinwheel pinwheel_rotor3 bipolar=0
 out pinwheel pinwheel_crown bipolar=0
 out pinwheel pinwheel_spin bipolar=1
 out pinwheel pinwheel_speed bipolar=0
+retired pinwheel pinwheel_filter_env 2026-12-26 the Filter's Env, Cutoff following the sound's level; dropped, the Filter row tightened in its place
