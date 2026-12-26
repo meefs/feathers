@@ -162,6 +162,12 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
   six outputs (Rotor 1, 2, 3, Crown, Spin, Speed) as sources there, so a reverb's send can open with each petal.
 - **Active/Off** (the head chip, on the card and the window): Off, Pinwheel passes the sound itself, after a short
   fade so it never clicks, while the Post-FX lane keeps running on it, so a reverb's tail there survives.
+- **The card** shows the flower and one rotor's controls at a time. Three rotor tabs, 1, 2 and 3, sit beside its Edge
+  pill, each with a bar in its rotor's colour that dims while that rotor is off. A tab picks whose Top, Drive, Governor
+  (and Steps), On, Petals, Symmetry and Edge the card shows, and a click on a ring of the flower picks its tab too.
+  Each tab's controls are that rotor's own, so they drive, are modulated and grey as that rotor. The tab is a view, not
+  the sound: it is stored nowhere. Rotors 2 and 3's Clutch and Ratio are the window's: on the card they would cost the
+  flower its size.
 - **What only shapes the result**:
   - HP and Sub Thru, in one cell.
   - Mix, its name a Dub chip as on Wax.

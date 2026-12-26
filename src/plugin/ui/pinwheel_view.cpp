@@ -62,6 +62,9 @@ PinwheelView::PinwheelView(const backplane::DeviceHost& host, DeviceInstanceId d
 	onMouseDown() = [this](const visage::MouseEvent& e) {
 		const int which = handleAt(e.position);
 		if (which < 0) {
+			if (const int ring = ringAt(e.position); ring >= 0 && onRingPressed_) {
+				onRingPressed_(ring);
+			}
 			return;
 		}
 		device::Modulatable& width = *widths_[static_cast<size_t>(which)];
@@ -183,6 +186,17 @@ double PinwheelView::widthAtRadius(int ring, float r) const {
 visage::Point PinwheelView::handleCentre(int ring) const {
 	const visage::Point c = centre();
 	return { c.x, c.y - handleRadius(ring, widths_[static_cast<size_t>(ring)]->value()) };
+}
+
+int PinwheelView::ringAt(visage::Point p) const {
+	const visage::Point c0 = centre();
+	const float r = std::hypot(p.x - c0.x, p.y - c0.y);
+	for (int k = 0; k < fx::pinwheel::kRotors; ++k) {
+		if (r >= ringInner(k) && r <= ringOuter(k)) {
+			return k;
+		}
+	}
+	return -1;
 }
 
 int PinwheelView::handleAt(visage::Point p) const {

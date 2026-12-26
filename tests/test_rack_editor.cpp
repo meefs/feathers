@@ -10540,22 +10540,32 @@ TEST_CASE("Pinwheel's window offers every control its card offers (the tooltips 
 		window->setBounds(0, 0, window->minimumSize().x, window->minimumSize().y);
 		window->resized();
 		(void)window->updateContent();
-		std::set<size_t> cardFace, cardGesture, windowFace, windowGesture;
-		collect(card, cardFace, cardGesture);
+		std::set<size_t> windowFace, windowGesture;
 		collect(window.get(), windowFace, windowGesture);
-		CHECK(cardFace.size() >= 16);
-		CHECK(cardGesture.count(static_cast<size_t>(pw::rotorParam(2, pw::RField::Width))) == 1u); // the rings' handles
-		const size_t enable = static_cast<size_t>(pw::Param::Enabled);
-		for (const size_t p : cardFace) {
-			CAPTURE(pw::kParamDescs[p].name);
-			if (p != enable) {
-				CHECK(windowFace.count(p) == 1);
+		// ON EVERY ROTOR TAB: the card offers that rotor's controls, and the window offers every one the card does.
+		for (const int tab : { 0, 1, 2 }) {
+			CAPTURE(tab);
+			card->showRotor(tab);
+			std::set<size_t> cardFace, cardGesture;
+			collect(card, cardFace, cardGesture);
+			CHECK(cardFace.size() >= 16);
+			CHECK(cardGesture.count(static_cast<size_t>(pw::rotorParam(2, pw::RField::Width))) == 1u); // the rings' handles
+			for (const pw::RField fl : { pw::RField::Top, pw::RField::Governor, pw::RField::On, pw::RField::Petals, pw::RField::Edge }) {
+				CHECK(cardFace.count(static_cast<size_t>(pw::rotorParam(tab, fl))) == 1u);
+			}
+			const size_t enable = static_cast<size_t>(pw::Param::Enabled);
+			for (const size_t p : cardFace) {
+				CAPTURE(pw::kParamDescs[p].name);
+				if (p != enable) {
+					CHECK(windowFace.count(p) == 1);
+				}
+			}
+			for (const size_t p : cardGesture) {
+				CAPTURE(pw::kParamDescs[p].name);
+				CHECK((windowFace.count(p) + windowGesture.count(p)) >= 1);
 			}
 		}
-		for (const size_t p : cardGesture) {
-			CAPTURE(pw::kParamDescs[p].name);
-			CHECK((windowFace.count(p) + windowGesture.count(p)) >= 1);
-		}
+		card->showRotor(0);
 	}
 }
 
@@ -11405,7 +11415,11 @@ TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on 
 	const int windowBoxes = boxes;
 	const int windowArms = arms;
 	measureArms = false;
-	walk(pinwheelCardIn(f, id));
+	ui::PinwheelCard* card = pinwheelCardIn(f, id);
+	for (const int tab : { 0, 1, 2 }) { // every rotor tab's set, each shown in turn
+		card->showRotor(tab);
+		walk(card);
+	}
 	CAPTURE(misfits.size());
 	for (const std::string& m : misfits) {
 		MESSAGE(m);
@@ -11497,4 +11511,90 @@ TEST_CASE("Pinwheel's Pan Mode offers Flip, Sweep and Orbit before one is applie
 	pinwheelSet(f, id, pw::Param::PanMode, 2.0f);
 	(void)window->updateContent();
 	CHECK(mode->readout() == "Orbit");
+}
+
+TEST_CASE("Pinwheel's card rotor tabs: the shown tab's controls drive, route and grey as that rotor's, by value") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::PinwheelCard* card = pinwheelCardIn(f, id);
+	card->setModulation(&f.mod, &f.history);
+	REQUIRE(card->tabsForTest() != nullptr);
+	CHECK(card->shownRotor() == 0);
+	CHECK(card->tabsForTest()->labelsFit());
+	const auto gov = [](int k) { return pw::rotorParam(k, pw::RField::Governor); };
+	// TAB 2, CHOSEN ON THE TABS: its set shown in the cells, the others' hidden.
+	card->tabsForTest()->select(1);
+	CHECK(card->shownRotor() == 1);
+	for (int k = 0; k < pw::kRotors; ++k) {
+		CAPTURE(k);
+		for (const pw::RField fl : { pw::RField::Top, pw::RField::Governor, pw::RField::On, pw::RField::Petals, pw::RField::SymZone,
+		                            pw::RField::Edge }) {
+			CHECK(card->widgetForTest(pw::rotorParam(k, fl))->isVisible() == (k == 1));
+		}
+	}
+	// TURNING THE KNOB ON TAB 2 MOVES ROTOR 2's GOVERNOR, NOT ROTOR 1's (a real drag on the knob shown).
+	auto* knob = dynamic_cast<ui::Knob*>(card->widgetForTest(gov(1)));
+	REQUIRE(knob != nullptr);
+	CHECK(&knob->control()->desc() == &pw::kParamDescs[static_cast<size_t>(gov(1))]);
+	const float r1Was = f.bridge.fieldAt(id, static_cast<size_t>(gov(0)));
+	const float r2Was = f.bridge.fieldAt(id, static_cast<size_t>(gov(1)));
+	const auto at = [](float x, float y) {
+		visage::MouseEvent e;
+		e.position = { x, y };
+		e.window_position = { x, y };
+		e.button_id = visage::kMouseButtonLeft;
+		e.button_state = visage::kMouseButtonLeft;
+		return e;
+	};
+	const float cx = 0.5f * knob->width();
+	const float cy = 0.5f * ui::PinwheelCard::kKnobDiameter;
+	knob->onMouseDown().callback(at(cx, cy));
+	knob->onMouseDrag().callback(at(cx, cy - 40.0f));
+	knob->onMouseUp().callback(at(cx, cy - 40.0f));
+	f.bridge.drain();
+	CHECK(f.bridge.fieldAt(id, static_cast<size_t>(gov(1))) > r2Was);
+	CHECK(f.bridge.fieldAt(id, static_cast<size_t>(gov(0))) == r1Was);
+	// ITS ROUTE TARGETS ROTOR 2: an armed source's amount set through the shown knob's control lands on rotor 2's Governor.
+	const backplane::Source src = backplane::Source::core(0);
+	f.mod.arm(true);
+	f.mod.focus(src);
+	knob->control()->setAmount(0.3f);
+	f.bridge.drain();
+	CHECK(f.bridge.routeAmount(src, backplane::Destination::control(id, static_cast<size_t>(gov(1)))) == doctest::Approx(0.3f));
+	CHECK(f.bridge.routeAmount(src, backplane::Destination::control(id, static_cast<size_t>(gov(0)))) == 0.0f);
+	f.mod.arm(false);
+	// HONESTY PER TAB: rotor 2 off (its default), its petals grey and its law with them; rotor 1 on, its own lit.
+	REQUIRE(f.bridge.fieldAt(id, static_cast<size_t>(pw::rotorParam(1, pw::RField::On))) < 0.5f);
+	(void)card->updateContent();
+	CHECK_FALSE(dynamic_cast<ui::ValueBox*>(card->widgetForTest(pw::rotorParam(1, pw::RField::Petals)))->enabled());
+	CHECK_FALSE(knob->active());
+	pinwheelSet(f, id, 1, pw::RField::On, 1.0f);
+	pinwheelSet(f, id, 1, pw::RField::Clutch, 0.0f); // free: its own law heard
+	(void)card->updateContent();
+	CHECK(dynamic_cast<ui::ValueBox*>(card->widgetForTest(pw::rotorParam(1, pw::RField::Petals)))->enabled());
+	CHECK(knob->active());
+	pinwheelSet(f, id, 1, pw::RField::Clutch, 1.0f); // rigid: its law is rotor 1's, its own unheard
+	(void)card->updateContent();
+	CHECK_FALSE(knob->active());
+	CHECK(dynamic_cast<ui::ValueBox*>(card->widgetForTest(pw::rotorParam(1, pw::RField::Petals)))->enabled());
+	// A PRESS ON RING 3 SHOWS TAB 3.
+	ui::PinwheelView* view = card->viewForTest();
+	const float mid = 0.5f * (view->ringInner(2) + view->ringOuter(2));
+	const visage::Point c = view->centre();
+	visage::MouseEvent press = at(c.x, c.y + mid); // the ring's bottom, away from its width handle
+	REQUIRE(view->handleAt(press.position) < 0); // not on a width handle
+	view->onMouseDown().callback(press);
+	CHECK(card->shownRotor() == 2);
+	CHECK(card->widgetForTest(pw::rotorParam(2, pw::RField::Top))->isVisible());
+	// VIEW STATE, NOT SOUND: the tab changed no field.
+	CHECK(f.bridge.fieldAt(id, static_cast<size_t>(pw::rotorParam(2, pw::RField::On))) == 0.0f);
+	// EACH TAB's BAR FOLLOWS ITS ROTOR's ON, whichever tab is shown: a change to rotor 3's On repaints the card on tab 1.
+	card->showRotor(0);
+	(void)card->updateContent();
+	CHECK_FALSE(card->updateContent()); // settled
+	pinwheelSet(f, id, 2, pw::RField::On, 1.0f);
+	CHECK(card->updateContent());
+	CHECK_FALSE(card->updateContent());
 }

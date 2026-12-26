@@ -34,6 +34,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -127,6 +128,10 @@ public:
 	[[nodiscard]] double widthAtRadius(int ring, float r) const;
 	[[nodiscard]] visage::Point handleCentre(int ring) const;
 	[[nodiscard]] int handleAt(visage::Point p) const;
+	/// THE RING A POINT IS ON (between its inner and outer edge), or -1.
+	[[nodiscard]] int ringAt(visage::Point p) const;
+	/// WHAT A PRESS ON A RING (not on its width handle) does: the card shows that rotor's tab.
+	void setOnRingPressed(std::function<void(int)> pressed) { onRingPressed_ = std::move(pressed); }
 	/// A SPEED (in Top's) ON THE GAUGE's SCALE, 0..1 of its sweep; 0 for the left end and below.
 	[[nodiscard]] static double gaugeU(double speed);
 	[[nodiscard]] static float gaugeAngle(double speed);
@@ -207,6 +212,7 @@ private:
 	Model model_ {};
 	bool reducedMotion_ = false;
 	int dragging_ = -1;
+	std::function<void(int)> onRingPressed_;
 	bool gestureOpen_ = false;
 	int hovering_ = -1;
 	ModState* watched_ = nullptr;
