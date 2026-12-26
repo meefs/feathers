@@ -11342,7 +11342,7 @@ TEST_CASE("Pinwheel's picture at Edge 1 draws a square-shouldered tab: flat acro
 	CHECK(view.strokeWidthAt(0, 0.5f) == doctest::Approx(view.strokeOf(0)));
 }
 
-TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on the card, fits every choice it can show; every knob and pill its caption") {
+TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on the card, fits every choice it can show; every knob and pill its caption; the window's output chips their names") {
 	namespace pw = fx::pinwheel;
 	Fixture f;
 	const DeviceInstanceId id = f.add(pw::kTraits.tag);
@@ -11352,12 +11352,24 @@ TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on 
 		pinwheelSet(f, id, k, pw::RField::On, 1.0f);
 	}
 	std::vector<std::string> misfits;
-	int boxes = 0, segments = 0;
+	int boxes = 0, segments = 0, arms = 0;
+	bool measureArms = true; // the window's OUTPUTS block; the card's chips are the editor's strip, not this device's layout
 	std::function<void(visage::Frame*)> walk = [&](visage::Frame* at) {
 		if (!at->isVisible()) {
 			return;
 		}
-		if (auto* box = dynamic_cast<ui::ValueBox*>(at); box != nullptr && box->width() > 0.0f) {
+		// FIRST THE WINDOW's OUTPUT CHIPS: the printed word (arrow, gap and name) inside the chip.
+		if (auto* arm = dynamic_cast<ui::SourceArm*>(at); arm != nullptr && arm->width() > 0.0f) {
+			if (!measureArms) {
+				return;
+			}
+			++arms;
+			const ui::SourceArm::ContentLayout c = arm->contentLayout();
+			if (c.right > arm->width() + 0.01f || c.inset + c.textWidth > arm->width()) {
+				misfits.push_back("chip " + arm->shownText() + " w=" + std::to_string(arm->width()) + " right=" + std::to_string(c.right));
+			}
+		}
+		else if (auto* box = dynamic_cast<ui::ValueBox*>(at); box != nullptr && box->width() > 0.0f) {
 			++boxes;
 			if (!box->textFits()) {
 				misfits.push_back(std::string("box ") + (box->label().empty() ? box->control().desc().name : box->label()));
@@ -11386,8 +11398,13 @@ TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on 
 	};
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
+	window->modulationBound(&f.mod, &f.history); // the OUTPUTS block's chips are built against a modulation state
+	window->resized();
+	(void)window->updateContent();
 	walk(window.get());
 	const int windowBoxes = boxes;
+	const int windowArms = arms;
+	measureArms = false;
 	walk(pinwheelCardIn(f, id));
 	CAPTURE(misfits.size());
 	for (const std::string& m : misfits) {
@@ -11396,6 +11413,7 @@ TEST_CASE("Pinwheel's every ValueBox and SegmentedControl, in the window and on 
 	CHECK(misfits.empty());
 	CHECK(windowBoxes >= 10); // Top, Track, Petals, Ratio x2, the Filter's Type, the Crown's Ratio, Slice, ...
 	CHECK(boxes > windowBoxes);
+	CHECK(windowArms == static_cast<int>(pw::Out::kCount)); // the window's six output chips were measured
 }
 
 TEST_CASE("Pinwheel's Track is a stacked box under Top, caption over value, neither overlapping the other") {

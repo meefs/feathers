@@ -605,15 +605,26 @@ void PinwheelExpanded::layOut() {
 }
 
 void PinwheelExpanded::layOutOutputArms() {
-	// THE SAME WALK EVERY HOST USES (`outputChipBoundsFor`), centred down the strip's cell.
-	const size_t rows = outputChipRowsFor(pw::kDescriptor, outputsBlock_.width());
+	// THE SIX AS THREE BY TWO, in the house chip's padding, gap and row height (`layoutOutputGrid`'s arithmetic): six to a
+	// row in this block left each chip 25 px and cut "Crown" (50 px) to nothing; three to a row gives each about 60. The
+	// card keeps its own grid (`Traits::outputGridColumns`, six in one row, where it has the width).
+	constexpr size_t kColumns = 3;
+	const size_t count = outputArms_.size();
+	const size_t rows = (count + kColumns - 1) / kColumns;
 	const float h = static_cast<float>(rows) * kCardOutputStripHeight;
-	const visage::Bounds strip { outputsBlock_.x(), outputsBlock_.y() + 0.5f * (outputsBlock_.height() - h), outputsBlock_.width(), h };
-	const std::vector<visage::Bounds> boxes = outputChipBoundsFor(pw::kDescriptor, strip);
-	for (size_t n = 0; n < outputArms_.size() && n < boxes.size(); ++n) {
-		if (outputArms_[n] != nullptr) {
-			outputArms_[n]->setBounds(boxes[n].x(), boxes[n].y(), boxes[n].width(), boxes[n].height());
+	const float top = outputsBlock_.y() + 0.5f * (outputsBlock_.height() - h);
+	const float usable = std::max(0.0f, outputsBlock_.width() - 2.0f * kCardOutputChipPadX);
+	const float cols = static_cast<float>(kColumns);
+	const float cell = std::max(0.0f, (usable - (cols - 1.0f) * kCardOutputChipGap) / cols);
+	for (size_t n = 0; n < count; ++n) {
+		if (outputArms_[n] == nullptr) {
+			continue;
 		}
+		const size_t row = n / kColumns;
+		const size_t col = n % kColumns;
+		outputArms_[n]->setBounds(outputsBlock_.x() + kCardOutputChipPadX + static_cast<float>(col) * (cell + kCardOutputChipGap),
+		                          top + static_cast<float>(row) * kCardOutputStripHeight + (kCardOutputStripHeight - SourceArm::kHeight) * 0.5f,
+		                          cell, SourceArm::kHeight);
 	}
 }
 
