@@ -990,8 +990,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR 
 	# A typeface has to be compiled in — visage rasterises from font bytes and there is no system font
 	# lookup to fall back on. Lato is the one that ships inside visage, under the SIL OFL, and it is a
 	# placeholder: Task 3 brings the mock's own type and this line goes with it.
-	add_embedded_resources(feathers-ui-fonts "feathers_fonts.h" "resources::fonts"
-		"${CMAKE_CURRENT_SOURCE_DIR}/libs/visage/examples/fonts/Lato-Regular.ttf")
+	# PINWHEEL's CROWN LETTERS are the second: the 50 Devanagari letters (and the marks of अं and अः) subset from Noto
+	# Sans Devanagari v2.007 (SIL OFL 1.1), its notice in THIRD-PARTY-NOTICES.md. ONE LIST, ONE ARGUMENT: the function
+	# takes its files as a single list and drops anything after it.
+	set(FEATHERS_UI_FONT_FILES
+		"${CMAKE_CURRENT_SOURCE_DIR}/libs/visage/examples/fonts/Lato-Regular.ttf"
+		"${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/NotoSansDevanagari-Pinwheel.ttf")
+	add_embedded_resources(feathers-ui-fonts "feathers_fonts.h" "resources::fonts" "${FEATHERS_UI_FONT_FILES}")
 	# OWLET'S MARKS, as `resources::branding::<name>_svg` — the libra constellation the header draws. Compiled
 	# in for the reason the font is: the editor reads no file at run time.
 	add_embedded_resources(feathers-ui-branding "feathers_branding.h" "resources::branding"

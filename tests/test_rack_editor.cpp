@@ -11178,3 +11178,129 @@ TEST_CASE("Pinwheel's window carries its outputs, the card's own chips in their 
 	CHECK(geometryFindings(*window, window->minimumSize().x, window->minimumSize().y) == 0);
 	CHECK(window->minimumSize().y <= 600.0f);
 }
+
+namespace {
+
+/// THE CODE POINTS A TTF MAPS, read from its own bytes: the format-4 subtable of its cmap (the BMP's).
+std::set<char32_t> ttfCodePoints(std::span<const unsigned char> f) {
+	const auto u16 = [&](size_t at) { return static_cast<uint32_t>(f[at]) << 8 | f[at + 1]; };
+	const auto u32 = [&](size_t at) { return u16(at) << 16 | u16(at + 2); };
+	std::set<char32_t> out;
+	const size_t tables = u16(4);
+	size_t cmap = 0;
+	for (size_t i = 0; i < tables; ++i) {
+		const size_t rec = 12 + 16 * i;
+		if (f[rec] == 'c' && f[rec + 1] == 'm' && f[rec + 2] == 'a' && f[rec + 3] == 'p') {
+			cmap = u32(rec + 8);
+		}
+	}
+	REQUIRE(cmap != 0);
+	const size_t subtables = u16(cmap + 2);
+	for (size_t i = 0; i < subtables; ++i) {
+		const size_t sub = cmap + u32(cmap + 4 + 8 * i + 4);
+		if (u16(sub) != 4) {
+			continue;
+		}
+		const size_t segs = u16(sub + 6) / 2;
+		for (size_t s = 0; s < segs; ++s) {
+			const uint32_t end = u16(sub + 14 + 2 * s);
+			const uint32_t start = u16(sub + 16 + 2 * segs + 2 * s);
+			for (uint32_t c = start; c <= end && c != 0xFFFF; ++c) {
+				out.insert(static_cast<char32_t>(c));
+			}
+		}
+	}
+	return out;
+}
+
+/// A UTF-8 STRING's CODE POINTS.
+std::vector<char32_t> codePointsOf(const char* s) {
+	std::vector<char32_t> out;
+	for (const unsigned char* p = reinterpret_cast<const unsigned char*>(s); *p != 0;) {
+		char32_t c = 0;
+		int more = 0;
+		if (*p < 0x80) { c = *p; }
+		else if ((*p >> 5) == 6) { c = *p & 0x1F; more = 1; }
+		else if ((*p >> 4) == 14) { c = *p & 0x0F; more = 2; }
+		else { c = *p & 0x07; more = 3; }
+		++p;
+		while (more-- > 0 && *p != 0) {
+			c = (c << 6) | (*p++ & 0x3F);
+		}
+		out.push_back(c);
+	}
+	return out;
+}
+
+} // namespace
+
+TEST_CASE("Pinwheel's crown letters: the fifty, no Om, every one in the embedded font's own cmap") {
+	const auto& letters = ui::PinwheelView::crownLetters();
+	CHECK(letters.size() == 50u);
+	const std::set<char32_t> mapped = ttfCodePoints(ui::PinwheelView::crownFontForTest());
+	std::set<std::string> distinct;
+	for (const char* l : letters) {
+		CAPTURE(l);
+		distinct.insert(l);
+		const std::vector<char32_t> cps = codePointsOf(l);
+		REQUIRE_FALSE(cps.empty());
+		for (const char32_t c : cps) {
+			CHECK(c != U'ॐ'); // Om is not among them
+			CHECK(mapped.count(c) == 1u);
+		}
+	}
+	CHECK(distinct.size() == 50u);
+	CHECK(mapped.count(U'ॐ') == 0u); // and the font carries no Om either
+	CHECK(ui::PinwheelView::crownFontForTest().size() < 16384u); // a subset, not the whole font
+}
+
+TEST_CASE("Pinwheel's crown letters fade in with the ear's confidence, the heard pitch class's letter glowing, and none while the crown is off") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	PinwheelPicture pic(f, id);
+	ui::PinwheelView& view = *pic.view;
+	pic.host.set(pw::Reading::PitchHz, 440.0f);
+	pic.host.set(pw::Reading::PitchConfidence, 0.6f);
+	(void)view.refresh();
+	// OFF: none.
+	CHECK_FALSE(view.lettersDrawn());
+	for (int i = 0; i < ui::PinwheelView::kCrownLetters; ++i) {
+		CHECK(view.letterAlpha(i) == 0.0f);
+	}
+	pinwheelSet(f, id, pw::Param::CrownOn, 1.0f);
+	(void)view.refresh();
+	REQUIRE(view.lettersDrawn());
+	// A (pitch class 9): 9 / 12 of the way round the fifty, 37.5, so letter 38.
+	CHECK(view.glowLetter() == 38);
+	for (int i = 0; i < ui::PinwheelView::kCrownLetters; ++i) {
+		CAPTURE(i);
+		const float want = 0.6f * (ui::PinwheelView::kLetterAlpha + (i == 38 ? ui::PinwheelView::kGlowAlpha : 0.0f));
+		CHECK(view.letterAlpha(i) == doctest::Approx(want));
+	}
+	// THE GLOW FOLLOWS THE PITCH CLASS, an octave the same: C at the top, A# at 41.67, so 42.
+	const std::pair<float, int> glows[] = { { 261.6256f, 0 }, { 220.0f, 38 }, { 880.0f, 38 }, { 466.1638f, 42 }, { 32.7032f, 0 } };
+	for (const auto& [hz, want] : glows) {
+		CAPTURE(hz);
+		pic.host.set(pw::Reading::PitchHz, hz);
+		(void)view.refresh();
+		CHECK(view.glowLetter() == want);
+	}
+	// THE ALPHA FOLLOWS THE CONFIDENCE; AT NONE, NOTHING.
+	pic.host.set(pw::Reading::PitchConfidence, 0.25f);
+	(void)view.refresh();
+	CHECK(view.letterAlpha(5) == doctest::Approx(0.25f * ui::PinwheelView::kLetterAlpha));
+	pic.host.set(pw::Reading::PitchConfidence, 0.0f);
+	(void)view.refresh();
+	CHECK_FALSE(view.lettersDrawn());
+	CHECK(view.letterAlpha(0) == 0.0f);
+	// THE RING INSIDE THE FLOWER, at its edge, the first letter at the top; at the card's 124 px too.
+	CHECK(view.letterRingRadius() + 0.5f * view.letterSize() <= view.radius() + 0.01f);
+	CHECK(view.letterCentre(0).x == doctest::Approx(view.centre().x));
+	CHECK(view.letterCentre(0).y < view.centre().y);
+	ui::PinwheelCard* card = pinwheelCardIn(f, id);
+	const ui::PinwheelView* small = card->viewForTest();
+	CHECK(small->letterSize() >= 5.0f);
+	CHECK(small->letterRingRadius() + 0.5f * small->letterSize() <= small->radius() + 0.01f);
+}

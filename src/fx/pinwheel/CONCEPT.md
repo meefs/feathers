@@ -157,6 +157,11 @@ to 1 px at the tip and at both base corners. It brightens while it acts. A ring 
 The crown is a fine violet fringe of many thin petals in a band of its own round the centre gauge, inside rotor 1's
 ring. It is drawn whenever the crown is on: faint while nothing is heard, so you can see where it is, brightening as the
 ear grows sure (after its Hold), and as dense as the pitch heard is high. It is hidden only when the crown is off.
+Faint in the background round the flower's edge, the fifty letters of the Sanskrit alphabet (sixteen vowels and
+thirty-four consonants; not Om) fade in with the ear's confidence, after its Hold. The letter at the heard pitch
+class's place round the ring (C at the top, a semitone a twelfth of the way round, clockwise) glows a little more, so
+the ring shimmers as the pitch moves. They are hidden while the crown is off. They are drawn in a subset of Noto Sans
+Devanagari (SIL OFL 1.1) the editor embeds.
 Behind the petals, faint, a scope draws each rotor's window over the last bar in its colour (from the readings: a
 fixed, peak-decimated history); a rotor that is off draws no trace. The centre is rotor 1's speed gauge: an arc, the
 needle its speed, Top at the arc's end, the Governor's target a diamond, and with Steps the ladder's rungs as ticks,

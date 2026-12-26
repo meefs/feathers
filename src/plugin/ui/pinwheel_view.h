@@ -34,6 +34,9 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
 #include <vector>
 
 // THE PINWHEEL — Pinwheel's hero, on its card and in its window alike: an abstract line-art flower, face on, centred, no
@@ -163,6 +166,22 @@ public:
 	static constexpr float kCrownBandShare = 0.08f;
 	static constexpr float kCrownBandMin = 4.0f;
 	[[nodiscard]] static uint32_t crownColour();
+	/// THE CROWN's LETTERS — the 50 of the Sanskrit alphabet (16 vowels, 34 consonants; Om is not among them), faint in
+	/// the background round the flower's edge, fading in with the ear's confidence (after its Hold); the letter at the
+	/// heard pitch class's place round the ring (C at the top, clockwise) glows a little more. Hidden while the crown is
+	/// off. Drawn in the subset of Noto Sans Devanagari the editor embeds (`resources::fonts`).
+	static constexpr int kCrownLetters = 50;
+	[[nodiscard]] static const std::array<const char*, kCrownLetters>& crownLetters();
+	static constexpr float kLetterAlpha = 0.12f;
+	static constexpr float kGlowAlpha = 0.3f;
+	[[nodiscard]] bool lettersDrawn() const;
+	[[nodiscard]] float letterAlpha(int i) const;
+	[[nodiscard]] int glowLetter() const; ///< -1 while no pitch is heard
+	[[nodiscard]] float letterSize() const;
+	[[nodiscard]] float letterRingRadius() const;
+	[[nodiscard]] visage::Point letterCentre(int i) const;
+	/// THE EMBEDDED FONT's BYTES, for a case to read its cmap.
+	[[nodiscard]] static std::span<const unsigned char> crownFontForTest();
 	[[nodiscard]] double rungSpeed(int r) const;
 	[[nodiscard]] bool laddered() const { return model_.live && model_.rung >= 0; }
 	[[nodiscard]] static uint32_t ringColour(int ring);
@@ -173,6 +192,9 @@ private:
 	void drawRing(visage::Canvas& canvas, int ring) const;
 	void drawGauge(visage::Canvas& canvas) const;
 	void drawCrown(visage::Canvas& canvas) const;
+	void drawLetters(visage::Canvas& canvas);
+	std::unique_ptr<visage::Font> letterFont_;
+	float letterFontSize_ = 0.0f;
 
 	const backplane::DeviceHost& host_;
 	DeviceInstanceId device_;

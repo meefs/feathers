@@ -33,6 +33,7 @@ Re-check this file whenever a submodule or fetched dependency moves.
 | FreeType 2.14.1 | FTL (chosen from FTL or GPLv2) | all | **Credit FreeType in the documentation** |
 | FreeType's BDF and PCF drivers, and fthash | X11-style (MIT) | all | Keep the notice |
 | Lato Regular | SIL OFL 1.1 | all | Ship the OFL and the copyright line. Do not sell the font on its own |
+| Noto Sans Devanagari (a subset) | SIL OFL 1.1 | all | Ship the OFL and the copyright line. Do not sell the font on its own |
 | Twemoji Mozilla font | CC BY 4.0 (graphics); Apache-2.0 (build code) | Linux | **Attribution, a link to the licence, and a statement that it is unmodified** |
 | libstdc++, libgcc (static on Linux) | GPL-3 with the GCC Runtime Library Exception | Linux | None |
 
@@ -63,6 +64,7 @@ For an About box or a manual, these are the lines the licences ask for:
   CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). They reach Feathers through the Mozilla
   Foundation's Twemoji Mozilla font, which is used unmodified.
 - Lato font, copyright (c) 2010-2011 tyPoland Lukasz Dziedzic, SIL Open Font License 1.1.
+- Noto Sans Devanagari font (a subset), copyright 2022 The Noto Project Authors, SIL Open Font License 1.1.
 - This product includes software by Julien Pommier, Hayati Ayguen, Dario Mambro and UCAR/NCAR
   (pffft/FFTPACK). Its licence follows.
 - VST is a registered trademark of Steinberg Media Technologies GmbH.
@@ -1084,6 +1086,110 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
+
+## Noto Sans Devanagari, a subset (SIL Open Font License 1.1)
+
+Embedded in `resources::fonts` as `assets/fonts/NotoSansDevanagari-Pinwheel.ttf` (8,016 bytes): Pinwheel's Crown
+draws the fifty letters of the Sanskrit alphabet with it. Taken from the official release NotoSansDevanagari v2.007
+(https://github.com/notofonts/devanagari/releases/download/NotoSansDevanagari-v2.007/NotoSansDevanagari-v2.007.zip,
+SHA-256 820c7da45b1e63562cb41c0a8cac5d9a4202312043a3a040ed1325857ef469b1, retrieved 2026-12-25), its
+`hinted/ttf/NotoSansDevanagari-Regular.ttf`, and subset with fontTools' pyftsubset to U+0902, U+0903, U+0905–U+090C,
+U+090F, U+0910, U+0913, U+0914, U+0915–U+0928, U+092A–U+0930, U+0932, U+0933, U+0935–U+0939, U+0960 and U+0961
+(and .notdef), without layout features or hinting. The font declares no Reserved Font Name. Copyright line from the
+release's own OFL.txt:
+
+> Copyright 2022 The Noto Project Authors (https://github.com/notofonts/devanagari)
+
+The OFL 1.1 text, from the same release's `OFL.txt`, from its separator line on:
+
+```text
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
 
 ## Twemoji Mozilla (graphics CC BY 4.0; build code Apache-2.0) — Linux builds only
 

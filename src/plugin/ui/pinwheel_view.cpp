@@ -23,6 +23,7 @@
 #include "plugin/ui/pinwheel_view.h"
 
 #include "plugin/ui/celestial.h" // reducedMotionRequested
+#include <embedded/feathers_fonts.h>
 #include "plugin/ui/mod_route_menu.h"
 #include "plugin/ui/theme.h"
 #include "plugin/ui/value_announce.h"
@@ -238,6 +239,80 @@ float PinwheelView::ringBrightness(int ring) const {
 
 uint32_t PinwheelView::crownColour() {
 	return tokens::kSpinCrown;
+}
+
+const std::array<const char*, PinwheelView::kCrownLetters>& PinwheelView::crownLetters() {
+	// THE CLASSICAL FIFTY, in their order: sixteen vowels (with अं and अः, a vowel and its mark), then thirty-four
+	// consonants (क to ह, and ळ).
+	static constexpr std::array<const char*, kCrownLetters> kLetters {
+		"अ", "आ", "इ", "ई", "उ", "ऊ", "ऋ", "ॠ", "ऌ", "ॡ", "ए", "ऐ",
+		"ओ", "औ", "अं", "अः",
+		"क", "ख", "ग", "घ", "ङ", "च", "छ", "ज", "झ", "ञ", "ट", "ठ",
+		"ड", "ढ", "ण", "त", "थ", "द", "ध", "न", "प", "फ", "ब", "भ",
+		"म", "य", "र", "ल", "व", "श", "ष", "स", "ह", "ळ",
+	};
+	return kLetters;
+}
+
+std::span<const unsigned char> PinwheelView::crownFontForTest() {
+	const auto& f = resources::fonts::NotoSansDevanagari_Pinwheel_ttf;
+	return { f.data, static_cast<size_t>(f.size) };
+}
+
+bool PinwheelView::lettersDrawn() const {
+	return model_.crown.on && model_.crown.confidence > 0.0f;
+}
+
+int PinwheelView::glowLetter() const {
+	if (!(model_.crown.hz > 0.0f)) {
+		return -1;
+	}
+	// THE PITCH CLASS's PLACE ROUND THE RING: C at the top, a semitone a twelfth of the way round, cents and all.
+	const double midi = 69.0 + 12.0 * std::log2(static_cast<double>(model_.crown.hz) / 440.0);
+	const double pc = midi - 12.0 * std::floor(midi / 12.0);
+	return static_cast<int>(std::lround(pc / 12.0 * kCrownLetters)) % kCrownLetters;
+}
+
+float PinwheelView::letterAlpha(int i) const {
+	if (!lettersDrawn()) {
+		return 0.0f;
+	}
+	const float c = std::clamp(model_.crown.confidence, 0.0f, 1.0f);
+	return c * (kLetterAlpha + (i == glowLetter() ? kGlowAlpha : 0.0f));
+}
+
+float PinwheelView::letterSize() const {
+	// AS LARGE AS FIFTY FIT ROUND THE EDGE, within reason.
+	return std::clamp(0.75f * kTwoPi * 0.9f * radius() / static_cast<float>(kCrownLetters), 5.0f, 14.0f);
+}
+
+float PinwheelView::letterRingRadius() const {
+	return radius() - 0.6f * letterSize();
+}
+
+visage::Point PinwheelView::letterCentre(int i) const {
+	const visage::Point c = centre();
+	const float t = -0.25f * kTwoPi + kTwoPi * static_cast<float>(i) / static_cast<float>(kCrownLetters);
+	const float r = letterRingRadius();
+	return { c.x + r * std::cos(t), c.y + r * std::sin(t) };
+}
+
+void PinwheelView::drawLetters(visage::Canvas& canvas) {
+	if (!lettersDrawn()) {
+		return;
+	}
+	const float size = letterSize();
+	if (letterFont_ == nullptr || letterFontSize_ != size) {
+		letterFont_ = std::make_unique<visage::Font>(size, resources::fonts::NotoSansDevanagari_Pinwheel_ttf, 1.0f);
+		letterFontSize_ = size;
+	}
+	const auto& letters = crownLetters();
+	for (int i = 0; i < kCrownLetters; ++i) {
+		const visage::Point p = letterCentre(i);
+		canvas.setColor(withAlpha(crownColour(), letterAlpha(i)));
+		canvas.text(letters[static_cast<size_t>(i)], *letterFont_, visage::Font::kCenter, p.x - size, p.y - size, 2.0f * size,
+		            2.0f * size);
+	}
 }
 
 bool PinwheelView::crownDrawn() const {
@@ -560,6 +635,7 @@ void PinwheelView::draw(visage::Canvas& canvas) {
 		return;
 	}
 	drawScope(canvas);
+	drawLetters(canvas); // faint, behind the petals
 	for (int k = 0; k < pw::kRotors; ++k) {
 		drawRing(canvas, k);
 	}
