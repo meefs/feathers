@@ -157,6 +157,8 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
   rail collapsed to a strip to start, opened to a lane column). Putting devices after Pinwheel in the lane would sound
   the same; the point is that a whole Pinwheel patch, with what follows it, is saved as one preset. Empty (or never
   opened), it costs nothing.
+- **Active/Off** (the head chip, on the card and the window): Off, Pinwheel passes the sound itself, after a short
+  fade so it never clicks, while the Post-FX lane keeps running on it, so a reverb's tail there survives.
 - **What only shapes the result**:
   - HP and Sub Thru, in one cell.
   - Mix, its name a Dub chip as on Wax.
@@ -325,5 +327,10 @@ armable and routable).
   (`pinwheel_ops.cpp`, above the rack, in `feathers-fx-sklitter`): built only when asked for, run on the output after
   the mix (the mono road as a pair, its left the stereo road's), its devices' latency the device's, its tail keeping the
   device awake, and its body saved under the stable lane id 0.
+- **Enabled** is honoured by the device itself, because the rack calls its audio whatever Enabled says (the Post-FX
+  lane must keep running). Off, the output crossfades to the input over 5 ms (out = chop + b (in - chop), b rising
+  1/240 a sample at 48 kHz). Once b reaches 1 the device does no work and leaves the buffer as it came, bit for bit:
+  the rotors hold where they are, `holdsTail` answers no (the lane answers for itself), and the rack rests the
+  outputs. On again, b falls back over the same 5 ms. A device loaded Off starts at b = 1.
 - **Not stored:** the rotors' speeds and angles, like the state of an envelope follower. With the Governor at its top
   they are derived from the song position.

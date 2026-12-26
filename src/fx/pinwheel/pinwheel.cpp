@@ -41,6 +41,7 @@ namespace {
 
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 constexpr double kQuietSeconds = 0.25;
+constexpr double kBypassSeconds = 0.005; ///< Enabled's crossfade to the sound itself and back: no click either way
 // THE PREDATOR (Marble Run's): max(|L|, |R|) above 30 Hz, a fast follower against a slow one.
 constexpr double kOnsetHighPassHz = 30.0;
 constexpr double kOnsetFastSeconds = 0.001;
@@ -422,6 +423,7 @@ void Pinwheel::prepare(double sampleRate) noexcept {
 	quietLimit_ = static_cast<uint64_t>(std::lround(kQuietSeconds * sampleRate_));
 	poisson_.setSampleRate(sampleRate_);
 	mix_.prepare(sampleRate_);
+	bypassStep_ = 1.0 / std::max(1.0, kBypassSeconds * sampleRate_);
 	reset();
 }
 
@@ -478,6 +480,7 @@ void Pinwheel::reset() noexcept {
 	notes_.reset();
 	key_ = -1;
 	quiet_ = quietLimit_;
+	bypass_ = target_.enabled ? 0.0 : 1.0; // a device loaded Off starts as the sound itself, no fade from the chop
 	seedLatched_ = -1;
 	lastTurn_ = 0.0;
 	lastShape_ = {};
@@ -780,6 +783,10 @@ bool Pinwheel::renderWindow(size_t o, float* window) const noexcept {
 }
 
 bool Pinwheel::holdsTail() const noexcept {
+	// OFF AND FADED: nothing of its own sounds (the Post-FX lane answers for itself, in the ops).
+	if (!target_.enabled && bypass_ >= 1.0) {
+		return false;
+	}
 	if (repeat_.covering && repeat_.holdsSound()) {
 		return true;
 	}
@@ -808,6 +815,13 @@ float Pinwheel::readLine(const std::array<float, kLineSamples>& line, double del
 }
 
 void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
+	// OFF, AND THE FADE DONE: the sound itself, bit for bit, and no work. The rotors hold where they are; the rack rests
+	// the outputs; the Post-FX lane after this runs on (its tail survives).
+	const double bypassTo = target_.enabled ? 0.0 : 1.0;
+	if (bypassTo == 1.0 && bypass_ >= 1.0) {
+		quiet_ = quietLimit_;
+		return;
+	}
 	latchSeed();
 	// THE TRIG, ONE COMPARE A BLOCK: a rise is a gust.
 	if (trigEdge_.step(target_.trig)) {
@@ -1083,8 +1097,20 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			dryR = m > 0.0f ? static_cast<double>(spR.whole) : dryR;
 		}
 		const double dryShare = target_.dub ? 1.0 : 1.0 - static_cast<double>(m);
-		const float outL = static_cast<float>(dryShare * dryL + static_cast<double>(m) * wl);
-		const float outR = static_cast<float>(dryShare * dryR + static_cast<double>(m) * wr);
+		float outL = static_cast<float>(dryShare * dryL + static_cast<double>(m) * wl);
+		float outR = static_cast<float>(dryShare * dryR + static_cast<double>(m) * wr);
+		// ENABLED's CROSSFADE: toward the sound itself while Off, back while On; engaged and settled, untouched.
+		if (bypass_ != bypassTo || bypassTo != 0.0) {
+			bypass_ = bypassTo > bypass_ ? std::min(bypassTo, bypass_ + bypassStep_) : std::max(bypassTo, bypass_ - bypassStep_);
+			if (bypass_ >= 1.0) {
+				outL = xl;
+				outR = xr;
+			}
+			else if (bypass_ > 0.0) {
+				outL = static_cast<float>(outL + bypass_ * (static_cast<double>(xl) - outL));
+				outR = static_cast<float>(outR + bypass_ * (static_cast<double>(xr) - outR));
+			}
+		}
 		left[f] = outL;
 		right[f] = outR;
 		quiet_ = (outL != 0.0f || outR != 0.0f) ? 0 : std::min(quiet_ + 1, quietLimit_);

@@ -295,3 +295,32 @@ TEST_CASE("Pinwheel's retired Filter Env: a patch that holds it loads every othe
 		CHECK(std::string_view(p.key) != "pinwheel_filter_env"); // the key is never reused
 	}
 }
+
+TEST_CASE("Pinwheel Off: the device passes the sound itself, bit for bit, and its Post-FX lane still runs on it") {
+	const std::vector<float> in = phrase(48000);
+	pw::Settings s = settings();
+	s.enabled = false;
+	// NO LANE: through the device's own audio road, the sound itself.
+	Held bare(s);
+	std::vector<float> bl = in, br = in;
+	bare.render(bl, br);
+	CHECK(std::memcmp(bl.data(), in.data(), in.size() * sizeof(float)) == 0);
+	CHECK(std::memcmp(br.data(), in.data(), in.size() * sizeof(float)) == 0);
+	CHECK_FALSE(bare.audio.holdsTail(bare.mem));
+	// A LANE WITH A GAIN IN IT: Off, the lane runs on the dry sound, so the output is the gain times the input.
+	Held dev(s);
+	const auto util = dev.add(feathers::fx::busutil::kDescriptor.traits.tag);
+	dev.lane().setField(util, controlNamed(feathers::fx::busutil::kDescriptor, "Bus Gain"), 0.3f);
+	settle(dev);
+	const double g = feathers::fx::busutil::faderGain(0.3f);
+	REQUIRE(g < 0.9);
+	std::vector<float> dl = in, dr = in;
+	dev.render(dl, dr);
+	double worst = 0.0, peak = 0.0;
+	for (size_t i = 24000; i < in.size(); ++i) {
+		worst = std::max(worst, std::fabs(static_cast<double>(dl[i]) - g * static_cast<double>(in[i])));
+		peak = std::max(peak, std::fabs(static_cast<double>(in[i])));
+	}
+	CHECK(peak > 0.05);
+	CHECK(worst < 1e-4 * peak);
+}

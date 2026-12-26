@@ -172,6 +172,7 @@ public:
 	[[nodiscard]] double lastShapeForTest(int k) const noexcept { return lastShape_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastAcrossForTest(int k) const noexcept { return lastAcross_[static_cast<size_t>(k)]; }
 	[[nodiscard]] const PanDoes& panForTest() const noexcept { return pan_; }
+	[[nodiscard]] double bypassForTest() const noexcept { return bypass_; }
 	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const FilterDoes& filterForTest() const noexcept { return filter_; }
@@ -325,6 +326,10 @@ private:
 	fx::WetHighpass hp_ {};
 	bool subThru_ = false;
 	dyn::LinearRamp mix_;
+	/// THE DEVICE's OWN BYPASS (Enabled): 0 engaged .. 1 the sound itself, ramped over kBypassSeconds. The rack calls this
+	/// device's audio whatever Enabled says (its Post-FX lane keeps its tail), so Off is honoured here.
+	double bypass_ = 0.0;
+	double bypassStep_ = 1.0;
 	std::array<float, kMonoChunk> monoRight_ {};
 	uint64_t quiet_ = 0;
 	uint64_t quietLimit_ = 1;

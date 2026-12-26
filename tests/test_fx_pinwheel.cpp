@@ -2720,3 +2720,88 @@ TEST_CASE("Pinwheel's filled-out settings start where they change nothing: each 
 	}
 	CHECK(same);
 }
+
+TEST_CASE("Pinwheel's Enabled Off is the sound itself, bit for bit, once a 5 ms crossfade has settled; On again fades the chop back; loaded Off it starts as the sound") {
+	// TWO ENGINES ON THE SAME SOUND: one stays On (the chop it would make), one is switched Off past the first second (the
+	// breeze has spun the rotor up) at the first sample a petal covers, so the fade runs across a chop.
+	pw::Settings s = base();
+	s.breeze = 0.6f;
+	only(s, pw::Effect::Gate, 1.0f);
+	auto on = made(s);
+	auto off = made(s);
+	const int fade = static_cast<int>(std::lround(0.005 * kSampleRate)); // 240 samples
+	const auto in = [](int n) { return static_cast<float>(0.4 * std::sin(0.031 * n) + 0.1 * std::sin(0.0021 * n)); };
+	int lawWrong = 0, chopped = 0, fadeActed = 0;
+	double bRamp = 0.0;
+	int offAt = -1;
+	bool settledExact = true;
+	for (int n = 0; n < 72000; ++n) {
+		if (offAt < 0 && n >= 48000 && on->lastShapeForTest(0) > 0.5) {
+			offAt = n;
+			pw::Settings o = s;
+			o.enabled = false;
+			off->setTarget(o);
+		}
+		if (n % kTick == 0) {
+			on->tick();
+			off->tick();
+		}
+		float wl = in(n), wr = -in(n), ol = in(n), orr = -in(n);
+		on->processStereo(&wl, &wr, 1);
+		off->processStereo(&ol, &orr, 1);
+		if (offAt < 0) {
+			lawWrong += ol != wl ? 1 : 0; // On: the twins are the same engine
+			chopped += wl != in(n) ? 1 : 0;
+			continue;
+		}
+		const int k = n - offAt + 1; // the k-th sample of the fade
+		if (k < fade) {
+			// THE LAW, RESTATED: wet + b (dry - wet), b rising by 1/240 a sample (summed, as a ramp is), in float rounding.
+			bRamp = std::min(1.0, bRamp + 1.0 / static_cast<double>(fade));
+			const double b = bRamp;
+			const float wantL = static_cast<float>(wl + b * (static_cast<double>(in(n)) - wl));
+			lawWrong += ol != wantL ? 1 : 0;
+			fadeActed += wl != in(n) ? 1 : 0; // the chop is there to fade from
+		}
+		else {
+			settledExact = settledExact && ol == in(n) && orr == -in(n); // the sound itself
+		}
+	}
+	CHECK(chopped > 5000); // not vacuous: On, the gate does chop
+	REQUIRE(offAt > 0);
+	CHECK(fadeActed > 100);
+	CHECK(lawWrong == 0);
+	CHECK(settledExact);
+	CHECK(off->bypassForTest() == 1.0);
+	CHECK_FALSE(off->holdsTail()); // Off, nothing of its own sounds
+	// ON AGAIN: the bypass falls back by 1/240 a sample, and the chop returns.
+	off->setTarget(s);
+	int back = 0;
+	double was = off->bypassForTest();
+	bool falls = true;
+	for (int n = 72000; n < 96000; ++n) {
+		if (n % kTick == 0) off->tick();
+		float l = in(n), r = -in(n);
+		off->processStereo(&l, &r, 1);
+		falls = falls && off->bypassForTest() <= was;
+		was = off->bypassForTest();
+		back += l != in(n) ? 1 : 0;
+	}
+	CHECK(falls);
+	CHECK(off->bypassForTest() == 0.0);
+	CHECK(back > 1000);
+	// LOADED OFF: the very first sample is the sound itself, no fade from a chop.
+	pw::Settings o = s;
+	o.enabled = false;
+	auto loaded = made(o);
+	CHECK(loaded->bypassForTest() == 1.0); // at b = 1 from the start, not fading in from 0
+	bool first = true;
+	for (int n = 0; n < 4800; ++n) {
+		if (n % kTick == 0) loaded->tick();
+		float l = in(n), r = -in(n);
+		loaded->processStereo(&l, &r, 1);
+		first = first && l == in(n) && r == -in(n);
+	}
+	CHECK(first);
+	CHECK_FALSE(loaded->holdsTail());
+}
