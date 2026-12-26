@@ -118,7 +118,9 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     one, only the petal's peak.
   - Pan (Depth, Spread, Width, Mode, Haas): under Mode Flip, the sound is thrown across the field as far as Spread, at
     equal power, and back, the other way on each pass. Under Mode Sweep it is carried across the field as each petal
-    passes, from the left at the petal's leading side to the right at its trailing side. Width narrows the stereo image
+    passes, from the left at the petal's leading side to the right at its trailing side. Under Mode Orbit it goes round
+    your head once a petal pass, the far ear later and duller, as a head hears it (Windmill's Circle, brought back);
+    Spread sets how far round, a whole circle at the top. Width narrows the stereo image
     as each petal covers, to mono at the top. Haas delays the far ear by up to 20 ms under each petal, for width
     without a change of level.
   - Every further setting starts where it changes nothing (Decay 0, Pitch 0, Rev off, Stutter 0, Jitter 0, Tone open,
@@ -298,9 +300,16 @@ armable and routable).
     its sign flipped on each leading edge. A Sweep throw is Depth x Spread x (2a - 1) x sqrt(window), where a is the
     position across the petal giving the window: 0 at its leading side, 1/2 at its centre, 1 at its trailing side
     (`ringReadOf`, which also gives the window, so the two never disagree). The rotors pass a beside each window.
-    Haas h: the far ear (away from a Flip throw; past the middle of a Sweep, the left) is crossfaded toward its own
-    sound h x 20 ms earlier, by Depth x window (x |2a - 1| in a Sweep). The delay glides to the knob over 50 ms, from a
-    fixed line allocated with the device.
+    An Orbit throws nothing. Its side is Depth x sqrt(window) x sin(Spread x 2 pi x (a - 1/2)), -1 left .. 1 right
+    (`orbitSideOf`: at full Spread, left a quarter across, right at three quarters, in front at the centre, 0 between
+    petals). After the effects, on the line Doppler reads, the far ear (away from the side) is read
+    0.66 ms x |side| late, interpolated, so it moves without a zipper. Doppler's delay is on both ears, so on the far
+    ear the two add, as Windmill's Circle and Doppler did. That ear is then 1 - 0.5 |side| as loud and 0.8 |side| of
+    the way into a one-pole at 2.5 kHz (the head's shadow). A centred source, or a Pan that does not run, places
+    nothing: the line is not read for it, so Depth 0 is the sound itself, bit for bit.
+    Haas h: the far ear (away from a Flip throw; past the middle of a Sweep or an Orbit, the left) is crossfaded toward
+    its own sound h x 20 ms earlier, by Depth x window (x |2a - 1| in a Sweep or an Orbit). The delay glides to the knob
+    over 50 ms, from a fixed line allocated with the device. Width and Haas act under all three modes.
 - **The Filter** is a state-variable filter (Reso its Q) at hz = clamp(Cutoff x 2^(Depth x overall x shape), 20 Hz,
   0.45 x the rate). LP and HP are the filter alone, BP its band (unity at the centre). Off returns before any work. It is
   live whenever its Type is on, unlike the other effects, which wait for a routed rotor that is on.

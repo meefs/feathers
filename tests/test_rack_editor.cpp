@@ -11479,3 +11479,22 @@ TEST_CASE("Pinwheel's Post-FX rail offers its lane's devices the six outputs, by
 		CHECK(spec.coreSourceName(n) == std::string(pw::kOutputs[n].name));
 	}
 }
+
+TEST_CASE("Pinwheel's Pan Mode offers Flip, Sweep and Orbit before one is applied: a box whose menu lists all three, each name whole") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	auto* mode = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::PanMode));
+	REQUIRE(mode != nullptr);
+	CHECK(mode->choiceMenuAvailable()); // the choices shown in a menu before one is applied (no cycling)
+	const device::ParamDesc& d = mode->control().desc();
+	REQUIRE(d.names.size() == 3);
+	CHECK(std::string(d.names[2]) == "Orbit");
+	CHECK(mode->textFits()); // "Orbit" as whole as "Flip" and "Sweep"
+	pinwheelSet(f, id, pw::Param::PanMode, 2.0f);
+	(void)window->updateContent();
+	CHECK(mode->readout() == "Orbit");
+}

@@ -73,9 +73,20 @@ struct PanDoes {
 	int write = 0;
 	double delay = 0.0; ///< Haas's delay in samples, gliding to the knob's
 	double lastThrow = 0.0;
-	void reset() noexcept { dir = 1.0; covering = false; lineL.fill(0.0f); lineR.fill(0.0f); write = 0; delay = 0.0; lastThrow = 0.0; }
-	/// `across`: where across its petal this sample is (0 leading .. 1 trailing), for a Sweep.
-	void process(double& l, double& r, double shape, double depth, float spread, float width = 0.0f, bool sweep = false,
+	double orbitSide = 0.0; ///< Orbit's side this sample (`orbitSideOf`), the engine's far-ear stage reads it; 0 otherwise
+	void reset() noexcept {
+		dir = 1.0;
+		covering = false;
+		lineL.fill(0.0f);
+		lineR.fill(0.0f);
+		write = 0;
+		delay = 0.0;
+		lastThrow = 0.0;
+		orbitSide = 0.0;
+	}
+	/// `mode`: `PanMode` (Flip, Sweep, Orbit). `across`: where across its petal this sample is (0 leading .. 1 trailing),
+	/// for a Sweep or an Orbit.
+	void process(double& l, double& r, double shape, double depth, float spread, float width = 0.0f, int mode = 0,
 	             double across = 0.5, float haas = 0.0f, double sampleRate = 48000.0) noexcept;
 };
 
@@ -178,6 +189,8 @@ public:
 	[[nodiscard]] double lastAcrossForTest(int k) const noexcept { return lastAcross_[static_cast<size_t>(k)]; }
 	[[nodiscard]] const PanDoes& panForTest() const noexcept { return pan_; }
 	[[nodiscard]] double bypassForTest() const noexcept { return bypass_; }
+	/// ORBIT's far ear this sample: its delay in samples (0 when the source is centred).
+	[[nodiscard]] double lastOrbitItdForTest() const noexcept { return lastOrbitItd_; }
 	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const FilterDoes& filterForTest() const noexcept { return filter_; }
@@ -334,6 +347,12 @@ private:
 	/// THE DEVICE's OWN BYPASS (Enabled): 0 engaged .. 1 the sound itself, ramped over kBypassSeconds. The rack calls this
 	/// device's audio whatever Enabled says (its Post-FX lane keeps its tail), so Off is honoured here.
 	double bypass_ = 0.0;
+	/// ORBIT's FAR EAR: the head's shadow, a one-pole per ear (run while the Pan is in Orbit), and the interaural delay's
+	/// most, in samples.
+	std::array<double, 2> shadow_ {};
+	double shadowStep_ = 0.0;
+	double itdMax_ = 0.0;
+	double lastOrbitItd_ = 0.0;
 	double bypassStep_ = 1.0;
 	std::array<float, kMonoChunk> monoRight_ {};
 	uint64_t quiet_ = 0;

@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -2805,3 +2806,195 @@ TEST_CASE("Pinwheel's Enabled Off is the sound itself, bit for bit, once a 5 ms 
 	CHECK(first);
 	CHECK_FALSE(loaded->holdsTail());
 }
+
+namespace {
+
+/// A STOPPED ROTOR AT A KNOWN PLACE ACROSS ITS ONE PETAL: no wind, no breeze, so rotor 1 rests at Phase, and Phase puts the
+/// turn at `across` (0 the petal's leading side .. 1 its trailing). Pan alone on it, in Orbit at full Spread.
+pw::Settings orbitAt(double across, float depth) {
+	pw::Settings s = base();
+	only(s, pw::Effect::Pan, depth);
+	rot(s, 0).petals = 1;
+	rot(s, 0).width = 0.8f;
+	rot(s, 0).edge = 0.0f;
+	const double half = 0.5 * pw::petalWidthOf(0.8f);
+	s.phase = static_cast<float>(0.5 + (2.0 * across - 1.0) * half);
+	eff(s, pw::Effect::Pan).v[pw::set::kSpread] = 1.0f;
+	eff(s, pw::Effect::Pan).v[pw::set::kMode] = static_cast<float>(pw::PanMode::Orbit);
+	return s;
+}
+
+/// THE COMPLEX AMPLITUDE OF A PROBE AT omega IN x[from .. from + n): its in-phase and quadrature parts.
+std::complex<double> probeOf(const std::vector<float>& x, size_t from, size_t n, double omega) {
+	std::complex<double> acc {};
+	for (size_t i = from; i < from + n; ++i) {
+		acc += static_cast<double>(x[i]) * std::exp(std::complex<double>(0.0, -omega * static_cast<double>(i)));
+	}
+	return acc * (2.0 / static_cast<double>(n));
+}
+
+} // namespace
+
+TEST_CASE("Pinwheel's Pan Orbit takes the sound round the head: the far ear late by the head's delay, dipped and in its shadow, by value") {
+	// THE SIDE, RESTATED: Depth x sqrt(window) x sin(Spread x 2 pi x (a - 1/2)).
+	CHECK(pw::orbitSideOf(0.25, 1.0, 1.0, 1.0f) == doctest::Approx(-1.0).epsilon(1e-12)); // a quarter round: left
+	CHECK(pw::orbitSideOf(0.75, 1.0, 1.0, 1.0f) == doctest::Approx(1.0).epsilon(1e-12));  // three quarters: right
+	CHECK(std::fabs(pw::orbitSideOf(0.5, 1.0, 1.0, 1.0f)) < 1e-15);                       // in front
+	CHECK(pw::orbitSideOf(0.75, 0.25, 0.8, 0.5f) == doctest::Approx(0.8 * 0.5 * std::sin(0.5 * kPi * 0.5)).epsilon(1e-12));
+	// THE FAR EAR AT A KNOWN AZIMUTH: a 500 Hz probe in both ears, the rotor stopped at three quarters across (the source
+	// right of the head, so the far ear is the left), and at a quarter (left, so the far ear is the right).
+	const double f = 500.0;
+	const double omega = 2.0 * kPi * f / kSampleRate;
+	for (const double across : { 0.75, 0.25, 0.65 }) {
+		CAPTURE(across);
+		auto e = made(orbitAt(across, 1.0f));
+		const int total = 48000;
+		std::vector<float> L(static_cast<size_t>(total)), R(static_cast<size_t>(total)), X(static_cast<size_t>(total));
+		double a = 0.0, w = 0.0;
+		bool still = true;
+		for (int n = 0; n < total; ++n) {
+			const float x = static_cast<float>(0.5 * std::sin(omega * n));
+			float l = x, r = x;
+			if (n % kTick == 0) e->tick();
+			e->processStereo(&l, &r, 1);
+			L[static_cast<size_t>(n)] = l;
+			R[static_cast<size_t>(n)] = r;
+			X[static_cast<size_t>(n)] = x;
+			if (n == 1000) {
+				a = e->lastAcrossForTest(0);
+				w = e->lastShapeForTest(0);
+			}
+			still = still && (n < 1000 || e->lastAcrossForTest(0) == a);
+		}
+		REQUIRE(still); // the rotor did not move
+		CHECK(a == doctest::Approx(across).epsilon(1e-6));
+		const double side = pw::orbitSideOf(a, w, 1.0, 1.0f);
+		const double u = std::fabs(side);
+		REQUIRE(u > 0.3);
+		const bool farLeft = side > 0.0;
+		// THE DELAY IN SAMPLES: the head's, at this side.
+		CHECK(e->lastOrbitItdForTest() == doctest::Approx(pw::kOrbitItdSeconds * kSampleRate * u).epsilon(1e-12));
+		const size_t from = 24000, len = 19200; // a whole number of periods (500 Hz at 48 kHz: 96 samples)
+		const std::complex<double> in = probeOf(X, from, len, omega);
+		const std::complex<double> nearEar = probeOf(farLeft ? R : L, from, len, omega);
+		const std::complex<double> farEar = probeOf(farLeft ? L : R, from, len, omega);
+		// THE NEAR EAR IS THE SOUND ITSELF.
+		CHECK(std::abs(nearEar / in - 1.0) < 1e-9);
+		// THE FAR EAR, RESTATED: (1 - dip u) x e^{-j w D} x ((1 - k u) + k u H(w)), H the one-pole y += c (x - y).
+		const double c = 1.0 - std::exp(-2.0 * kPi * pw::kOrbitShadowHz / kSampleRate);
+		const std::complex<double> H = c / (1.0 - (1.0 - c) * std::exp(std::complex<double>(0.0, -omega)));
+		const double D = pw::kOrbitItdSeconds * kSampleRate * u;
+		const std::complex<double> want = (1.0 - pw::kOrbitFarDip * u) * std::exp(std::complex<double>(0.0, -omega * D))
+		                                  * ((1.0 - pw::kOrbitShadowShare * u) + pw::kOrbitShadowShare * u * H);
+		const std::complex<double> got = farEar / in;
+		CAPTURE(std::abs(got));
+		CAPTURE(std::abs(want));
+		CHECK(std::abs(got) == doctest::Approx(std::abs(want)).epsilon(1e-3));   // the dip and the shadow's gain at 500 Hz
+		CHECK(std::arg(got) == doctest::Approx(std::arg(want)).epsilon(1e-3));   // the delay (and the shadow's phase)
+		CHECK(std::abs(got) < 0.9);                                                // not vacuous: the far ear is quieter
+	}
+}
+
+TEST_CASE("Pinwheel's Pan Orbit and Doppler share the line: both ears late by the tips' delay, the far ear later by the head's") {
+	const double f = 500.0;
+	const double omega = 2.0 * kPi * f / kSampleRate;
+	pw::Settings s = orbitAt(0.75, 1.0f);
+	s.doppler = 0.5f;
+	auto e = made(s);
+	std::vector<float> L(48000), R(48000), X(48000);
+	double a = 0.0, w = 0.0, turn = 0.0;
+	for (int n = 0; n < 48000; ++n) {
+		const float x = static_cast<float>(0.5 * std::sin(omega * n));
+		float l = x, r = x;
+		if (n % kTick == 0) e->tick();
+		e->processStereo(&l, &r, 1);
+		L[static_cast<size_t>(n)] = l;
+		R[static_cast<size_t>(n)] = r;
+		X[static_cast<size_t>(n)] = x;
+		if (n == 1000) {
+			a = e->lastAcrossForTest(0);
+			w = e->lastShapeForTest(0);
+			turn = e->lastTurnForTest();
+		}
+	}
+	const double side = pw::orbitSideOf(a, w, 1.0, 1.0f);
+	REQUIRE(side > 0.3); // the source right: the far ear is the left
+	// THE TIPS' DELAY, RESTATED (Doppler x kDopplerSeconds x (1 - cos 2 pi turn) / 2), on both ears; the head's on the far.
+	const double dop = 0.5 * pw::kDopplerSeconds * kSampleRate * 0.5 * (1.0 - std::cos(2.0 * kPi * turn));
+	REQUIRE(dop > 1.0);
+	const std::complex<double> in = probeOf(X, 24000, 19200, omega);
+	const std::complex<double> nearEar = probeOf(R, 24000, 19200, omega) / in;
+	const std::complex<double> farEar = probeOf(L, 24000, 19200, omega) / in;
+	CHECK(std::arg(nearEar) == doctest::Approx(std::arg(std::exp(std::complex<double>(0.0, -omega * dop)))).epsilon(1e-3));
+	const double u = std::fabs(side);
+	const double c = 1.0 - std::exp(-2.0 * kPi * pw::kOrbitShadowHz / kSampleRate);
+	const std::complex<double> H = c / (1.0 - (1.0 - c) * std::exp(std::complex<double>(0.0, -omega)));
+	const std::complex<double> want = (1.0 - pw::kOrbitFarDip * u)
+	                                  * std::exp(std::complex<double>(0.0, -omega * (dop + pw::kOrbitItdSeconds * kSampleRate * u)))
+	                                  * ((1.0 - pw::kOrbitShadowShare * u) + pw::kOrbitShadowShare * u * H);
+	CHECK(std::abs(farEar) == doctest::Approx(std::abs(want)).epsilon(2e-3));
+	CHECK(std::arg(farEar) == doctest::Approx(std::arg(want)).epsilon(2e-3));
+}
+
+TEST_CASE("Pinwheel's Pan Orbit at Depth 0 is the sound itself, bit for bit; brought to 0 from a full orbit, both ears are alike again") {
+	auto orbit = made(orbitAt(0.75, 0.0f));
+	pw::Settings flip = orbitAt(0.75, 0.0f);
+	eff(flip, pw::Effect::Pan).v[pw::set::kMode] = static_cast<float>(pw::PanMode::Flip);
+	auto plain = made(flip);
+	bool same = true;
+	for (int n = 0; n < 9600; ++n) {
+		const float x = static_cast<float>(0.4 * std::sin(0.02 * n));
+		float a = x, b = x * 0.5f, c = x, d = x * 0.5f;
+		if (n % kTick == 0) {
+			orbit->tick();
+			plain->tick();
+		}
+		orbit->processStereo(&a, &b, 1);
+		plain->processStereo(&c, &d, 1);
+		same = same && a == c && b == d && a == x && b == x * 0.5f;
+	}
+	CHECK(same);
+	// FULL, THEN 0: a stale side would keep the far ear late; it is placed by nothing, so both ears of a mono sound agree.
+	auto e = made(orbitAt(0.75, 1.0f));
+	bool differed = false;
+	for (int n = 0; n < 4800; ++n) {
+		float l = static_cast<float>(0.4 * std::sin(0.02 * n)), r = l;
+		if (n % kTick == 0) e->tick();
+		e->processStereo(&l, &r, 1);
+		differed = differed || l != r;
+	}
+	CHECK(differed);
+	e->setTarget(orbitAt(0.75, 0.0f));
+	bool alike = true;
+	for (int n = 4800; n < 9600; ++n) {
+		float l = static_cast<float>(0.4 * std::sin(0.02 * n)), r = l;
+		if (n % kTick == 0) e->tick();
+		e->processStereo(&l, &r, 1);
+		alike = alike && l == r;
+	}
+	CHECK(alike);
+}
+
+TEST_CASE("Pinwheel's Pan Orbit's tail reaches exact silence: the head's line and shadow empty out, and the device lets go") {
+	pw::Settings s = orbitAt(0.75, 1.0f);
+	s.doppler = 0.5f;
+	auto e = made(s);
+	for (int n = 0; n < 4800; ++n) {
+		float l = static_cast<float>(0.5 * std::sin(0.05 * n)), r = l;
+		if (n % kTick == 0) e->tick();
+		e->processStereo(&l, &r, 1);
+	}
+	int lastNonZero = -1;
+	for (int n = 0; n < 96000; ++n) { // two seconds: the sound's own envelope lets go at about 1.3 s, Flip or Orbit alike
+		float l = 0.0f, r = 0.0f;
+		if (n % kTick == 0) e->tick();
+		e->processStereo(&l, &r, 1);
+		if (l != 0.0f || r != 0.0f) {
+			lastNonZero = n;
+		}
+	}
+	CHECK(lastNonZero >= 0);     // not vacuous: the far ear's delay and shadow rang on
+	CHECK(lastNonZero < 24000);  // and then exactly nothing
+	CHECK_FALSE(e->holdsTail()); // and the device lets go
+}
+

@@ -142,8 +142,12 @@ void FilterDoes::process(double& l, double& r, double octaves, FilterType type, 
 	}
 }
 
-void PanDoes::process(double& l, double& r, double shape, double depth, float spread, float width, bool sweep, double across,
+void PanDoes::process(double& l, double& r, double shape, double depth, float spread, float width, int mode, double across,
                       float haas, double sampleRate) noexcept {
+	const bool sweep = mode == static_cast<int>(PanMode::Sweep);
+	const bool orbit = mode == static_cast<int>(PanMode::Orbit);
+	// ORBIT's SIDE, for the engine's far-ear stage (the delay and the shadow live on its line); here no throw.
+	orbitSide = orbit ? orbitSideOf(across, shape, depth, spread) : 0.0;
 	// EACH PASS THROWS THE OTHER WAY: the side flips on every leading edge.
 	if (shape > 0.0 && !covering) {
 		dir = -dir;
@@ -157,9 +161,11 @@ void PanDoes::process(double& l, double& r, double shape, double depth, float sp
 		l = mid + side;
 		r = mid - side;
 	}
-	// FLIP: this pass thrown one way; SWEEP: carried across the petal, the leading side to the trailing.
-	const double p = sweep ? sweepThrowOf(across, shape, depth, spread)
-	                       : dir * std::clamp(depth, 0.0, 1.0) * shape * std::clamp(static_cast<double>(spread), 0.0, 1.0);
+	// FLIP: this pass thrown one way; SWEEP: carried across the petal, the leading side to the trailing; ORBIT: no throw
+	// (the head does the placing: the far ear later, quieter and duller, in the engine's line stage).
+	const double p = orbit ? 0.0
+	                 : sweep ? sweepThrowOf(across, shape, depth, spread)
+	                         : dir * std::clamp(depth, 0.0, 1.0) * shape * std::clamp(static_cast<double>(spread), 0.0, 1.0);
 	lastThrow = p;
 	if (p != 0.0) {
 		const PanGains g = panGainsOf(p);
@@ -185,7 +191,8 @@ void PanDoes::process(double& l, double& r, double shape, double depth, float sp
 	if (target == 0.0 && delay < 1.0e-3) {
 		delay = 0.0;
 	}
-	const double a = std::clamp(depth, 0.0, 1.0) * shape * (sweep ? std::fabs(2.0 * std::clamp(across, 0.0, 1.0) - 1.0) : 1.0);
+	const bool moving = sweep || orbit; // HAAS's far ear follows the position across, as a Sweep's does
+	const double a = std::clamp(depth, 0.0, 1.0) * shape * (moving ? std::fabs(2.0 * std::clamp(across, 0.0, 1.0) - 1.0) : 1.0);
 	if (a <= 0.0 || delay <= 0.0) {
 		return;
 	}
@@ -197,7 +204,7 @@ void PanDoes::process(double& l, double& r, double shape, double depth, float sp
 		return x0 + fr * (x1 - x0);
 	};
 	// THE FAR EAR, away from the throw: thrown right (or swept past the middle), the left.
-	const bool farLeft = sweep ? across > 0.5 : dir > 0.0;
+	const bool farLeft = moving ? across > 0.5 : dir > 0.0;
 	if (farLeft) {
 		l += a * (past(lineL) - l);
 	}
@@ -424,6 +431,8 @@ void Pinwheel::prepare(double sampleRate) noexcept {
 	poisson_.setSampleRate(sampleRate_);
 	mix_.prepare(sampleRate_);
 	bypassStep_ = 1.0 / std::max(1.0, kBypassSeconds * sampleRate_);
+	shadowStep_ = 1.0 - std::exp(-kTwoPi * kOrbitShadowHz / sampleRate_);
+	itdMax_ = kOrbitItdSeconds * sampleRate_;
 	reset();
 }
 
@@ -481,6 +490,8 @@ void Pinwheel::reset() noexcept {
 	key_ = -1;
 	quiet_ = quietLimit_;
 	bypass_ = target_.enabled ? 0.0 : 1.0; // a device loaded Off starts as the sound itself, no fade from the chop
+	shadow_ = {};
+	lastOrbitItd_ = 0.0;
 	seedLatched_ = -1;
 	lastTurn_ = 0.0;
 	lastShape_ = {};
@@ -1001,6 +1012,9 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 			const auto es = static_cast<size_t>(e);
 			if (!live[es]) {
 				lastDrive_[es] = 0.0;
+				if (static_cast<Effect>(e) == Effect::Pan) {
+					pan_.orbitSide = 0.0; // a Pan that does not run places nothing
+				}
 				continue;
 			}
 			const EffectSettings& x = target_.effects[es];
@@ -1039,7 +1053,7 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 				              windOf(env_), sampleRate_, gt.v[set::kHold], gt.v[set::kShape]);
 				break;
 			default:
-				pan_.process(wl, wr, shape, depth[es], pn.v[set::kSpread], pn.v[set::kWidth], pn.v[set::kMode] >= 0.5f, across,
+				pan_.process(wl, wr, shape, depth[es], pn.v[set::kSpread], pn.v[set::kWidth], static_cast<int>(std::lround(pn.v[set::kMode])), across,
 				             pn.v[set::kHaas], sampleRate_);
 				break;
 			}
@@ -1104,10 +1118,30 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 		lineL_[static_cast<size_t>(lineAt_)] = static_cast<float>(wl);
 		lineR_[static_cast<size_t>(lineAt_)] = static_cast<float>(wr);
 		lineQuiet_ = (wl == 0.0 && wr == 0.0) ? std::min(lineQuiet_ + 1, kLineSamples) : 0;
-		if (doppler > 0.0) {
-			const double dop = doppler * 0.5 * (1.0 - std::cos(kTwoPi * static_cast<double>(a.turn)));
-			wl = readLine(lineL_, dop);
-			wr = readLine(lineR_, dop);
+		// AND ORBIT's FAR EAR: its interaural delay read from the same line (Doppler's delay and this one add there), then
+		// the far ear dipped and into the head's shadow. A centred source (side 0) and no Doppler: the sound untouched.
+		const double side = pan_.orbitSide;
+		const double itd = itdMax_ * std::fabs(side);
+		lastOrbitItd_ = itd;
+		if (doppler > 0.0 || side != 0.0) {
+			const double dop = doppler > 0.0 ? doppler * 0.5 * (1.0 - std::cos(kTwoPi * static_cast<double>(a.turn))) : 0.0;
+			wl = readLine(lineL_, dop + (side > 0.0 ? itd : 0.0));
+			wr = readLine(lineR_, dop + (side < 0.0 ? itd : 0.0));
+		}
+		if (std::lround(pn.v[set::kMode]) == static_cast<long>(PanMode::Orbit)) {
+			for (int ear = 0; ear < 2; ++ear) {
+				double& y = ear == 0 ? wl : wr;
+				double& sh = shadow_[static_cast<size_t>(ear)];
+				sh = snapped(sh + (y - sh) * shadowStep_);
+				const bool far = ear == 0 ? side > 0.0 : side < 0.0;
+				if (far) {
+					const double u = std::fabs(side);
+					y = (1.0 - kOrbitFarDip * u) * (y + kOrbitShadowShare * u * (sh - y));
+				}
+			}
+		}
+		else {
+			shadow_ = {};
 		}
 
 		// HP WET, THEN MIX (or Dub).

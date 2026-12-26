@@ -754,7 +754,22 @@ inline constexpr double kHaasSeconds = 0.020;
 inline constexpr double kHaasGlideSeconds = 0.050;
 inline constexpr int kHaasLine = 8192; ///< per ear: kHaasSeconds at 384 kHz
 inline constexpr const char* kSlopeNames[] = { "12 dB", "24 dB" };
-inline constexpr const char* kPanModeNames[] = { "Flip", "Sweep" };
+inline constexpr const char* kPanModeNames[] = { "Flip", "Sweep", "Orbit" };
+enum class PanMode : int { Flip, Sweep, Orbit };
+/// ORBIT (Windmill's Circle, brought back): the sound goes round the head once a petal pass. Its azimuth is Spread x 2 pi x
+/// (a - 1/2) across the petal (a = 0 its leading side, 1 its trailing: at full Spread a whole circle, left at a quarter,
+/// right at three quarters), and its side is `orbitSideOf` = Depth x sqrt(window) x sin(azimuth), -1 left .. 1 right, 0
+/// between petals. The far ear is kOrbitItdSeconds x |side| late (a real head's interaural delay, read fractionally from
+/// the line Doppler reads, so Doppler's delay and this one add on that ear), 1 - kOrbitFarDip x |side| as loud, and
+/// kOrbitShadowShare x |side| of the way into a one-pole at kOrbitShadowHz, the head's shadow.
+inline constexpr double kOrbitItdSeconds = 0.00066;
+inline constexpr double kOrbitFarDip = 0.5;
+inline constexpr double kOrbitShadowShare = 0.8;
+inline constexpr double kOrbitShadowHz = 2500.0;
+[[nodiscard]] inline double orbitSideOf(double across, double window, double depth, float spread) noexcept {
+	const double azimuth = 2.0 * std::numbers::pi * std::clamp(static_cast<double>(spread), 0.0, 1.0) * (std::clamp(across, 0.0, 1.0) - 0.5);
+	return std::clamp(depth, 0.0, 1.0) * std::sqrt(std::clamp(window, 0.0, 1.0)) * std::sin(azimuth);
+}
 [[nodiscard]] inline double foldOf(double v) noexcept {
 	const double u = 0.25 * (v + 1.0);
 	return 1.0 - 4.0 * std::fabs(u - std::floor(u) - 0.5);
@@ -1169,10 +1184,10 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "Pan: the stereo width narrows as each petal covers — to mono at the top", .shortName = "Width"},
 	{.key = "pinwheel_pan_mode", .name = "Pinwheel Pan Mode",
-	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kPanModeNames,
+	 .min = 0.0, .max = 2.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kPanModeNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,
 	 .tooltip = "Pan: Flip throws each pass to one side, the next the other; Sweep carries the sound across the field as "
-	            "each petal passes", .shortName = "Mode"},
+	            "each petal passes; Orbit takes it round your head, the far ear later and duller", .shortName = "Mode"},
 	{.key = "pinwheel_pan_haas", .name = "Pinwheel Pan Haas",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = false, .offsetsMayLeaveRange = false,
