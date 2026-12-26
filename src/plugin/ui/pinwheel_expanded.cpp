@@ -63,28 +63,24 @@ struct EffectCell {
 	bool pills = false; ///< the three as the house PillStack (one knob cell, three pills and a readout)
 	[[nodiscard]] int count() const { return (sets[0] >= 0) + (sets[1] >= 0) + (sets[2] >= 0); }
 };
-using EffectCells = std::array<EffectCell, 3>;
+using EffectCells = std::array<EffectCell, 5>;
+constexpr int S(size_t n) { return static_cast<int>(n); }
 constexpr std::array<EffectCells, pw::kEffects> kEffectCells { {
-	// REPEAT: [Slice over Rev] | Decay | Pitch
-	{ { { { static_cast<int>(pw::set::kSlice), static_cast<int>(pw::set::kReverse), -1 } },
-	    { { static_cast<int>(pw::set::kDecay), -1, -1 } },
-	    { { static_cast<int>(pw::set::kPitch), -1, -1 } } } },
-	// CRUSH: Bits/Rate | Jitter | Tone
-	{ { { { static_cast<int>(pw::set::kBalance), -1, -1 } },
-	    { { static_cast<int>(pw::set::kJitter), -1, -1 } },
-	    { { static_cast<int>(pw::set::kTone), -1, -1 } } } },
-	// FILTER: [Type (a dropdown) over Key] | [Cutoff, Reso, Drive: the three-pill cell]
-	{ { { { static_cast<int>(pw::set::kType), static_cast<int>(pw::set::kKey), -1 } },
-	    { { static_cast<int>(pw::set::kHz), static_cast<int>(pw::set::kReso), static_cast<int>(pw::set::kDrive) }, true },
-	    {} } },
-	// GATE: Inv | Smooth | Duck
-	{ { { { static_cast<int>(pw::set::kInvert), -1, -1 } },
-	    { { static_cast<int>(pw::set::kSmooth), -1, -1 } },
-	    { { static_cast<int>(pw::set::kDuck), -1, -1 } } } },
-	// PAN: Spread | Width
-	{ { { { static_cast<int>(pw::set::kSpread), -1, -1 } },
-	    { { static_cast<int>(pw::set::kWidth), -1, -1 } },
-	    {} } },
+	// REPEAT: [Slice over Rev] | Decay | Pitch | Stutter
+	{ { { { S(pw::set::kSlice), S(pw::set::kReverse), -1 } }, { { S(pw::set::kDecay), -1, -1 } }, { { S(pw::set::kPitch), -1, -1 } },
+	    { { S(pw::set::kStutter), -1, -1 } }, {} } },
+	// CRUSH: Bits/Rate | Jitter | Tone | Fold | Mix
+	{ { { { S(pw::set::kBalance), -1, -1 } }, { { S(pw::set::kJitter), -1, -1 } }, { { S(pw::set::kTone), -1, -1 } },
+	    { { S(pw::set::kFold), -1, -1 } }, { { S(pw::set::kMix), -1, -1 } } } },
+	// FILTER: [Type (a dropdown) over Key] | [Cutoff, Reso, Drive: the three-pill cell] | Env | Slope (a box)
+	{ { { { S(pw::set::kType), S(pw::set::kKey), -1 } }, { { S(pw::set::kHz), S(pw::set::kReso), S(pw::set::kDrive) }, true },
+	    { { S(pw::set::kEnv), -1, -1 } }, { { S(pw::set::kSlope), -1, -1 } }, {} } },
+	// GATE: Inv | Smooth | Duck | Hold | Shape
+	{ { { { S(pw::set::kInvert), -1, -1 } }, { { S(pw::set::kSmooth), -1, -1 } }, { { S(pw::set::kDuck), -1, -1 } },
+	    { { S(pw::set::kHold), -1, -1 } }, { { S(pw::set::kShape), -1, -1 } } } },
+	// PAN: Spread | Width | Mode (a box: Flip, Sweep) | Haas
+	{ { { { S(pw::set::kSpread), -1, -1 } }, { { S(pw::set::kWidth), -1, -1 } }, { { S(pw::set::kMode), -1, -1 } },
+	    { { S(pw::set::kHaas), -1, -1 } }, {} } },
 } };
 
 bool offOn(const device::ParamDesc& d) {

@@ -91,29 +91,40 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     once at incommensurate rates, its lean by the same law. The sound and the picture use
     the same per-petal values.
 - **The effects**, a column left of the picture, one of each, acting in this order:
-  - Repeat (Depth, Slice, Decay, Pitch, Rev): each petal catches a slice of the sound as it arrives and rolls it while
+  - Repeat (Depth, Slice, Decay, Pitch, Rev, Stutter): each petal catches a slice of the sound as it arrives and rolls it while
     it covers, a stutter on every pass. Slice is on the grid: 1/64, 1/32, 1/16, 1/8 or 1/4. Depth is its share against
     the live sound. Because it comes first, it catches the clean sound. Decay makes each repeat quieter than the one
     before. Pitch transposes the repeats by varispeed, up to an octave either way (up is faster). Rev plays them
-    backwards. The first pass is always the live sound.
-  - Crush (Depth, Bits/Rate, Jitter, Tone): fewer bits (whole ones) and a lower rate. Bits alone at the bottom, rate
+    backwards. Stutter makes each repeat shorter than the one before, so the roll ratchets faster through the petal.
+    The first pass is always the live sound.
+  - Crush (Depth, Bits/Rate, Jitter, Tone, Fold, Mix): fewer bits (whole ones) and a lower rate. Bits alone at the bottom, rate
     alone at the top, both at a half. Jitter wobbles the lower rate, each held sample up to half again longer or
-    shorter, from the Seed. Tone is a lowpass after the crush to soften its edge, open at the top.
-  - Filter (Type, Cutoff, Reso, Depth): the synth's filter. Type is Off, LP, BP or HP; Off (the default) is the sound
-    itself, bit for bit, and costs nothing. Any other Type filters all the time at Cutoff (Hz, 20 Hz to 18 kHz),
+    shorter, from the Seed. Tone is a lowpass after the crush to soften its edge, open at the top. Fold drives
+    the sound up and folds it back on itself before the bits, a bright hollow edge. Mix sets the crushed sound against
+    the clean one under each petal, all crushed at the top.
+  - Filter (Type, Cutoff, Reso, Depth, Drive, Key, Env, Slope): the synth's filter. Type is Off, LP, BP or HP; Off
+    (the default) is the sound itself, bit for bit, and costs nothing. Any other Type filters all the time at Cutoff (Hz, 20 Hz to 18 kHz),
     petals or not: LP at 20 Hz is near silence. Depth is bipolar, in octaves (up to six either way): a routed petal
     moves the cutoff from Cutoff by Depth x shape octaves, up to open it (the classic wub from a low Cutoff), down to
     close it. With no routed rotor that is on, it is a static filter. The overall Depth fader scales the movement, not
     the static filter.
     - Drive saturates the sound into the filter: grit under the wub.
     - Key: Cutoff follows the note played into the lane; middle C plays Cutoff itself.
-  - Gate (Depth, Inv, Smooth, Duck): the level dips by Depth, shown in dB; at full Depth it cuts to silence. Inv opens
+    - Env: Cutoff follows the sound's level, up to six octaves either way: up opens as it gets louder.
+    - Slope: 12 dB an octave, or 24 (two stages).
+  - Gate (Depth, Inv, Smooth, Duck, Hold, Shape): the level dips by Depth, shown in dB; at full Depth it cuts to silence. Inv opens
     the sound under each petal and cuts it between them. Smooth adds an attack and release of up to 20 ms beyond what
-    Edge gives. Duck makes the dip follow the sound's level: the louder, the deeper.
-  - Pan (Depth, Spread, Width): the sound is thrown across the field as far as Spread, at equal power, and back, the
-    other way on each pass. Width narrows the stereo image as each petal covers, to mono at the top.
-  - Every further setting starts where it changes nothing (Decay 0, Pitch 0, Rev off, Jitter 0, Tone open, Drive 0,
-    Key off, Inv off, Smooth off, Duck 0, Width 0), so an effect sounds as it did until one is moved.
+    Edge gives. Duck makes the dip follow the sound's level: the louder, the deeper. Hold keeps each dip at its deepest
+    for up to 100 ms more before it lifts. Shape bends the dip's curve: up a fuller cut (deep sooner), down a narrower
+    one, only the petal's peak.
+  - Pan (Depth, Spread, Width, Mode, Haas): under Mode Flip, the sound is thrown across the field as far as Spread, at
+    equal power, and back, the other way on each pass. Under Mode Sweep it is carried across the field as each petal
+    passes, from the left at the petal's leading side to the right at its trailing side. Width narrows the stereo image
+    as each petal covers, to mono at the top. Haas delays the far ear by up to 20 ms under each petal, for width
+    without a change of level.
+  - Every further setting starts where it changes nothing (Decay 0, Pitch 0, Rev off, Stutter 0, Jitter 0, Tone open,
+    Fold 0, Mix full, Drive 0, Key off, Env 0, Slope 12 dB, Inv off, Smooth off, Duck 0, Hold off, Shape 0, Width 0,
+    Mode Flip, Haas off), so an effect sounds as it did until one is moved.
   - Three routing chips per effect, R1 red, R2 orange, R3 green, choose which rotors drive it. To start, rotor 1 drives
     Gate alone. An effect acts by the largest window of its routed rotors.
   - An effect with no routed rotor that is on, or at Depth 0, is inert and costs nothing. Its knobs grey while no
@@ -267,13 +278,27 @@ armable and routable).
 - **The effects' further settings**, each neutral at its default:
   - Repeat: repeat k is (1 - Decay)^k as loud. With Pitch p or Rev, each loop reads the slice at 2^(p / 12) samples a
     sample, linearly interpolated (backwards with Rev), lasting slice / rate, and fades in and out over the seam.
+    Stutter s: repeat k reads only the slice's first S_k = max(min(S, 2 seams), round(S (1 - s / 2)^k)) samples (and
+    lasts S_k / rate); the live pass is the whole slice.
   - Crush: each hold is the rate's x (1 + Jitter / 2 x (2r - 1)), r from the Seed's stream. Tone is a one-pole at
-    18 kHz x 2^(-8 (1 - Tone)) on the crushed sound, bypassed at the top.
+    18 kHz x 2^(-8 (1 - Tone)) on the crushed sound, bypassed at the top. Fold f: before the bits the sound is
+    foldOf((1 + 4 f a) x), a = Depth x window, foldOf the triangle fold (the identity inside +-1, each overshoot
+    reflected back). Mix m: the output is clean + m (crushed - clean).
   - Filter: Drive feeds the filter tanh(g x) / g (g = 1 + 9 Drive, unity for small signals). Key is
     Cutoff x 2^((note - 60) / 12) once a note is played (Key is a note listener, as the Notes feed and Track are).
+    Env e: e x the sound's wind (its level, 0 .. 1, the one Duck uses) octaves are added to the petal's, whenever Type
+    is on. Slope 24: two stages of the Type in series at the same frequency, the first at Butterworth damping
+    (k = sqrt 2), Reso on the second.
   - Gate: the drive is the window through a one-pole of Smooth x 20 ms, 1 minus it with Inv, and the depth is
-    Depth x (1 - Duck + Duck x the sound's wind).
-  - Pan: the side is narrowed by Width x Depth x window before the throw.
+    Depth x (1 - Duck + Duck x the sound's wind). Shape c raises the drive to 2^(-2c) first. Hold h then keeps the
+    drive at its deepest for h x 100 ms once it begins to lift, and lets it go no faster than a whole dip in 0.3 ms.
+  - Pan: the side is narrowed by Width x Depth x window before the throw. A Flip throw is +-Depth x Spread x window,
+    its sign flipped on each leading edge. A Sweep throw is Depth x Spread x (2a - 1) x sqrt(window), where a is the
+    position across the petal giving the window: 0 at its leading side, 1/2 at its centre, 1 at its trailing side
+    (`ringReadOf`, which also gives the window, so the two never disagree). The rotors pass a beside each window.
+    Haas h: the far ear (away from a Flip throw; past the middle of a Sweep, the left) is crossfaded toward its own
+    sound h x 20 ms earlier, by Depth x window (x |2a - 1| in a Sweep). The delay glides to the knob over 50 ms, from a
+    fixed line allocated with the device.
 - **The Filter** is a state-variable filter (Reso its Q) at hz = clamp(Cutoff x 2^(Depth x overall x shape), 20 Hz,
   0.45 x the rate). LP and HP are the filter alone, BP its band (unity at the centre). Off returns before any work. It is
   live whenever its Type is on, unlike the other effects, which wait for a routed rotor that is on.

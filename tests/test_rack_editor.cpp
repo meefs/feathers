@@ -10256,7 +10256,9 @@ TEST_CASE("Pinwheel's effects greys each effect's knobs while no rotor routed to
 			CHECK(placed->y() >= row.y());
 			CHECK(placed->y() + placed->height() <= row.y() + row.height() + 0.01f);
 			CHECK(placed->x() + placed->width() <= window->windFaderForTest()->x());
-			const bool offOn = d.unit == fx::ParamUnit::Choice && d.names.size() == 2;
+			// A CHIP FOR AN OFF/ON (as the window decides: two names, the first "Off"); a two-way named choice (Pan's Flip or
+			// Sweep, the Filter's 12 or 24 dB) is a box, its names in its menu.
+			const bool offOn = d.unit == fx::ParamUnit::Choice && d.names.size() == 2 && std::string_view(d.names[0]) == "Off";
 			if (offOn) {
 				CHECK(dynamic_cast<const ui::SwitchChip*>(w) != nullptr);
 			}

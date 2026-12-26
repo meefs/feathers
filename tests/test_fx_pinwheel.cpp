@@ -2392,11 +2392,13 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 			keys.push_back({ at++, r + b });
 		}
 	}
-	const std::pair<const char*, int> fx[] = { { "repeat", 4 }, { "crush", 3 }, { "filter", 5 }, { "gate", 3 }, { "pan", 2 } };
+	const std::pair<const char*, int> fx[] = { { "repeat", 5 }, { "crush", 5 }, { "filter", 7 }, { "gate", 5 }, { "pan", 4 } };
 	const char* depths[] = { "depth", "depth", "octaves", "depth", "depth" };
-	const char* settings[][5] = { { "slice", "decay", "pitch", "reverse", "" }, { "balance", "jitter", "tone", "", "" },
-		                          { "type", "freq", "reso", "drive", "key" }, { "invert", "smooth", "duck", "", "" },
-		                          { "spread", "width", "", "", "" } };
+	const char* settings[][7] = { { "slice", "decay", "pitch", "reverse", "stutter", "", "" },
+		                          { "balance", "jitter", "tone", "fold", "mix", "", "" },
+		                          { "type", "freq", "reso", "drive", "key", "env", "slope" },
+		                          { "invert", "smooth", "duck", "hold", "shape", "", "" },
+		                          { "spread", "width", "mode", "haas", "", "", "" } };
 	for (int e = 0; e < 5; ++e) {
 		const std::string f = std::string("pinwheel_") + fx[e].first + "_";
 		keys.push_back({ at++, f + depths[e] });
@@ -2454,4 +2456,299 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 	st.settings.seed = 42;
 	const pw::Row row = pw::rowOf(st);
 	CHECK(pw::stateOf(row, row.size()) == st);
+}
+
+TEST_CASE("Pinwheel's Repeat Stutter: each repeat (1 - Stutter / 2) times as long as the one before, reading the slice's own start") {
+	const int slice = 1000;
+	const int seam = static_cast<int>(std::lround(pw::kRepeatSeamSeconds * kSampleRate));
+	const auto x = [](int n) { return static_cast<double>(static_cast<float>(1.0e-4 * n)); };
+	// THE LENGTHS, RESTATED: S_k = max(min(S, 2 seams), round(S r^k)), r = 1 - s / 2; the live pass the slice itself.
+	const auto lengthOf = [&](int k, double s) {
+		return k == 0 ? slice : std::max(std::min(slice, 2 * seam), static_cast<int>(std::lround(slice * std::pow(1.0 - 0.5 * s, k))));
+	};
+	for (const double s : { 0.5, 1.0 }) {
+		CAPTURE(s);
+		auto rd = std::make_unique<pw::RepeatDoes>();
+		int k = 0, at = 0;
+		double worst = 0.0;
+		bool loopsRight = true;
+		for (int n = 0; n < 6 * slice; ++n) {
+			double l = 1.0e-4 * n;
+			double r = l;
+			rd->process(l, r, 1.0, slice, 1.0, kSampleRate, 0.0f, 0.0f, false, static_cast<float>(s));
+			while (n - at >= lengthOf(k, s)) {
+				at += lengthOf(k, s);
+				++k;
+			}
+			loopsRight = loopsRight && rd->lastLoop == k;
+			const int i = n - at;
+			if (k == 0 || i >= seam) {
+				worst = std::max(worst, std::fabs(rd->lastRollForTest() - x(i))); // the slice's own i-th sample
+			}
+		}
+		CHECK(loopsRight);
+		CHECK(worst < 1e-12);
+		CHECK(k > 6); // shorter and shorter: more loops than the plain roll's five
+	}
+	CHECK(pw::stutterSliceOf(1000, 0, 1.0f, 72) == 1000);  // the live pass whole
+	CHECK(pw::stutterSliceOf(1000, 3, 0.0f, 72) == 1000);  // 0: every repeat the slice
+	CHECK(pw::stutterSliceOf(1000, 1, 0.5f, 72) == 750);
+	CHECK(pw::stutterSliceOf(1000, 2, 0.5f, 72) == 563);   // round(562.5)
+	CHECK(pw::stutterSliceOf(1000, 20, 1.0f, 72) == 144);  // floored at two seams
+}
+
+TEST_CASE("Pinwheel's Crush Fold folds the driven sound back into +-1 before the bits; Mix is clean + Mix x (crushed - clean)") {
+	CHECK(pw::foldOf(0.5) == doctest::Approx(0.5).epsilon(1e-15)); // the identity inside +-1
+	CHECK(pw::foldOf(-0.8) == doctest::Approx(-0.8).epsilon(1e-15));
+	CHECK(pw::foldOf(1.5) == doctest::Approx(0.5).epsilon(1e-15)); // folded back
+	CHECK(pw::foldOf(2.5) == doctest::Approx(-0.5).epsilon(1e-15));
+	CHECK(pw::foldOf(-1.5) == doctest::Approx(-0.5).epsilon(1e-15));
+	// FOLD: the crush of x with Fold f is the crush, unfolded, of foldOf((1 + kFoldGain f a) x), to the bit.
+	for (const double shape : { 0.3, 1.0 }) {
+		CAPTURE(shape);
+		pw::CrushDoes folded, plain;
+		double worst = 0.0;
+		const double a = 0.8 * shape;
+		for (int n = 0; n < 2000; ++n) {
+			const double v = 0.6 * std::sin(0.01 * n);
+			double l = v, r = -v;
+			folded.process(l, r, shape, 0.8, 0.5f, 0.0f, 1.0f, kSampleRate, 0.75f, 1.0f);
+			const double g = 1.0 + pw::kFoldGain * 0.75 * a;
+			double pl = pw::foldOf(g * v), pr = pw::foldOf(-g * v);
+			plain.process(pl, pr, shape, 0.8, 0.5f, 0.0f, 1.0f, kSampleRate, 0.0f, 1.0f);
+			worst = std::max({ worst, std::fabs(l - pl), std::fabs(r - pr) });
+		}
+		CHECK(worst == 0.0);
+	}
+	// MIX: m of the crushed beside 1 - m of the clean.
+	pw::CrushDoes mixed, whole;
+	double worst = 0.0;
+	for (int n = 0; n < 2000; ++n) {
+		const double v = 0.6 * std::sin(0.01 * n);
+		double l = v, r = 0.5 * v;
+		mixed.process(l, r, 1.0, 1.0, 0.3f, 0.0f, 1.0f, kSampleRate, 0.0f, 0.25f);
+		double wl = v, wr = 0.5 * v;
+		whole.process(wl, wr, 1.0, 1.0, 0.3f, 0.0f, 1.0f, kSampleRate, 0.0f, 1.0f);
+		worst = std::max({ worst, std::fabs(l - (v + 0.25 * (wl - v))), std::fabs(r - (0.5 * v + 0.25 * (wr - 0.5 * v))) });
+	}
+	CHECK(worst < 1e-15);
+}
+
+TEST_CASE("Pinwheel's Filter Slope 24 is two stages of its type, Butterworth then Reso; Env moves Cutoff by Env x the level") {
+	// THE TWO STAGES, RESTATED (TPT SVF), against FilterDoes at 24.
+	struct S { double ic1 = 0.0, ic2 = 0.0; };
+	const auto step = [](S& f, double x, double g, double k, int type) {
+		const double a1 = 1.0 / (1.0 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+		const double v3 = x - f.ic2, v1 = a1 * f.ic1 + a2 * v3, v2 = f.ic2 + a2 * f.ic1 + a3 * v3;
+		f.ic1 = 2.0 * v1 - f.ic1;
+		f.ic2 = 2.0 * v2 - f.ic2;
+		return type == 3 ? x - k * v1 - v2 : (type == 2 ? k * v1 : v2);
+	};
+	for (const int type : { 1, 2, 3 }) {
+		CAPTURE(type);
+		pw::FilterDoes f;
+		S a, b;
+		const double hz = 800.0;
+		const double g = std::tan(kPi * hz / kSampleRate);
+		const double k = pw::shadeDampingOf(0.4f);
+		double worst = 0.0;
+		for (int n = 0; n < 4000; ++n) {
+			const double v = 0.5 * std::sin(0.05 * n) + 0.2 * std::sin(0.7 * n);
+			double l = v, r = v;
+			f.process(l, r, 0.0, static_cast<pw::FilterType>(type), hz, 0.4f, kSampleRate, 0.0f, true);
+			const double want = step(b, step(a, v, g, std::sqrt(2.0), type), g, k, type);
+			worst = std::max(worst, std::fabs(l - want));
+		}
+		CHECK(worst < 1e-9);
+	}
+	// STEEPER: a lowpass at 500 Hz passes 4 kHz (three octaves up) at about -36 dB at 12, about -72 at 24.
+	const auto gainAt = [](bool steep) {
+		pw::FilterDoes f;
+		double peak = 0.0;
+		for (int n = 0; n < 48000; ++n) {
+			double l = std::sin(2.0 * kPi * 4000.0 * n / kSampleRate), r = l;
+			f.process(l, r, 0.0, pw::FilterType::LP, 500.0, 0.0f, kSampleRate, 0.0f, steep);
+			if (n > 24000) peak = std::max(peak, std::fabs(l));
+		}
+		return 20.0 * std::log10(peak);
+	};
+	const double g12 = gainAt(false), g24 = gainAt(true);
+	CAPTURE(g12);
+	CAPTURE(g24);
+	CHECK(g12 < -30.0);
+	CHECK(g12 > -42.0);
+	CHECK(g24 < -60.0);
+	// ENV: the octaves it adds are Env x the sound's level, both ways; and the filter runs at Cutoff x 2^(petal + env).
+	for (const float env : { 3.0f, -3.0f }) {
+		CAPTURE(env);
+		pw::Settings s = base();
+		s.breeze = 0.5f;
+		only(s, pw::Effect::Filter, 1.0f);
+		eff(s, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(pw::FilterType::LP);
+		eff(s, pw::Effect::Filter).v[pw::set::kHz] = static_cast<float>(std::log2(500.0));
+		eff(s, pw::Effect::Filter).v[pw::set::kEnv] = env;
+		auto e = made(s);
+		double hzWorst = 0.0, settled = 0.0;
+		for (int n = 0; n < 48000; ++n) {
+			float l = 0.5f, r = 0.5f;
+			if (n % kTick == 0) e->tick();
+			e->processStereo(&l, &r, 1);
+			const double oct = 1.0 * e->lastDriveForTest(pw::Effect::Filter) + e->lastFilterEnvForTest();
+			const double want = pw::filterHzOf(500.0, oct, kSampleRate);
+			hzWorst = std::max(hzWorst, std::fabs(e->filterForTest().lastHz - want) / want);
+			settled = e->lastFilterEnvForTest();
+		}
+		CHECK(hzWorst < 1e-5);
+		CHECK(settled / env > 0.2); // a loud sound moves it, Env's way
+		CHECK(std::fabs(settled) <= std::fabs(env) + 1e-6);
+		// SILENCE: the level is 0, and so is Env's move.
+		for (int n = 0; n < 96000; ++n) {
+			float l = 0.0f, r = 0.0f;
+			if (n % kTick == 0) e->tick();
+			e->processStereo(&l, &r, 1);
+		}
+		CHECK(std::fabs(e->lastFilterEnvForTest()) < 0.02 * std::fabs(env));
+	}
+}
+
+TEST_CASE("Pinwheel's Gate Hold keeps the dip at its deepest Hold x 100 ms, then lets go over the floor; Shape raises the drive to 2^(-2 Shape)") {
+	// SHAPE, by value: gain 1 - Depth x window^(2^(-2c)).
+	for (const float c : { -1.0f, -0.5f, 0.5f, 1.0f }) {
+		CAPTURE(c);
+		for (const double w : { 0.1, 0.25, 0.7 }) {
+			pw::GateDoes g;
+			double l = 1.0, r = 1.0;
+			g.process(l, r, w, 0.8, false, 0.0f, 0.0f, 0.0, kSampleRate, 0.0f, c);
+			CHECK(l == doctest::Approx(1.0 - 0.8 * std::pow(w, std::exp2(-2.0 * c))).epsilon(1e-14));
+		}
+	}
+	CHECK(pw::gateShapedOf(0.25, 0.5f) == doctest::Approx(0.5).epsilon(1e-15)); // up fuller
+	CHECK(pw::gateShapedOf(0.5, -0.5f) == doctest::Approx(0.25).epsilon(1e-15)); // down narrower
+	// HOLD 0.5: a dip to silence over samples 0..99 is held at silence for 50 ms more, then lifts no faster than a
+	// whole dip in kMinEdgeSeconds, and is the gate's own again.
+	const int holdFor = static_cast<int>(std::lround(0.5 * pw::kGateHoldSeconds * kSampleRate));
+	const double rise = 1.0 / (pw::kMinEdgeSeconds * kSampleRate);
+	pw::GateDoes g;
+	bool held = true, risesRight = true;
+	double gain = 0.0;
+	for (int n = 0; n < 100 + holdFor + 100; ++n) {
+		double l = 1.0, r = 1.0;
+		g.process(l, r, n < 100 ? 1.0 : 0.0, 1.0, false, 0.0f, 0.0f, 0.0, kSampleRate, 0.5f, 0.0f);
+		if (n < 100 + holdFor) {
+			held = held && l == 0.0;
+		}
+		else {
+			const double want = std::min(1.0, (n - 100 - holdFor + 1) * rise);
+			risesRight = risesRight && std::fabs(l - want) < 1e-12;
+		}
+		gain = l;
+	}
+	CHECK(held);
+	CHECK(risesRight);
+	CHECK(gain == 1.0);
+}
+
+TEST_CASE("Pinwheel's Pan Sweep carries the sound across each petal, leading side to trailing, by its position across; Haas delays the far ear") {
+	// THE POSITION ACROSS, from the ring: 0 at a petal's leading side, a half at its centre, 1 at its trailing side.
+	std::array<pw::Petal, pw::kPetalsMax> ps {};
+	ps[0] = pw::Petal { 0.5, 0.6, 0.0f, 0.0 };
+	CHECK(pw::ringReadOf(0.2 + 1.0e-6, 1, ps, 1.0).across == doctest::Approx(0.0).epsilon(1e-5));
+	CHECK(pw::ringReadOf(0.35, 1, ps, 1.0).across == doctest::Approx(0.25).epsilon(1e-12));
+	CHECK(pw::ringReadOf(0.5, 1, ps, 1.0).across == doctest::Approx(0.5).epsilon(1e-12));
+	CHECK(pw::ringReadOf(0.65, 1, ps, 1.0).across == doctest::Approx(0.75).epsilon(1e-12));
+	CHECK(pw::ringReadOf(0.65, 1, ps, 1.0).window == pw::ringWindowOf(0.65, 1, ps, 1.0));
+	// THE THROW, by value: Depth x Spread x (2a - 1) x sqrt(window).
+	CHECK(pw::sweepThrowOf(0.0, 0.25, 0.8, 0.5f) == doctest::Approx(-0.2).epsilon(1e-15));
+	CHECK(pw::sweepThrowOf(1.0, 1.0, 0.8, 0.5f) == doctest::Approx(0.4).epsilon(1e-15));
+	CHECK(pw::sweepThrowOf(0.5, 1.0, 0.8, 0.5f) == 0.0);
+	// THE ENGINE: under each petal the throw is the sweep's at that sample's own position and window.
+	pw::Settings s = base();
+	s.breeze = 0.5f;
+	only(s, pw::Effect::Pan, 1.0f);
+	eff(s, pw::Effect::Pan).v[pw::set::kSpread] = 1.0f;
+	eff(s, pw::Effect::Pan).v[pw::set::kMode] = 1.0f;
+	auto e = made(s);
+	double worst = 0.0;
+	int early = 0, late = 0;
+	for (int n = 0; n < 48000; ++n) {
+		float l = 0.5f, r = 0.5f;
+		if (n % kTick == 0) e->tick();
+		e->processStereo(&l, &r, 1);
+		const double w = e->lastDriveForTest(pw::Effect::Pan);
+		const double a = e->lastAcrossForTest(0);
+		const double want = pw::sweepThrowOf(a, w, 1.0, 1.0f);
+		worst = std::max(worst, std::fabs(e->panForTest().lastThrow - want));
+		if (w > 0.3) {
+			early += a < 0.3 && l > r ? 1 : 0; // the leading side: left
+			late += a > 0.7 && r > l ? 1 : 0;  // the trailing side: right
+		}
+	}
+	CHECK(worst < 1e-12);
+	CHECK(early > 100);
+	CHECK(late > 100);
+	// HAAS: no throw (Spread 0); the first pass flips the side to the left, so the far ear is the right: after the glide
+	// it is the input D = Haas x 20 ms ago, the near ear untouched.
+	auto p = std::make_unique<pw::PanDoes>();
+	const double d = 0.25 * pw::kHaasSeconds * kSampleRate; // 240 samples
+	double nearWorst = 0.0, farWorst = 0.0;
+	for (int n = 0; n < 60000; ++n) {
+		double l = 1.0e-5 * n, r = l;
+		p->process(l, r, 1.0, 1.0, 0.0f, 0.0f, false, 0.5, 0.25f, kSampleRate);
+		if (n > 48000) {
+			nearWorst = std::max(nearWorst, std::fabs(l - 1.0e-5 * n));
+			farWorst = std::max(farWorst, std::fabs(r - 1.0e-5 * (n - d)));
+		}
+	}
+	CHECK(nearWorst == 0.0);
+	CHECK(farWorst < 2e-6); // float storage of the line
+	CHECK(p->delay == doctest::Approx(d).epsilon(1e-6));
+	// LEVEL UNCHANGED: a sine's far ear at full Haas has the near ear's level.
+	auto q = std::make_unique<pw::PanDoes>();
+	double peakL = 0.0, peakR = 0.0;
+	for (int n = 0; n < 60000; ++n) {
+		double l = 0.5 * std::sin(0.03 * n), r = l;
+		q->process(l, r, 1.0, 1.0, 0.0f, 0.0f, false, 0.5, 1.0f, kSampleRate);
+		if (n > 48000) {
+			peakL = std::max(peakL, std::fabs(l));
+			peakR = std::max(peakR, std::fabs(r));
+		}
+	}
+	CHECK(peakR == doctest::Approx(peakL).epsilon(2e-3));
+}
+
+TEST_CASE("Pinwheel's filled-out settings start where they change nothing: each default the value its effect ignores") {
+	const auto def = [](pw::Effect e, size_t n) { return pw::effectDefaults(e).v[n]; };
+	CHECK(def(pw::Effect::Repeat, pw::set::kStutter) == 0.0f);
+	CHECK(def(pw::Effect::Crush, pw::set::kFold) == 0.0f);
+	CHECK(def(pw::Effect::Crush, pw::set::kMix) == 1.0f);
+	CHECK(def(pw::Effect::Filter, pw::set::kEnv) == 0.0f);
+	CHECK(def(pw::Effect::Filter, pw::set::kSlope) == 0.0f);
+	CHECK(def(pw::Effect::Gate, pw::set::kHold) == 0.0f);
+	CHECK(def(pw::Effect::Gate, pw::set::kShape) == 0.0f);
+	CHECK(def(pw::Effect::Pan, pw::set::kMode) == 0.0f);
+	CHECK(def(pw::Effect::Pan, pw::set::kHaas) == 0.0f);
+	// AND AT THOSE VALUES EACH UNIT IS ITS OLD SELF, to the bit: the call with them is the call without them.
+	pw::CrushDoes c1, c2;
+	pw::GateDoes g1, g2;
+	auto p1 = std::make_unique<pw::PanDoes>();
+	auto p2 = std::make_unique<pw::PanDoes>();
+	pw::FilterDoes f1, f2;
+	bool same = true;
+	for (int n = 0; n < 4000; ++n) {
+		const double v = 0.6 * std::sin(0.013 * n), w = 0.5 + 0.5 * std::sin(0.002 * n);
+		double a = v, b = -v, c = v, d = -v;
+		c1.process(a, b, w, 0.8, 0.4f, 0.0f, 0.7f, kSampleRate);
+		c2.process(c, d, w, 0.8, 0.4f, 0.0f, 0.7f, kSampleRate, def(pw::Effect::Crush, pw::set::kFold), def(pw::Effect::Crush, pw::set::kMix));
+		same = same && a == c && b == d;
+		g1.process(a, b, w, 0.7, false, 0.3f, 0.2f, 0.5, kSampleRate);
+		g2.process(c, d, w, 0.7, false, 0.3f, 0.2f, 0.5, kSampleRate, def(pw::Effect::Gate, pw::set::kHold), def(pw::Effect::Gate, pw::set::kShape));
+		same = same && a == c && b == d;
+		p1->process(a, b, w, 0.7, 0.6f, 0.2f);
+		p2->process(c, d, w, 0.7, 0.6f, 0.2f, def(pw::Effect::Pan, pw::set::kMode) >= 0.5f, 0.3, def(pw::Effect::Pan, pw::set::kHaas), kSampleRate);
+		same = same && a == c && b == d;
+		f1.process(a, b, w, pw::FilterType::LP, 900.0, 0.5f, kSampleRate, 0.2f);
+		f2.process(c, d, w, pw::FilterType::LP, 900.0, 0.5f, kSampleRate, 0.2f, def(pw::Effect::Filter, pw::set::kSlope) >= 0.5f);
+		same = same && a == c && b == d;
+	}
+	CHECK(same);
 }

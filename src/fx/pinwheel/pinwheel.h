@@ -46,27 +46,37 @@ struct Svf {
 
 struct FilterDoes {
 	std::array<Svf, 2> svf {};
+	std::array<Svf, 2> svf2 {}; ///< Slope 24's second stage
 	double lastHz = 0.0; ///< the frequency the last sample was filtered at; 0 while bypassed (a seam)
-	void reset() noexcept { svf = {}; lastHz = 0.0; }
-	/// `octaves`: how far this sample's petal moves the cutoff (Depth x overall x shape, bipolar).
+	void reset() noexcept { svf = {}; svf2 = {}; lastHz = 0.0; }
+	/// `octaves`: how far this sample moves the cutoff (the petal's Depth x overall x shape, and Env x the level).
 	void process(double& l, double& r, double octaves, FilterType type, double cutoffHz, float reso, double sampleRate,
-	             float drive = 0.0f) noexcept;
+	             float drive = 0.0f, bool steep = false) noexcept;
 };
 
 /// GATE: the dip, with its Smooth's one-pole, Invert and Duck.
 struct GateDoes {
 	double smooth = 0.0; ///< the drive after Smooth
+	double held = 0.0;   ///< Hold's drive: its deepest, held
+	int holdLeft = 0;    ///< samples Hold still keeps it
 	double lastGain = 1.0;
-	void reset() noexcept { smooth = 0.0; lastGain = 1.0; }
+	void reset() noexcept { smooth = 0.0; held = 0.0; holdLeft = 0; lastGain = 1.0; }
 	void process(double& l, double& r, double shape, double depth, bool invert, float smoothing, float duck, double wind,
-	             double sampleRate) noexcept;
+	             double sampleRate, float hold = 0.0f, float curve = 0.0f) noexcept;
 };
 
 struct PanDoes {
 	double dir = 1.0; ///< which side this pass throws to; flipped on every leading edge
 	bool covering = false;
-	void reset() noexcept { dir = 1.0; covering = false; }
-	void process(double& l, double& r, double shape, double depth, float spread, float width = 0.0f) noexcept;
+	std::array<float, kHaasLine> lineL {}; ///< Haas: each ear's own recent past, after the throw
+	std::array<float, kHaasLine> lineR {};
+	int write = 0;
+	double delay = 0.0; ///< Haas's delay in samples, gliding to the knob's
+	double lastThrow = 0.0;
+	void reset() noexcept { dir = 1.0; covering = false; lineL.fill(0.0f); lineR.fill(0.0f); write = 0; delay = 0.0; lastThrow = 0.0; }
+	/// `across`: where across its petal this sample is (0 leading .. 1 trailing), for a Sweep.
+	void process(double& l, double& r, double shape, double depth, float spread, float width = 0.0f, bool sweep = false,
+	             double across = 0.5, float haas = 0.0f, double sampleRate = 48000.0) noexcept;
 };
 
 struct CrushDoes {
@@ -79,7 +89,7 @@ struct CrushDoes {
 	double toneR = 0.0;
 	void reset() noexcept { left = 0; heldL = heldR = 0.0; lastHold = 0; toneL = toneR = 0.0; }
 	void process(double& l, double& r, double shape, double depth, float balance, float jitter = 0.0f, float tone = 1.0f,
-	             double sampleRate = 48000.0) noexcept;
+	             double sampleRate = 48000.0, float fold = 0.0f, float mix = 1.0f) noexcept;
 };
 
 struct RepeatDoes {
@@ -93,9 +103,14 @@ struct RepeatDoes {
 	int quiet = kRepeatLine; ///< samples since the line last took a sound
 	double lastRoll = 0.0;
 	int lastLoop = 0; ///< 0 the live pass, k the k-th repeat (a seam)
+	int loopNo = 0;   ///< the loop now playing, 0 the live pass
+	int loopAt = 0;   ///< t at its start
+	int loopLen = 1;  ///< its length in samples (the slice, or Stutter's shorter one, over the rate)
+	int curSlice = 1; ///< how much of the slice it reads (Stutter's S_k)
+	int prevSlice = 1;
 	void reset() noexcept;
 	void process(double& l, double& r, double shape, int sliceSamples, double depth, double sampleRate, float decay = 0.0f,
-	             float pitch = 0.0f, bool reverse = false) noexcept;
+	             float pitch = 0.0f, bool reverse = false, float stutter = 0.0f) noexcept;
 	[[nodiscard]] bool holdsSound() const noexcept { return quiet < kRepeatLine; }
 	[[nodiscard]] int startForTest() const noexcept { return start; }
 	[[nodiscard]] int writeForTest() const noexcept { return write; }
@@ -155,6 +170,9 @@ public:
 	[[nodiscard]] double lastTurnForTest() const noexcept { return lastTurn_; }
 	[[nodiscard]] double lastAngleForTest(int k) const noexcept { return lastAngle_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastShapeForTest(int k) const noexcept { return lastShape_[static_cast<size_t>(k)]; }
+	[[nodiscard]] double lastAcrossForTest(int k) const noexcept { return lastAcross_[static_cast<size_t>(k)]; }
+	[[nodiscard]] double lastFilterEnvForTest() const noexcept { return lastFilterEnv_; }
+	[[nodiscard]] const PanDoes& panForTest() const noexcept { return pan_; }
 	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastDriveForTest(Effect e) const noexcept { return lastDrive_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const FilterDoes& filterForTest() const noexcept { return filter_; }
@@ -180,6 +198,7 @@ private:
 		std::array<float, kRotors> window {}; ///< each rotor's petal window, 0 off
 		std::array<float, kRotors> passHz {}; ///< each ring's petal passes a second
 		std::array<float, kRotors> angle {};  ///< each ring's turn fraction, 0..1
+		std::array<float, kRotors> across {}; ///< where across the petal giving its window, 0 leading .. 1 trailing
 		float spin = 0.0f;                    ///< sin(2 pi rotor 1's turn)
 		float speed = 0.0f;                   ///< rotor 1's, in its Top's
 		float turn = 0.0f;                    ///< rotor 1's turn, 0..1
@@ -312,6 +331,8 @@ private:
 	uint64_t quietLimit_ = 1;
 	double lastTurn_ = 0.0;
 	std::array<double, kRotors> lastShape_ {};
+	std::array<double, kRotors> lastAcross_ {};
+	double lastFilterEnv_ = 0.0; ///< the octaves Env moved the Filter by, last sample
 	std::array<double, kRotors> lastAngle_ {};
 	std::array<double, kRotors> lastPassHz_ {};
 	std::array<double, kEffects> lastDrive_ {};
