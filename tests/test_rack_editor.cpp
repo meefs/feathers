@@ -11598,3 +11598,63 @@ TEST_CASE("Pinwheel's card rotor tabs: the shown tab's controls drive, route and
 	CHECK(card->updateContent());
 	CHECK_FALSE(card->updateContent());
 }
+
+TEST_CASE("Pinwheel's card: grabbing a ring's width handle shows that rotor's tab at the press, and the same press drags its width") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::PinwheelCard* card = pinwheelCardIn(f, id);
+	REQUIRE(card->shownRotor() == 0);
+	ui::PinwheelView* view = card->viewForTest();
+	const visage::Point h = view->handleCentre(2);
+	REQUIRE(view->handleAt(h) == 2);
+	const auto at = [](float x, float y) {
+		visage::MouseEvent e;
+		e.position = { x, y };
+		e.window_position = { x, y };
+		e.button_id = visage::kMouseButtonLeft;
+		e.button_state = visage::kMouseButtonLeft;
+		return e;
+	};
+	view->onMouseDown().callback(at(h.x, h.y));
+	CHECK(card->shownRotor() == 2); // at the press, before any drag
+	// THE SAME PRESS DRAGS: out by 6 px along the handle's radius; the width is where that radius says.
+	const visage::Point c = view->centre();
+	const float dx = h.x - c.x, dy = h.y - c.y;
+	const float len = std::hypot(dx, dy);
+	const visage::Point to { h.x + 6.0f * dx / len, h.y + 6.0f * dy / len };
+	const double want = view->widthAtRadius(2, std::hypot(to.x - c.x, to.y - c.y));
+	const float r1Was = f.bridge.fieldAt(id, static_cast<size_t>(pw::rotorParam(0, pw::RField::Width)));
+	view->onMouseDrag().callback(at(to.x, to.y));
+	view->onMouseUp().callback(at(to.x, to.y));
+	f.bridge.drain();
+	CHECK(f.bridge.fieldAt(id, static_cast<size_t>(pw::rotorParam(2, pw::RField::Width))) == doctest::Approx(want).epsilon(1e-5));
+	CHECK(f.bridge.fieldAt(id, static_cast<size_t>(pw::rotorParam(0, pw::RField::Width))) == r1Was);
+	CHECK(card->shownRotor() == 2);
+}
+
+TEST_CASE("Pinwheel's window: Wind and Depth are level faders, each fill from the track's bottom up to its value") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	for (const pw::Param p : { pw::Param::Wind, pw::Param::Depth }) {
+		CAPTURE(pw::kParamDescs[static_cast<size_t>(p)].name);
+		auto* fader = dynamic_cast<ui::VerticalFader*>(window->widgetForTest(p));
+		REQUIRE(fader != nullptr);
+		const device::ParamDesc& d = pw::kParamDescs[static_cast<size_t>(p)];
+		CHECK(d.min == 0.0); // unipolar, read from its minimum
+		for (const float v : { 0.0f, 0.25f, 0.6f, 1.0f, static_cast<float>(d.def) }) {
+			CAPTURE(v);
+			pinwheelSet(f, id, p, v);
+			(void)window->updateContent();
+			const visage::Bounds t = fader->track();
+			const visage::Bounds fill = fader->fillBounds();
+			CHECK(fill.y() + fill.height() == doctest::Approx(t.y() + t.height()).epsilon(1e-6)); // from the bottom
+			CHECK(fill.y() == doctest::Approx(fader->yOf((v - d.min) / (d.max - d.min))).epsilon(1e-6)); // up to the value
+		}
+	}
+}

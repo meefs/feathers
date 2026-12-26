@@ -67,6 +67,10 @@ PinwheelView::PinwheelView(const backplane::DeviceHost& host, DeviceInstanceId d
 			}
 			return;
 		}
+		// A PRESS ON A RING's WIDTH HANDLE SHOWS ITS ROTOR's TAB TOO (the card's), at the press, and still drags its width.
+		if (onRingPressed_) {
+			onRingPressed_(which);
+		}
 		device::Modulatable& width = *widths_[static_cast<size_t>(which)];
 		if (e.repeatClickCount() >= 2) {
 			(void)width.resetToDefault();

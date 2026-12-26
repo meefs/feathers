@@ -122,6 +122,10 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	// THE SIDE FADERS: what pushes the rotors in, and how deep every effect goes. Each reads its value in its unit.
 	windFader_ = std::make_unique<VerticalFader>(control(pw::Param::Wind), "Wind");
 	depthFader_ = std::make_unique<VerticalFader>(control(pw::Param::Depth), "Depth");
+	// LEVEL FADERS: both fill up from the bottom, as the card's knobs fill from their minimum (Depth rests at its top and
+	// Wind above its middle, and a fill from the rest hung down or grew out of the middle).
+	windFader_->setFillFromMinimum(true);
+	depthFader_->setFillFromMinimum(true);
 	{
 		const DeviceControl* wind = &control(pw::Param::Wind);
 		const DeviceControl* depth = &control(pw::Param::Depth);

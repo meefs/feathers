@@ -83,6 +83,15 @@ public:
 	[[nodiscard]] visage::Bounds track() const;
 	/// The y on the track of a 0..1 position along the control's range (1 at the top).
 	[[nodiscard]] float yOf(double normalized) const;
+	/// **A LEVEL FADER: THE FILL FROM THE BOTTOM** (the control's minimum) up to the value, for a unipolar amount whose
+	/// default is not where it reads from (Pinwheel's Wind and Depth). Off by default: the fill starts at the default.
+	void setFillFromMinimum(bool fromMinimum) {
+		fromMinimum_ = fromMinimum;
+		redraw();
+	}
+	/// THE VALUE's FILL AS `draw` PAINTS IT, in the bar's own coordinates: from the anchor (the default, or the bottom) to
+	/// the value. Empty when the two meet.
+	[[nodiscard]] visage::Bounds fillBounds() const;
 
 private:
 	[[nodiscard]] bool mappable(bool altDown) const { return !altDown && control_.display().routable; }
@@ -98,6 +107,7 @@ private:
 	}
 
 	device::Modulatable& control_;
+	bool fromMinimum_ = false;
 	std::string caption_;
 	std::function<void(const std::string&)> announce_;
 	std::function<std::string(double)> formatter_;
