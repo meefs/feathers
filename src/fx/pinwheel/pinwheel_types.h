@@ -877,12 +877,12 @@ inline constexpr device::Traits kTraits {
 	.amountControl = -1,
 	.faceControls = 0,
 	.tags = kTags,
-	// THE FIVE OUTPUTS IN ONE ROW of equal cells, each printing its short name (1, 2, 3, Spin, Speed).
-	.outputGridColumns = 6,
 	.retiredKeys = kRetiredKeys,
 	// NO PRE OR POST SITE: its Post-FX lane IS its post (SKLITTER's and Resonate's rule for a container whose lane runs on
 	// its own sound), so a second POST site beside it would be the same place twice.
 	.siteLanes = device::Traits::SiteLanes::None,
+	// THE FIVE OUTPUTS IN ONE ROW of equal cells, each printing its short name (1, 2, 3, Spin, Speed).
+	.outputGridColumns = 6,
 };
 
 /// A ROTOR's OWN ROTOR CONTROLS (Mass .. Steps), its petals (Petals, Width, Edge) and its Symmetry. GATE is a gate for

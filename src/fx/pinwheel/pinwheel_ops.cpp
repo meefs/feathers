@@ -224,10 +224,6 @@ const device::AudioOps kAudioOps {
 	.setFields = [](void* storage, const float* fields, size_t fieldsPresent) {
 		asWheel(storage)->setFields(fields, fieldsPresent);
 	},
-	.processStereo = [](void* storage, float* left, float* right, int frames) {
-		asWheel(storage)->processStereo(left, right, frames);
-	},
-	.processMono = [](void* storage, float* mono, int frames) { asWheel(storage)->processMono(mono, frames); },
 	// THE NOTE AND THE CLOCK REACH THE LANE TOO — a keytracking filter or a synced delay inside it needs them.
 	.setNoteContext = [](void* storage, const device::NoteContext& note) {
 		asWheel(storage)->engine.setTickPhase(note.tickPhase);
@@ -238,6 +234,10 @@ const device::AudioOps kAudioOps {
 		asWheel(storage)->engine.setTransportClock(clock);
 		asWheel(storage)->lane.setTransportClock(clock);
 	},
+	.processStereo = [](void* storage, float* left, float* right, int frames) {
+		asWheel(storage)->processStereo(left, right, frames);
+	},
+	.processMono = [](void* storage, float* mono, int frames) { asWheel(storage)->processMono(mono, frames); },
 	.setReadingsSink = [](void* storage, device::ReadingsSink sink) { asWheel(storage)->engine.setReadingsSink(sink); },
 	// THE AUDIO HALF OF THE OUTER GATE, cached for a lane not built yet.
 	.setOuterSources = [](void* storage, const device::OuterSources& outer) { asWheel(storage)->lane.setOuterSources(outer); },
