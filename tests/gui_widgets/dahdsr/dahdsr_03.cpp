@@ -33,6 +33,8 @@
 #include "plugin/ui/marble_expanded.h"
 #include "plugin/ui/candle_card.h"
 #include "plugin/ui/candle_expanded.h"
+#include "plugin/ui/pinwheel_card.h"
+#include "plugin/ui/pinwheel_expanded.h"
 #include "plugin/ui/tshaper_card.h"
 #include "dahdsr/dahdsr_common.h"
 
@@ -1761,6 +1763,25 @@ TEST_CASE("every control a DEVICE declares has something on one of its surfaces 
 			offeredBy(&window, wax::kParamDescs, e.reached);
 			CHECK(e.reached.size() > onCard.size()); // the window adds controls the card does not hold
 			e.reached.insert(static_cast<size_t>(wax::kTraits.enableControl));
+			table.push_back(std::move(e));
+		}
+		// PINWHEEL: its own card and window, asked the same way. The card's rotor tabs are a view: every rotor's widgets
+		// are built once and stay in the tree whichever tab shows, so the walk counts all three rotors'. Nothing is added
+		// here by hand except the head's Enabled square.
+		{
+			namespace pin = feathers::fx::pinwheel;
+			ui::WidgetRegistry registry;
+			ui::PinwheelCard card { f.deviceHost, registry, kNoInstance, nullptr };
+			ui::PinwheelExpanded window { f.deviceHost, registry, kNoInstance, nullptr };
+			window.setBounds(0.0f, 0.0f, window.minimumSize().x, window.minimumSize().y);
+			Entry e { pin::kTraits.tag, {}, {}, false };
+			std::set<size_t> onCard;
+			offeredBy(&card, pin::kParamDescs, onCard);
+			CHECK(onCard.size() >= 51); // all three rotors' tabs among them
+			e.reached = onCard;
+			offeredBy(&window, pin::kParamDescs, e.reached);
+			CHECK(e.reached.size() > onCard.size()); // the window adds controls the card does not hold
+			e.reached.insert(static_cast<size_t>(pin::kTraits.enableControl));
 			table.push_back(std::move(e));
 		}
 	}
