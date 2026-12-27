@@ -1055,7 +1055,8 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .min = 0.0, .max = static_cast<double>(kRatios.size()) - 1.0, .def = static_cast<double>(kRatioOne),
 	 .stepped = true, .unit = fx::ParamUnit::Choice, .names = kRatioNames, .modulatable = false,
 	 .offsetsMayLeaveRange = false,
-	 .tooltip = "The crown's turns for each cycle of the pitch heard: 1 at the note itself, 2 an octave up, 1/2 one down",
+	 .tooltip = "The crown's turns for each cycle of the pitch heard: 1 at the note itself, 2 an octave up, 1/2 one down; "
+	            "a rotor tracking Pitch follows it too",
 	 .shortName = "Ratio"},
 	{.key = "pinwheel_crown_depth", .name = "Pinwheel Crown Depth",
 	 .min = 0.0, .max = 1.0, .def = kCrownDepthDefault, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},

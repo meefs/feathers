@@ -561,9 +561,10 @@ void Pinwheel::kick() noexcept {
 Pinwheel::RotorLaw Pinwheel::lawOf(int k) const noexcept {
 	const RotorSettings& r = target_.rotors[static_cast<size_t>(k)];
 	double top = topHzOf(r.topRate, secondsPerBeat(), r.track == static_cast<int>(Track::Note), key_);
-	// TRACKING THE SOUND's PITCH: Top x the pitch last heard clearly over middle C (held while none is clear).
+	// TRACKING THE SOUND's PITCH: Top x the pitch last heard clearly over middle C (held while none is clear), at the
+	// Crown's Ratio (as the crown turns at the heard pitch x Ratio), whether or not the Crown is on.
 	if (r.track == static_cast<int>(Track::Pitch) && ear_.hz() > 0.0) {
-		top = std::min(top * ear_.hz() / kTrackRefHz, 4000.0);
+		top = std::min(top * ear_.hz() * ratioOf(target_.crownRatio) / kTrackRefHz, 4000.0);
 	}
 	return { massOf(r.mass), dragOf(r.drag), top };
 }

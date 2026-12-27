@@ -63,7 +63,11 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     - Top, with Track under it: the fastest the rotor turns, as a grid value: a turn every 1/1, 1/2, 1/4, 1/8, 1/16
       or 1/32 of the song's grid. Past 1/32 it runs on into Hz, for an audio-rate buzz. With no tempo it reads in Hz.
       Track sets what Top follows: Off; Note, the note played into the lane; or Pitch, the pitch the crown's ear
-      hears in the sound, so a rotor can follow a sung or played line. Middle C plays Top itself.
+      hears in the sound, so a rotor can follow a sung or played line. Middle C plays Top itself. Under Pitch, Top
+      follows the pitch x the Crown's Ratio (Top x pitch x Ratio / middle C), whether the Crown is on or not, so the
+      Ratio is lit while the Crown is on or a rotor that is on tracks Pitch. (Before 2026-12-26 Pitch ignored the
+      Ratio. A patch with Track at Pitch and a Ratio other than 1 sounds different now. Nothing had shipped, so the
+      keys are unchanged.)
     - Drive, by Top: a chip. While it is on, the rotor is motored to its Top whatever the wind does. It still spins up
       and coasts over its Mass and Drag. Under Governor and Steps it holds Top's own rung, phase-locked to the grid.
       Brake still wins.

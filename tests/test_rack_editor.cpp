@@ -11658,3 +11658,37 @@ TEST_CASE("Pinwheel's window: Wind and Depth are level faders, each fill from th
 		}
 	}
 }
+
+TEST_CASE("Pinwheel's window lights the Crown's Ratio while the Crown is on or a rotor that is on tracks Pitch; its Depth only with the Crown") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	auto* ratio = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::CrownRatio));
+	auto* depth = dynamic_cast<ui::Knob*>(window->widgetForTest(pw::Param::CrownDepth));
+	REQUIRE(ratio != nullptr);
+	REQUIRE(depth != nullptr);
+	const auto refresh = [&] { (void)window->updateContent(); };
+	pinwheelSet(f, id, pw::Param::CrownOn, 0.0f);
+	refresh();
+	CHECK_FALSE(ratio->enabled()); // Crown off, nothing tracking: greyed
+	CHECK_FALSE(depth->active());
+	pinwheelSet(f, id, 0, pw::RField::Track, static_cast<float>(pw::Track::Pitch)); // rotor 1 (on) tracks Pitch
+	refresh();
+	CHECK(ratio->enabled()); // heard by the tracking
+	CHECK_FALSE(depth->active()); // the Depth is the Crown's alone
+	pinwheelSet(f, id, 0, pw::RField::Track, static_cast<float>(pw::Track::Off));
+	pinwheelSet(f, id, 1, pw::RField::Track, static_cast<float>(pw::Track::Pitch)); // rotor 2 tracks, but it is off
+	refresh();
+	CHECK_FALSE(ratio->enabled());
+	pinwheelSet(f, id, 1, pw::RField::On, 1.0f);
+	refresh();
+	CHECK(ratio->enabled());
+	pinwheelSet(f, id, 1, pw::RField::Track, static_cast<float>(pw::Track::Off));
+	pinwheelSet(f, id, pw::Param::CrownOn, 1.0f);
+	refresh();
+	CHECK(ratio->enabled()); // the Crown's own
+	CHECK(depth->active());
+}

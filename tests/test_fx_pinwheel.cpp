@@ -3109,3 +3109,24 @@ TEST_CASE("Pinwheel with nothing to turn its rotors rests on silence once they s
 	quiet.e->setTarget(weak);
 	CHECK_FALSE(quiet.e->canTurn());
 }
+
+TEST_CASE("Pinwheel's Track at Pitch follows the Crown's Ratio, the Crown off: Top x the pitch x Ratio over middle C") {
+	for (const int ratio : { 4, 3 }) { // 2, and 1
+		CAPTURE(ratio);
+		pw::Settings s = base();
+		s.crownOn = false;
+		s.crownRatio = ratio;
+		rot(s, 0).track = static_cast<int>(pw::Track::Pitch);
+		auto e = made(s);
+		for (int n = 0; n < 48000; ++n) {
+			float l = static_cast<float>(0.4 * std::sin(2.0 * kPi * 220.0 * n / kSampleRate)), r = l;
+			if (n % kTick == 0) e->tick();
+			e->processStereo(&l, &r, 1);
+		}
+		const double heard = e->earForTest().hz();
+		REQUIRE(heard == doctest::Approx(220.0).epsilon(5e-3)); // the ear runs for the tracking, the Crown off
+		const double top = pw::topHzOf(rot(s, 0).topRate, 0.5, false, -1); // the fixture's 120 BPM fallback
+		const double want = std::min(top * heard * pw::kRatios[static_cast<size_t>(ratio)] / pw::kTrackRefHz, 4000.0);
+		CHECK(e->rotorForTest(0).topHz == doctest::Approx(want).epsilon(1e-9));
+	}
+}

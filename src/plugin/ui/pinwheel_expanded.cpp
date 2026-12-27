@@ -645,7 +645,16 @@ void PinwheelExpanded::refreshGreys() {
 		crownReadout_ = pinwheelNoteNameOf(std::isfinite(hz) ? hz : 0.0);
 		crownConfidence_ = std::isfinite(c) ? std::clamp(c, 0.0f, 1.0f) : 0.0f;
 	}
-	crownRatio_->setEnabled(crown);
+	// THE CROWN's RATIO IS HEARD BY THE CROWN AND BY EVERY ROTOR TRACKING PITCH (their Top x the pitch x Ratio): lit while
+	// either is; the Depth is the Crown's alone.
+	bool tracksPitch = false;
+	for (int k = 0; k < pw::kRotors; ++k) {
+		tracksPitch = tracksPitch
+		              || (pinwheelRotorOn(host_, device_, k)
+		                  && std::lround(host_.fieldAt(device_, static_cast<size_t>(pw::rotorParam(k, pw::RField::Track))))
+		                         == static_cast<long>(pw::Track::Pitch));
+	}
+	crownRatio_->setEnabled(crown || tracksPitch);
 	crownDepth_->setActive(crown);
 	const bool filtering = host_.fieldAt(device_, static_cast<size_t>(pw::Param::HpWet)) > static_cast<float>(fx::kWetHighpassLog2Min);
 	subThru_->setEnabled(filtering && host_.fieldAt(device_, static_cast<size_t>(pw::Param::Mix)) > 0.0f);
