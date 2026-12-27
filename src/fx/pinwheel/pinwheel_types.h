@@ -881,10 +881,9 @@ inline constexpr device::Traits kTraits {
 	// NO PRE OR POST SITE: its Post-FX lane IS its post (SKLITTER's and Resonate's rule for a container whose lane runs on
 	// its own sound), so a second POST site beside it would be the same place twice.
 	.siteLanes = device::Traits::SiteLanes::None,
-	// THE SIX OUTPUTS AS TWO ROWS OF THREE equal cells, each printing its short name (1, 2, 3 above Crown, Spin, Speed).
-	// Six to a row leaves a cell narrower than "Crown" and "Speed" on a card of the lane's own width, and narrower than
-	// the arrow itself on a narrow lane, where no chip was laid out at all.
-	.outputGridColumns = 3,
+	// THE SIX OUTPUTS IN ONE ROW of equal cells, each printing its short name (1, 2, 3, Crown, Spin, Speed). Where the
+	// card is too narrow for a cell to hold its arrow, the grid breaks into rows of three (`layoutOutputGrid`).
+	.outputGridColumns = 6,
 };
 
 /// A ROTOR's OWN ROTOR CONTROLS (Mass .. Steps), its petals (Petals, Width, Edge) and its Symmetry. GATE is a gate for

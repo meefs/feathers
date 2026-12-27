@@ -139,15 +139,38 @@ std::vector<float> chipWidthsOf(const device::Descriptor& desc, std::span<const 
 }
 /// **THE GRID ROAD (`Traits::outputGridColumns`)** — equal cells, `columns` to a row, in declared order. The same
 /// padding the flow uses at the strip's two ends and between chips, so a grid card's foot lines up with every other
-/// card's. Counting and placing are one walk here too: rows are `ceil(n / columns)` whatever the width, and a cell
-/// is shown when its ROW band fits the strip (the flow's DOWN test) and it has any width at all.
-size_t layoutOutputGrid(size_t count, size_t columns, visage::Bounds strip, std::vector<visage::Bounds>* out) {
+/// card's. Counting and placing are one walk here too: rows are `ceil(n / columns)`, and a cell is shown when its ROW
+/// band fits the strip (the flow's DOWN test) and it has any width at all.
+///
+/// **A GRID WHOSE CELL CANNOT HOLD THE ARROW BREAKS INTO MORE ROWS.** Six cells to a row on a narrow lane are each
+/// narrower than the arrow a chip is, and a cell that narrow is not laid out at all: every output of the device lost
+/// its arm. So the columns are the declared ones while a cell holds the arrow, and half as many (rounded up), again
+/// and again, while it does not. `stripWidth` is the strip's; none (0, a card not laid out yet) is the declared grid.
+size_t outputGridColumnsAt(size_t columns, float stripWidth) {
+	if (stripWidth <= 0.0f) {
+		return columns;
+	}
+	const float usable = std::max(0.0f, stripWidth - 2.0f * kCardOutputChipPadX);
+	while (columns > 1) {
+		const float cols = static_cast<float>(columns);
+		if ((usable - (cols - 1.0f) * kCardOutputChipGap) / cols >= SourceArm::widthFor("")) {
+			break;
+		}
+		columns = (columns + 1) / 2;
+	}
+	return columns;
+}
+
+/// `rowsWidth` is the strip's width when only the rows are asked for (`out` null), where there is no strip to read it from.
+size_t layoutOutputGrid(size_t count, size_t declaredColumns, visage::Bounds strip, std::vector<visage::Bounds>* out,
+                        float rowsWidth = 0.0f) {
 	if (out != nullptr) {
 		out->clear();
 	}
-	if (count == 0 || columns == 0) {
+	if (count == 0 || declaredColumns == 0) {
 		return 0;
 	}
+	const size_t columns = outputGridColumnsAt(declaredColumns, out != nullptr ? strip.width() : rowsWidth);
 	const size_t rows = (count + columns - 1) / columns;
 	if (out == nullptr) {
 		return rows;
@@ -216,7 +239,7 @@ void dressOutputChip(SourceArm& arm, const device::Descriptor* desc, size_t outp
 size_t outputChipRowsFor(const device::Descriptor& desc, float stripWidth, std::span<const std::string> labels,
                          uint64_t shown) {
 	if (desc.traits.outputGridColumns > 0) {
-		return layoutOutputGrid(desc.outputCount(), desc.traits.outputGridColumns, {}, nullptr);
+		return layoutOutputGrid(desc.outputCount(), desc.traits.outputGridColumns, {}, nullptr, stripWidth);
 	}
 	const std::vector<float> widths = chipWidthsOf(desc, labels, shown);
 	return outputChipRows(widths, stripWidth);
