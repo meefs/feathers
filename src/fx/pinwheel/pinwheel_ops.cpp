@@ -263,9 +263,11 @@ const device::ModOps kModOps {
 	.outputAt = [](const void* storage, size_t output) { return asWheel(storage)->engine.output(output); },
 	// NO PLAYHEAD: the picture draws the flower from the readings.
 	.playhead = nullptr,
+	// EACH ROTOR's WINDOW AS AN EAR PAIR while its Spread is not 0 (`SourceDesc::pairWhile`): the right ear its petals on.
+	.outputPairAt = [](const void* storage, size_t output) { return asWheel(storage)->engine.outputPair(output); },
 	// THE TICK AS A CURVE: the very samples the sound is shaped by (`Pinwheel::tick`).
-	.renderWindow = [](const void* storage, size_t output, bool forNote, int32_t, int16_t, int16_t, bool, float* window) {
-		return !forNote && asWheel(storage)->engine.renderWindow(output, window);
+	.renderWindow = [](const void* storage, size_t output, bool forNote, int32_t, int16_t, int16_t, bool rightEar, float* window) {
+		return !forNote && asWheel(storage)->engine.renderWindow(output, window, rightEar);
 	},
 };
 

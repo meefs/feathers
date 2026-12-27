@@ -49,20 +49,35 @@ struct FilterDoes {
 	std::array<Svf, 2> svf2 {}; ///< Slope 24's second stage
 	double lastHz = 0.0; ///< the frequency the last sample was filtered at; 0 while bypassed (a seam)
 	void reset() noexcept { svf = {}; svf2 = {}; lastHz = 0.0; }
-	/// `octaves`: how far this sample's petal moves the cutoff (Depth x overall x shape, bipolar).
+	/// `octaves`: how far this sample's petal moves the cutoff (Depth x overall x shape, bipolar), both ears.
 	void process(double& l, double& r, double octaves, FilterType type, double cutoffHz, float reso, double sampleRate,
-	             float drive = 0.0f, bool steep = false) noexcept;
+	             float drive = 0.0f, bool steep = false) noexcept {
+		processEars(l, r, octaves, octaves, type, cutoffHz, reso, sampleRate, drive, steep);
+	}
+	/// EACH EAR BY ITS OWN PETAL (a rotor's Spread): the left ear moved by `octaves`, the right by `octavesR`.
+	void processEars(double& l, double& r, double octaves, double octavesR, FilterType type, double cutoffHz, float reso,
+	                 double sampleRate, float drive = 0.0f, bool steep = false) noexcept;
 };
 
 /// GATE: the dip, with its Smooth's one-pole, Invert and Duck.
 struct GateDoes {
-	double smooth = 0.0; ///< the drive after Smooth
-	double held = 0.0;   ///< Hold's drive: its deepest, held
-	int holdLeft = 0;    ///< samples Hold still keeps it
-	double lastGain = 1.0;
-	void reset() noexcept { smooth = 0.0; held = 0.0; holdLeft = 0; lastGain = 1.0; }
+	/// ONE EAR's DIP: its Smooth's drive, and Hold's.
+	struct Ear {
+		double smooth = 0.0; ///< the drive after Smooth
+		double held = 0.0;   ///< Hold's drive: its deepest, held
+		int holdLeft = 0;    ///< samples Hold still keeps it
+	};
+	std::array<Ear, 2> ears {};
+	double lastGain = 1.0;  ///< the left ear's
+	double lastGainR = 1.0; ///< the right ear's
+	void reset() noexcept { ears = {}; lastGain = 1.0; lastGainR = 1.0; }
 	void process(double& l, double& r, double shape, double depth, bool invert, float smoothing, float duck, double wind,
-	             double sampleRate, float hold = 0.0f, float curve = 0.0f) noexcept;
+	             double sampleRate, float hold = 0.0f, float curve = 0.0f) noexcept {
+		processEars(l, r, shape, shape, depth, invert, smoothing, duck, wind, sampleRate, hold, curve);
+	}
+	/// EACH EAR BY ITS OWN PETAL (a rotor's Spread): the left ear by `shape`, the right by `shapeR`.
+	void processEars(double& l, double& r, double shape, double shapeR, double depth, bool invert, float smoothing, float duck,
+	                 double wind, double sampleRate, float hold = 0.0f, float curve = 0.0f) noexcept;
 };
 
 struct PanDoes {
@@ -98,36 +113,61 @@ struct CrushDoes {
 	int lastHold = 0;  ///< the last held sample's length (a seam)
 	double toneL = 0.0; ///< Tone's one-pole
 	double toneR = 0.0;
-	void reset() noexcept { left = 0; heldL = heldR = 0.0; lastHold = 0; toneL = toneR = 0.0; }
+	// THE RIGHT EAR's OWN HOLD (a rotor's Spread puts its petals elsewhere): its count and its Jitter stream, seeded as the
+	// left's, so ears under the same petal hold alike, to the bit.
+	int leftR = 0;
+	uint64_t rngR = 1;
+	void seed(uint64_t s) noexcept { rng = s; rngR = s; }
+	void reset() noexcept { left = 0; leftR = 0; heldL = heldR = 0.0; lastHold = 0; toneL = toneR = 0.0; }
 	void process(double& l, double& r, double shape, double depth, float balance, float jitter = 0.0f, float tone = 1.0f,
-	             double sampleRate = 48000.0, float fold = 0.0f, float mix = 1.0f) noexcept;
+	             double sampleRate = 48000.0, float fold = 0.0f, float mix = 1.0f) noexcept {
+		processEars(l, r, shape, shape, depth, balance, jitter, tone, sampleRate, fold, mix);
+	}
+	/// EACH EAR BY ITS OWN PETAL: the left by `shape`, the right by `shapeR`.
+	void processEars(double& l, double& r, double shape, double shapeR, double depth, float balance, float jitter, float tone,
+	                 double sampleRate, float fold, float mix) noexcept;
 };
 
 struct RepeatDoes {
 	std::array<float, kRepeatLine> lineL {};
 	std::array<float, kRepeatLine> lineR {};
 	int write = 0;
-	int start = 0;
-	int t = 0;
-	int slice = 1;
-	bool covering = false;
 	int quiet = kRepeatLine; ///< samples since the line last took a sound
-	double lastRoll = 0.0;
-	int lastLoop = 0; ///< 0 the live pass, k the k-th repeat (a seam)
-	int loopNo = 0;   ///< the loop now playing, 0 the live pass
-	int loopAt = 0;   ///< t at its start
-	int loopLen = 1;  ///< its length in samples (the slice, or Stutter's shorter one, over the rate)
-	int curSlice = 1; ///< how much of the slice it reads (Stutter's S_k)
-	int prevSlice = 1;
+	/// ONE EAR's SLICE (a rotor's Spread puts its petals elsewhere, so its leading edges too): where it starts, how far in,
+	/// and the loop now playing. Ears under the same petal step alike, to the bit.
+	struct Ear {
+		int start = 0;
+		int t = 0;
+		int slice = 1;
+		bool covering = false;
+		int loopNo = 0;   ///< the loop now playing, 0 the live pass
+		int loopAt = 0;   ///< t at its start
+		int loopLen = 1;  ///< its length in samples (the slice, or Stutter's shorter one, over the rate)
+		int curSlice = 1; ///< how much of the slice it reads (Stutter's S_k)
+		int prevSlice = 1;
+	};
+	std::array<Ear, 2> ears {};
+	double lastRoll = 0.0; ///< the left ear's
+	int lastLoop = 0;      ///< the left ear's: 0 the live pass, k the k-th repeat (a seam)
 	void reset() noexcept;
 	void process(double& l, double& r, double shape, int sliceSamples, double depth, double sampleRate, float decay = 0.0f,
-	             float pitch = 0.0f, bool reverse = false, float stutter = 0.0f) noexcept;
+	             float pitch = 0.0f, bool reverse = false, float stutter = 0.0f) noexcept {
+		processEars(l, r, shape, shape, sliceSamples, depth, sampleRate, decay, pitch, reverse, stutter);
+	}
+	/// EACH EAR BY ITS OWN PETAL: the left by `shape`, the right by `shapeR`.
+	void processEars(double& l, double& r, double shape, double shapeR, int sliceSamples, double depth, double sampleRate,
+	                 float decay, float pitch, bool reverse, float stutter) noexcept;
 	[[nodiscard]] bool holdsSound() const noexcept { return quiet < kRepeatLine; }
-	[[nodiscard]] int startForTest() const noexcept { return start; }
+	[[nodiscard]] bool covering() const noexcept { return ears[0].covering || ears[1].covering; }
+	[[nodiscard]] int startForTest() const noexcept { return ears[0].start; }
 	[[nodiscard]] int writeForTest() const noexcept { return write; }
-	[[nodiscard]] int sliceForTest() const noexcept { return slice; }
-	/// THE ROLL the last sample read (left), before it was blended with the sound.
+	[[nodiscard]] int sliceForTest() const noexcept { return ears[0].slice; }
 	[[nodiscard]] double lastRollForTest() const noexcept { return lastRoll; }
+
+private:
+	/// ONE EAR's ROLL: `x` from its line by its slice; returns the roll, and the left ear's seams with it.
+	double rollOf(Ear& e, const std::array<float, kRepeatLine>& line, double shape, int sliceSamples, double sampleRate,
+	              float decay, float pitch, bool reverse, float stutter, bool left) noexcept;
 };
 
 class Pinwheel {
@@ -154,12 +194,14 @@ public:
 	/// samples are the tick's window — the very ones the sound will be shaped by.
 	void tick() noexcept;
 	[[nodiscard]] float output(size_t o) const noexcept;
+	/// THE OUTPUT AS AN EAR PAIR: a rotor's right ear its Spread's window; every other output the same in both ears.
+	[[nodiscard]] device::EarPair outputPair(size_t o) const noexcept;
 	/// **OUTPUT o AS A TICK WINDOW FOR THE POST-FX LANE** (`pinwheel_ops.cpp`): `out[phase + i]` is the output at the i-th
 	/// sample the sound will read next, for the rest of the tick (`out[0 .. phase)`, already past, hold the first). The
 	/// per-sample curve `renderWindow` gives the outer graph, from the same look-ahead, in the output's own reading (Spin
 	/// -1..1, the rest 0..1). Off: flat at 0, the rest the rack publishes for a switched-off output.
 	void sourceWindow(size_t o, int phase, float* out) noexcept;
-	[[nodiscard]] bool renderWindow(size_t o, float* window) const noexcept;
+	[[nodiscard]] bool renderWindow(size_t o, float* window, bool rightEar = false) const noexcept;
 
 	[[nodiscard]] bool holdsTail() const noexcept;
 	/// WHETHER SOMETHING CAN TURN A ROTOR WITHOUT SOUND (or one still coasts): the Clock's gusts with Gust up, a Breeze past
@@ -190,6 +232,10 @@ public:
 	[[nodiscard]] double lastAngleForTest(int k) const noexcept { return lastAngle_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastShapeForTest(int k) const noexcept { return lastShape_[static_cast<size_t>(k)]; }
 	[[nodiscard]] double lastAcrossForTest(int k) const noexcept { return lastAcross_[static_cast<size_t>(k)]; }
+	/// THE RIGHT EAR's WINDOW of rotor k at the last sample, and the shape each effect last acted by in each ear.
+	[[nodiscard]] double lastShapeRForTest(int k) const noexcept { return lastShapeR_[static_cast<size_t>(k)]; }
+	[[nodiscard]] double lastDriveRForTest(Effect e) const noexcept { return lastDriveR_[static_cast<size_t>(e)]; }
+	[[nodiscard]] const GateDoes& gateDoesForTest() const noexcept { return gate_; }
 	[[nodiscard]] const PanDoes& panForTest() const noexcept { return pan_; }
 	[[nodiscard]] double bypassForTest() const noexcept { return bypass_; }
 	/// THE LAST GUST's TORQUE, and rotor 1's speed right after the step that took it.
@@ -219,7 +265,8 @@ public:
 private:
 	/// ONE SAMPLE OF THE ROTORS, computed ahead of the sound.
 	struct Ahead {
-		std::array<float, kRotors> window {}; ///< each rotor's petal window, 0 off
+		std::array<float, kRotors> window {}; ///< each rotor's petal window, 0 off (the left ear's)
+		std::array<float, kRotors> windowR {}; ///< the right ear's: its petals Spread x a petal on (the left's at Spread 0)
 		std::array<float, kRotors> passHz {}; ///< each ring's petal passes a second
 		std::array<float, kRotors> angle {};  ///< each ring's turn fraction, 0..1
 		std::array<float, kRotors> across {}; ///< where across the petal giving its window, 0 leading .. 1 trailing
@@ -297,6 +344,8 @@ private:
 	uint32_t retrigs_ = 0;
 	std::array<double, kRotors> retrigAngles_ {};
 	std::array<std::array<float, device::kTickWindow>, static_cast<size_t>(Out::kCount)> window_ {};
+	/// EACH ROTOR OUTPUT's RIGHT EAR over the tick (its petals Spread x a petal on); the left's at Spread 0.
+	std::array<std::array<float, device::kTickWindow>, kRotors> windowR_ {};
 	bool windowed_ = false;
 
 	// THE SOUND's WIND AND HITS.
@@ -368,6 +417,8 @@ private:
 	double lastTurn_ = 0.0;
 	std::array<double, kRotors> lastShape_ {};
 	std::array<double, kRotors> lastAcross_ {};
+	std::array<double, kRotors> lastShapeR_ {};
+	std::array<double, kEffects> lastDriveR_ {};
 	std::array<double, kRotors> lastAngle_ {};
 	std::array<double, kRotors> lastPassHz_ {};
 	std::array<double, kEffects> lastDrive_ {};

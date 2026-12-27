@@ -11692,3 +11692,61 @@ TEST_CASE("Pinwheel's window lights the Crown's Ratio while the Crown is on or a
 	CHECK(ratio->enabled()); // the Crown's own
 	CHECK(depth->active());
 }
+
+TEST_CASE("Pinwheel's window: each rotor's Spread is a pill on its group's caption line, between On and Drive, greyed with its rotor off; the picture draws the right ear's petals while it is up") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	for (int k = 0; k < pw::kRotors; ++k) {
+		CAPTURE(k);
+		auto* pill = dynamic_cast<ui::FaderPill*>(window->widgetForTest(pw::rotorParam(k, pw::RField::Spread)));
+		REQUIRE(pill != nullptr);
+		CHECK(&pill->amountForTest().desc() == &pw::kParamDescs[static_cast<size_t>(pw::rotorParam(k, pw::RField::Spread))]);
+		const visage::Frame* on = window->widgetForTest(pw::rotorParam(k, pw::RField::On));
+		const visage::Frame* drive = window->widgetForTest(pw::rotorParam(k, pw::RField::Drive));
+		CHECK(pill->x() >= on->x() + on->width());
+		CHECK(pill->x() + pill->width() <= drive->x());
+		CHECK(pill->y() < on->y() + on->height());
+		CHECK(pill->y() + pill->height() > on->y());
+		CHECK(pill->captionFits());
+		const bool rotorOn = f.bridge.fieldAt(id, static_cast<size_t>(pw::rotorParam(k, pw::RField::On))) >= 0.5f;
+		CHECK(pill->active() == rotorOn); // honest: greyed with its rotor off
+	}
+	CHECK(window->minimumSize().x == 806.0f); // no sixth cell: the window is as wide as it was
+	// THE PICTURE: no right ear at Spread 0; at 50% on four petals, each petal again 2 pi x 0.5 / 4 earlier.
+	ui::PinwheelView* view = window->viewForTest();
+	(void)view->refresh();
+	CHECK_FALSE(view->rightEarDrawn(0));
+	pinwheelSet(f, id, 0, pw::RField::Petals, 4.0f);
+	pinwheelSet(f, id, 0, pw::RField::Spread, 0.5f);
+	(void)window->updateContent();
+	(void)view->refresh();
+	REQUIRE(view->rightEarDrawn(0));
+	for (int j = 0; j < 4; ++j) {
+		CHECK(view->rightEarAngle(0, j) == doctest::Approx(view->petalAngle(0, j) - 2.0f * 3.14159265f * 0.5f / 4.0f).epsilon(1e-5));
+	}
+	// ITS COLOUR: the rotor's own hue turned 15-20 degrees (one helper, the card's and the window's), at the LEFT's alpha.
+	const auto hueOf = [](uint32_t c) {
+		const float r = static_cast<float>((c >> 16) & 0xffu), g = static_cast<float>((c >> 8) & 0xffu), b = static_cast<float>(c & 0xffu);
+		return std::atan2(std::sqrt(3.0f) * (g - b), 2.0f * r - g - b) * 180.0f / 3.14159265f;
+	};
+	for (int k = 0; k < pw::kRotors; ++k) {
+		const uint32_t own = ui::PinwheelView::ringColour(k);
+		const uint32_t shifted = ui::PinwheelView::rightEarColour(k);
+		CHECK(shifted != own);
+		float turn = hueOf(shifted) - hueOf(own);
+		turn = std::fmod(turn + 540.0f, 360.0f) - 180.0f;
+		CHECK(std::fabs(turn) >= 12.0f); // enough to tell apart
+		CHECK(std::fabs(turn) <= 24.0f); // not a new colour family
+		CHECK((shifted >> 24) == (own >> 24));
+	}
+	CHECK((view->rightEarInk(0) & 0x00ffffffu) == (ui::PinwheelView::rightEarColour(0) & 0x00ffffffu));
+	CHECK((view->rightEarInk(0) >> 24) == (view->petalInk(0) >> 24)); // the same alpha as the left's petals
+	CHECK((view->rightEarInk(0) >> 24) > 0u);
+	pinwheelSet(f, id, 0, pw::RField::On, 0.0f); // a ring that is off draws no right ear
+	(void)view->refresh();
+	CHECK_FALSE(view->rightEarDrawn(0));
+}

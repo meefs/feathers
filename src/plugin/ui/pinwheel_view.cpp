@@ -49,6 +49,44 @@ uint32_t PinwheelView::ringColour(int ring) {
 	return kHues[static_cast<size_t>(std::clamp(ring, 0, pw::kRotors - 1))];
 }
 
+uint32_t PinwheelView::rightEarColour(int ring) {
+	// RGB TO HSV, THE HUE TURNED, BACK: the alpha kept.
+	const uint32_t c = ringColour(ring);
+	const float r = static_cast<float>((c >> 16) & 0xffu) / 255.0f;
+	const float g = static_cast<float>((c >> 8) & 0xffu) / 255.0f;
+	const float b = static_cast<float>(c & 0xffu) / 255.0f;
+	const float hi = std::max({ r, g, b });
+	const float lo = std::min({ r, g, b });
+	const float chroma = hi - lo;
+	float h = 0.0f;
+	if (chroma > 0.0f) {
+		h = hi == r ? std::fmod((g - b) / chroma, 6.0f) : hi == g ? (b - r) / chroma + 2.0f : (r - g) / chroma + 4.0f;
+		h *= 60.0f;
+	}
+	h = std::fmod(h + kRightEarHueShift + 360.0f, 360.0f);
+	const float x = chroma * (1.0f - std::fabs(std::fmod(h / 60.0f, 2.0f) - 1.0f));
+	const int sector = static_cast<int>(h / 60.0f) % 6;
+	float r1 = 0.0f, g1 = 0.0f, b1 = 0.0f;
+	switch (sector) {
+	case 0: r1 = chroma; g1 = x; break;
+	case 1: r1 = x; g1 = chroma; break;
+	case 2: g1 = chroma; b1 = x; break;
+	case 3: g1 = x; b1 = chroma; break;
+	case 4: r1 = x; b1 = chroma; break;
+	default: r1 = chroma; b1 = x; break;
+	}
+	const auto byte = [&](float v) { return static_cast<uint32_t>(std::lround(std::clamp(v + lo, 0.0f, 1.0f) * 255.0f)); };
+	return (c & 0xff000000u) | (byte(r1) << 16) | (byte(g1) << 8) | byte(b1);
+}
+
+uint32_t PinwheelView::petalInk(int ring) const {
+	return withAlpha(ringColour(ring), ringBrightness(ring));
+}
+
+uint32_t PinwheelView::rightEarInk(int ring) const {
+	return withAlpha(rightEarColour(ring), ringBrightness(ring));
+}
+
 PinwheelView::PinwheelView(const backplane::DeviceHost& host, DeviceInstanceId device,
                            std::array<device::Modulatable*, pw::kRotors> widths)
     : host_(host), device_(device), widths_(widths) {
@@ -190,6 +228,16 @@ double PinwheelView::widthAtRadius(int ring, float r) const {
 visage::Point PinwheelView::handleCentre(int ring) const {
 	const visage::Point c = centre();
 	return { c.x, c.y - handleRadius(ring, widths_[static_cast<size_t>(ring)]->value()) };
+}
+
+bool PinwheelView::rightEarDrawn(int ring) const {
+	const Ring& r = model_.rings[static_cast<size_t>(std::clamp(ring, 0, pw::kRotors - 1))];
+	return r.on && r.spread > 0.0f;
+}
+
+float PinwheelView::rightEarAngle(int ring, int petal) const {
+	const Ring& r = model_.rings[static_cast<size_t>(std::clamp(ring, 0, pw::kRotors - 1))];
+	return petalAngle(ring, petal) - kTwoPi * r.spread / static_cast<float>(std::max(1, r.petals));
 }
 
 int PinwheelView::ringAt(visage::Point p) const {
@@ -432,6 +480,7 @@ bool PinwheelView::refresh() {
 		r.on = f(pw::RField::On) >= 0.5f;
 		r.own = own(k);
 		r.petals = std::clamp(static_cast<int>(std::lround(f(pw::RField::Petals))), pw::kPetalsMin, pw::kPetalsMax);
+		r.spread = std::clamp(f(pw::RField::Spread), 0.0f, 1.0f);
 		const int zone = std::clamp(static_cast<int>(std::lround(f(pw::RField::SymZone))), 0, static_cast<int>(pw::SymZone::kCount) - 1);
 		const pw::RField coord[] = { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymAsym,
 			                         pw::RField::SymTwist };
@@ -546,10 +595,12 @@ void PinwheelView::drawRing(visage::Canvas& canvas, int k) const {
 	// the ring at its own width — a band between two copies of the outline offset either side by half the stroke, the
 	// stroke as heavy as its rotor at mid-side and 1 px at the tip and both corners — brighter while it acts.
 	const auto at = [&](float rad, float ang) { return visage::Point { c.x + rad * std::cos(ang), c.y + rad * std::sin(ang) }; };
-	canvas.setColor(withAlpha(hue, ringBrightness(k)));
 	constexpr size_t kPts = 2 * kOutlineSteps + 1;
+	// EACH EAR's PETALS AS ONE BAND, the same weight: the left's at their angles, the right ear's (a Spread) at theirs.
+	const auto drawPetals = [&](uint32_t ink, bool rightEar) {
+	canvas.setColor(ink);
 	for (int j = 0; j < r.petals; ++j) {
-		const float t = petalAngle(k, j);
+		const float t = rightEar ? rightEarAngle(k, j) : petalAngle(k, j);
 		const float half = 0.5f * static_cast<float>(r.petal[static_cast<size_t>(j)].width) * kTwoPi / static_cast<float>(r.petals);
 		std::array<visage::Point, kPts> pts {};
 		std::array<float, kPts> xs {};
@@ -577,6 +628,12 @@ void PinwheelView::drawRing(visage::Canvas& canvas, int k) const {
 			canvas.triangle(in[i].x, in[i].y, out[i + 1].x, out[i + 1].y, in[i + 1].x, in[i + 1].y);
 		}
 	}
+	};
+	(void)hue;
+	if (rightEarDrawn(k)) {
+		drawPetals(rightEarInk(k), true); // under the left's, in its own shade of the rotor's colour
+	}
+	drawPetals(petalInk(k), false);
 	// A ROTOR WITH ITS OWN LAW HEARD: a tick on its rim for its own speed, on the gauge's scale (rotor 1's is the needle).
 	if (r.own && k > 0) {
 		const float ang = gaugeAngle(r.speed);

@@ -36,6 +36,7 @@ param pinwheel pinwheel_r1_sym_edge unit=number min=-8388608 max=8388608 stepped
 param pinwheel pinwheel_r1_sym_phase unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r1_sym_asym unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r1_sym_twist unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r1_spread unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r2_on unit=choice choice=Off|On
 param pinwheel pinwheel_r2_clutch unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r2_ratio unit=choice choice=1/4|1/3|1/2|1|2|3|4
@@ -55,6 +56,7 @@ param pinwheel pinwheel_r2_sym_edge unit=number min=-8388608 max=8388608 stepped
 param pinwheel pinwheel_r2_sym_phase unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r2_sym_asym unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r2_sym_twist unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r2_spread unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r3_on unit=choice choice=Off|On
 param pinwheel pinwheel_r3_clutch unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r3_ratio unit=choice choice=1/4|1/3|1/2|1|2|3|4
@@ -74,6 +76,7 @@ param pinwheel pinwheel_r3_sym_edge unit=number min=-8388608 max=8388608 stepped
 param pinwheel pinwheel_r3_sym_phase unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r3_sym_asym unit=number min=-8388608 max=8388608 stepped=0
 param pinwheel pinwheel_r3_sym_twist unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r3_spread unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_repeat_depth unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_repeat_slice unit=choice choice=1/64|1/32|1/16|1/8|1/4
 param pinwheel pinwheel_repeat_decay unit=percent min=0 max=1 stepped=0

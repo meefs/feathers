@@ -85,6 +85,9 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
   - Petals: 1 to 8, round the ring; 4 to start. For triplets, use 3 or 6.
   - Width: how much of each petal's share of the ring it covers. Its handle is on the picture: drag the ring outward
     for wider.
+  - Spread: the petals across the ears, a pill on the rotor's caption line. The right ear meets each petal Spread x a
+    petal later in the turn: at 0 both ears alike, as before; at 50% the right ear's petals fall between the left's, so
+    the chops alternate; at 100% it is the same pattern a whole petal on.
   - Edge: the petal's outline, and the chop is its shape. The picture draws it and the sound is cut by it, through one
     function. At the bottom the petal is round, a smooth swell. At 60% it is a lotus, an ogee: sides that bow out
     low on the petal, then curve in to meet at a sharp point. The bow rises steeply off the side, a hard chop, so stabs
@@ -189,7 +192,7 @@ of petals at its own radius, rotor 1 innermost, turning at its own real speed. E
 points are packed tighter toward the corners, so a square petal's upright sides are drawn upright. A petal's outline
 is a stroke whose weight is its rotor's Mass: a band between two copies of the outline offset in width, tapering to
 1 px at the tip and at both base corners. The taper follows the position across the petal, so on a square petal it
-is 1 px up the sides and at the top corners, and heaviest across the middle of the top. It brightens while it acts. A ring that is off is a faint dotted circle.
+is 1 px up the sides and at the top corners, and heaviest across the middle of the top. It brightens while it acts. A ring that is off is a faint dotted circle. A ring with a Spread draws its right ear's petals too: each again Spread x a petal back, the same weight and brightness as the left's, in the rotor's colour turned 18° round the hue wheel, so the two ears are told apart without leaving the rotor's colour.
 The crown is a fine violet fringe of many thin petals in a band of its own round the centre gauge, inside rotor 1's
 ring. It is drawn whenever the crown is on: faint while nothing is heard, so you can see where it is, brightening as the
 ear grows sure (after its Hold), and as dense as the pitch heard is high. It is hidden only when the crown is off.
@@ -353,6 +356,15 @@ armable and routable).
   Breeze past the static friction, or a rotor's Drive or Governor. While any can, `holdsTail` answers yes on silence,
   so the rotors, the picture and the outputs keep moving while the sound stays exactly 0. Once none can and the
   rotors have stopped (friction brings them to exactly 0), it rests as before, with no timeout. Off, nothing turns.
+- **Spread** gives each rotor two windows. The right ear's is the same ring read at its turn + Spread / Petals of a turn
+  (its own Petals, its own Symmetry by petal index, the same retrigger crossfade), and it equals the left's at Spread 0.
+  Repeat, Crush, Filter and Gate act on each ear by that ear's window (the largest of its routed rotors'), each ear with
+  its own state: Repeat's slice, Crush's hold and Jitter stream (seeded alike), the Filter's frequency, the Gate's Smooth
+  and Hold. Ears under the same petal step alike, so Spread 0 is the old sound to the bit. Pan is one movement of both
+  ears, so it keeps the left ear's window and position. Each rotor output is an ear pair while its Spread is not 0
+  (`pairWhile`): the right ear's value and per-sample window are its right-ear window, and a mono reader keeps the
+  left. The Post-FX lane's sources stay mono: a core source is one cell, so a lane pair would need paired macros in the
+  rack.
 - **The Post-FX lane** is a `rack::LazyLane` (COMP's and the Delay's component) held by the device's ops
   (`pinwheel_ops.cpp`, above the rack, in `feathers-fx-sklitter`): built only when asked for, run on the output after
   the mix (the mono road as a pair, its left the stereo road's), its devices' latency the device's, its tail keeping the

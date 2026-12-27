@@ -2058,7 +2058,7 @@ TEST_CASE("Pinwheel's Repeat never loops one slice for ever: braked to a stop mi
 		const pw::RepeatDoes& rd = e->repeatForTest();
 		worstAge = std::max(worstAge, (rd.writeForTest() - rd.startForTest()) & (pw::kRepeatLine - 1));
 	}
-	REQUIRE(e->repeatForTest().covering);
+	REQUIRE(e->repeatForTest().covering());
 	CHECK(worstAge <= pw::kRepeatHold + kTick);
 }
 
@@ -2384,7 +2384,7 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 	};
 	int at = 18;
 	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "outline",
-		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_asym", "sym_twist" };
+		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_asym", "sym_twist", "spread" };
 	for (int k = 0; k < 3; ++k) {
 		const std::string r = "pinwheel_r" + std::to_string(k + 1) + "_";
 		keys.push_back({ at++, r + "on" });
@@ -3249,4 +3249,100 @@ TEST_CASE("Pinwheel: a new note's PITCH never brakes a rotor tracking Pitch: Top
 	}
 	CHECK(topLowest < 0.8 * before.topHz); // not vacuous: the ear did move Top down
 	CHECK(worst <= 0.0);                   // and no tick lost more turns a second than drag takes
+}
+
+TEST_CASE("Pinwheel's Spread: the right ear reads a rotor's petals Spread x a petal on, every effect by its own ear's window; 0 the ears alike, to the bit") {
+	// SPREAD 50% WITH FOUR PETALS: the right ear's window at each sample is the ring's at the turn + 1/8.
+	pw::Settings s = base();
+	s.breeze = 0.6f;
+	only(s, pw::Effect::Gate, 1.0f);
+	rot(s, 0).petals = 4;
+	rot(s, 0).spread = 0.5f;
+	auto e = made(s);
+	double worstWindow = 0.0, worstGain = 0.0;
+	int differ = 0;
+	for (int n = 0; n < 48000; ++n) {
+		float l = 0.5f, r = 0.5f;
+		if (n % kTick == 0) e->tick();
+		e->processStereo(&l, &r, 1);
+		const pw::Petal* unused = nullptr;
+		(void)unused;
+		std::array<pw::Petal, pw::kPetalsMax> petals {};
+		for (int j = 0; j < 4; ++j) {
+			petals[static_cast<size_t>(j)] = e->petalForTest(0, j);
+		}
+		const double turn = e->lastAngleForTest(0) + 0.125;
+		const double want = pw::ringWindowOf(turn - std::floor(turn), 4, petals, e->lastPassHzForTest(0));
+		worstWindow = std::max(worstWindow, std::fabs(e->lastShapeRForTest(0) - want));
+		// THE GATE BY EACH EAR's WINDOW: the right ear's gain 1 - Depth x its window, the left's by its own.
+		const double d = 1.0 * static_cast<double>(s.depth);
+		worstGain = std::max(worstGain, std::fabs(e->gateDoesForTest().lastGainR - (1.0 - d * e->lastDriveRForTest(pw::Effect::Gate))));
+		differ += l != r ? 1 : 0;
+	}
+	CHECK(worstWindow < 1e-6);
+	CHECK(worstGain < 1e-12);
+	CHECK(differ > 1000); // not vacuous: the ears' chops part
+	// SPREAD 0: THE EARS ALIKE, BIT FOR BIT, under every effect a rotor routes (Pan aside, which moves both ears at once).
+	pw::Settings z = base();
+	z.breeze = 0.6f;
+	for (const pw::Effect fx : { pw::Effect::Repeat, pw::Effect::Crush, pw::Effect::Filter, pw::Effect::Gate }) {
+		eff(z, fx).route = { true, false, false };
+		eff(z, fx).depth = fx == pw::Effect::Filter ? 2.0f : 0.8f;
+	}
+	eff(z, pw::Effect::Filter).v[pw::set::kType] = static_cast<float>(pw::FilterType::LP);
+	eff(z, pw::Effect::Crush).v[pw::set::kJitter] = 0.5f;
+	auto f = made(z);
+	bool alike = true;
+	for (int n = 0; n < 48000; ++n) {
+		const float x = static_cast<float>(0.4 * std::sin(0.031 * n) + 0.1 * std::sin(0.0017 * n));
+		float l = x, r = x;
+		if (n % kTick == 0) f->tick();
+		f->processStereo(&l, &r, 1);
+		alike = alike && l == r && f->lastShapeRForTest(0) == f->lastShapeForTest(0);
+	}
+	CHECK(alike);
+}
+
+TEST_CASE("Pinwheel's rotor outputs carry a right ear while Spread is up: its window the right ear's petals, sample by sample; mono at 0") {
+	pw::Settings s = base();
+	s.breeze = 0.6f;
+	rot(s, 0).petals = 4;
+	rot(s, 0).spread = 0.25f;
+	auto e = made(s);
+	const auto o = static_cast<size_t>(pw::Out::Rotor1);
+	double worst = 0.0, worstPair = 0.0;
+	int moving = 0;
+	for (int b = 0; b < 750; ++b) {
+		e->tick();
+		std::array<float, device::kTickWindow> left {}, right {};
+		REQUIRE(e->renderWindow(o, left.data(), false));
+		REQUIRE(e->renderWindow(o, right.data(), true));
+		const device::EarPair pair = e->outputPair(o);
+		worstPair = std::max({ worstPair, static_cast<double>(std::fabs(pair.left - left.back())), static_cast<double>(std::fabs(pair.right - right.back())) });
+		for (int i = 0; i < device::kTickWindow; ++i) {
+			float l = 0.0f, r = 0.0f;
+			e->processStereo(&l, &r, 1);
+			// THE RENDERED RIGHT EAR IS THE CURVE THE RIGHT EAR's SOUND USED (and that is the ring at the turn + 1/16).
+			worst = std::max(worst, std::fabs(static_cast<double>(right[static_cast<size_t>(i)]) - e->lastShapeRForTest(0)));
+		}
+		moving += left != right ? 1 : 0;
+	}
+	CHECK(worst < 1e-6);
+	CHECK(worstPair == 0.0);
+	CHECK(moving > 100);
+	// AT SPREAD 0 THE PAIR IS THE LEFT, both ears one value.
+	pw::Settings z = s;
+	z.rotors[0].spread = 0.0f;
+	auto f = made(z);
+	for (int b = 0; b < 100; ++b) {
+		f->tick();
+		std::array<float, device::kTickWindow> l {}, r {};
+		std::vector<float> a(kTick, 0.0f), c(kTick, 0.0f);
+		f->processStereo(a.data(), c.data(), kTick);
+		(void)l;
+		(void)r;
+	}
+	const device::EarPair pair = f->outputPair(o);
+	CHECK(pair.left == pair.right);
+	CHECK(pw::kOutputs[o].pairWhile == pw::rotorControl(0, pw::RField::Spread)); // a pair only while Spread is up
 }

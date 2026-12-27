@@ -244,12 +244,13 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 		g.petals = box(f(pw::RField::Petals), "Petals");
 		g.width = knob(f(pw::RField::Width), "Width");
 		g.edge = knob(f(pw::RField::Edge), "Edge");
+		g.spread = std::make_unique<FaderPill>(control(f(pw::RField::Spread)), "Spread");
 		g.sym = pinwheelSymCell(host_, device_, k, ctl, kKnobDiameter);
 		g.steps = NameChip::attach(*g.governor, control(f(pw::RField::Steps)), "Governor");
 		for (visage::Frame* fr : std::initializer_list<visage::Frame*> { g.on.get(), g.clutch.get(), g.ratio.get(), g.mass.get(),
 		                                                                 g.drag.get(), g.top.get(), g.track.get(), g.drive.get(),
 		                                                                 g.governor.get(), g.petals.get(), g.width.get(),
-		                                                                 g.edge.get(), g.sym.get() }) {
+		                                                                 g.edge.get(), g.sym.get(), g.spread.get() }) {
 			if (fr != nullptr) {
 				addChild(fr);
 			}
@@ -527,6 +528,12 @@ void PinwheelExpanded::layOut() {
 		const float captionChipY = groupsTop + 0.5f * (kCaptionHeight - SwitchChip::kHeight);
 		g.on->setBounds(gx + 2.0f, captionChipY, 58.0f, SwitchChip::kHeight);
 		g.drive->setBounds(gx + kGroupWidth - kCell + 2.0f, captionChipY, kCell - 4.0f, SwitchChip::kHeight);
+		// SPREAD ON THE CAPTION LINE, between On and Drive: the line's free room, so the group needs no sixth cell.
+		{
+			const float from = gx + 2.0f + 58.0f + 6.0f;
+			const float to = gx + kGroupWidth - kCell - 4.0f;
+			g.spread->setBounds(from, groupsTop, std::max(0.0f, to - from), kCaptionHeight);
+		}
 		const float a = groupsTop + kCaptionHeight;
 		const float b = a + kCellHeight + kStackGap;
 		const auto cellX = [&](int c) { return gx + static_cast<float>(c) * kCell; };
@@ -697,6 +704,8 @@ void PinwheelExpanded::refreshGreys() {
 		g.width->setActive(on);
 		g.edge->setActive(on);
 		g.sym->setEnabled(on);
+		g.spread->setActive(on);
+		g.spread->setReadout(control(pw::rotorParam(k, pw::RField::Spread)).text());
 	}
 }
 
@@ -865,6 +874,7 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 		if (is(pw::RField::Top)) return g.top.get();
 		if (is(pw::RField::Track)) return g.track.get();
 		if (is(pw::RField::Drive)) return g.drive.get();
+		if (is(pw::RField::Spread)) return g.spread.get();
 		if (is(pw::RField::Governor)) return g.governor.get();
 		if (is(pw::RField::Steps)) return g.steps.get();
 		if (is(pw::RField::Petals)) return g.petals.get();

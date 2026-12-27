@@ -177,6 +177,7 @@ private:
 		std::unique_ptr<ValueBox> top;
 		std::unique_ptr<ValueBox> track; ///< Off | Note | Pitch
 		std::unique_ptr<SwitchChip> drive;
+		std::unique_ptr<FaderPill> spread; ///< on the caption line, between On and Drive: the petals across the ears
 		std::unique_ptr<Knob> governor;
 		std::unique_ptr<ValueBox> petals;
 		std::unique_ptr<Knob> width;

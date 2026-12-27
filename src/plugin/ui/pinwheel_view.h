@@ -93,6 +93,7 @@ public:
 		float shape = 0.0f; ///< its petal window now
 		float speed = 0.0f; ///< its rotor's, in its Top's
 		int petals = 1;
+		float spread = 0.0f; ///< the right ear's petals this share of a petal on (its Spread)
 		double mass = 0.5; ///< its weight, seconds: its own Mass, or rotor 1's while clutched rigidly to it
 		std::array<fx::pinwheel::Petal, fx::pinwheel::kPetalsMax> petal {}; ///< each petal's centre, width, Edge
 		std::array<float, fx::pinwheel::kScopePoints> scope {};              ///< its window over the last bar, oldest first
@@ -130,6 +131,10 @@ public:
 	[[nodiscard]] int handleAt(visage::Point p) const;
 	/// THE RING A POINT IS ON (between its inner and outer edge), or -1.
 	[[nodiscard]] int ringAt(visage::Point p) const;
+	/// THE RIGHT EAR's PETALS, a second outline in `rightEarColour`: drawn only for a ring that is on with Spread above 0, each
+	/// petal at its own angle less 2 pi x Spread / Petals (the right ear meets a petal Spread x a petal sooner in the turn).
+	[[nodiscard]] bool rightEarDrawn(int ring) const;
+	[[nodiscard]] float rightEarAngle(int ring, int petal) const;
 	/// WHAT A PRESS ON A RING (not on its width handle) does: the card shows that rotor's tab.
 	void setOnRingPressed(std::function<void(int)> pressed) { onRingPressed_ = std::move(pressed); }
 	/// A SPEED (in Top's) ON THE GAUGE's SCALE, 0..1 of its sweep; 0 for the left end and below.
@@ -194,6 +199,14 @@ public:
 	[[nodiscard]] double rungSpeed(int r) const;
 	[[nodiscard]] bool laddered() const { return model_.live && model_.rung >= 0; }
 	[[nodiscard]] static uint32_t ringColour(int ring);
+	/// **THE RIGHT EAR's COLOUR, ONE SOURCE** for the card and the window: the rotor's own colour turned kRightEarHueShift
+	/// degrees round the hue wheel (saturation and value kept), near enough to read as its rotor, far enough to tell apart.
+	static constexpr float kRightEarHueShift = 18.0f;
+	[[nodiscard]] static uint32_t rightEarColour(int ring);
+	/// WHAT `draw` PAINTS THE RIGHT EAR's PETALS WITH: its colour at the left's brightness (lit while it acts, as the left).
+	[[nodiscard]] uint32_t rightEarInk(int ring) const;
+	/// WHAT `draw` PAINTS THE LEFT's WITH.
+	[[nodiscard]] uint32_t petalInk(int ring) const;
 
 private:
 	[[nodiscard]] float fieldOf(fx::pinwheel::Param p) const;

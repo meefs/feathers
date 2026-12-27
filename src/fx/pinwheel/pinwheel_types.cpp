@@ -66,6 +66,7 @@ RotorSettings rotorDefaults(int rotor) {
 	for (size_t z = 0; z < kSymFields.size(); ++z) {
 		s.sym[z] = d(kSymFields[z]);
 	}
+	s.spread = d(RField::Spread);
 	return s;
 }
 
@@ -130,6 +131,7 @@ Row rowOf(const State& state) {
 		for (size_t z = 0; z < kSymFields.size(); ++z) {
 			f(kSymFields[z], r.sym[z]);
 		}
+		f(RField::Spread, r.spread);
 	}
 	for (int e = 0; e < kEffects; ++e) {
 		const EffectParams& p = kEffectParams[static_cast<size_t>(e)];
@@ -204,6 +206,7 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 		for (size_t z = 0; z < kSymFields.size(); ++z) {
 			r.sym[z] = f(kSymFields[z]);
 		}
+		r.spread = std::clamp(f(RField::Spread), 0.0f, 1.0f);
 	}
 	for (int e = 0; e < kEffects; ++e) {
 		const EffectParams& p = kEffectParams[static_cast<size_t>(e)];

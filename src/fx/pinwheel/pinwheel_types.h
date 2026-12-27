@@ -60,7 +60,7 @@ inline constexpr int kEffects = 5;
 
 /// A ROTOR's CONTROLS. Rotor 1 (the master) has no Clutch or Ratio of its own (`rotorParam` answers kNoParam for them).
 enum class RField : int { On, Clutch, Ratio, Mass, Drag, Top, Track, Drive, Governor, Steps, Petals, Width, Edge,
-	                      SymZone, SymWidth, SymEdge, SymPhase, SymAsym, SymTwist, kCount };
+	                      SymZone, SymWidth, SymEdge, SymPhase, SymAsym, SymTwist, Spread, kCount };
 /// AN EFFECT's CONTROLS: its Depth, up to two settings, and a route chip a rotor.
 enum class Effect : int { Repeat, Crush, Filter, Gate, Pan, kCount };
 inline constexpr const char* kEffectNames[] = { "Repeat", "Crush", "Filter", "Gate", "Pan" };
@@ -86,12 +86,12 @@ enum class Param : int {
 	CrownDepth, ///< 0..1: how deep its ring-modulation cuts
 	// ROTOR 1, the master: its On, then from Mass on (no Rotor, no Ratio).
 	R1On, R1Mass, R1Drag, R1Top, R1Track, R1Drive, R1Governor, R1Steps, R1Petals, R1Width, R1Edge,
-	R1SymZone, R1SymWidth, R1SymEdge, R1SymPhase, R1SymAsym, R1SymTwist,
+	R1SymZone, R1SymWidth, R1SymEdge, R1SymPhase, R1SymAsym, R1SymTwist, R1Spread,
 	// ROTORS 2 AND 3: clutched to rotor 1 at a Ratio, from rigid (1) to free on their own Mass, Drag, Top and governor (0).
 	R2On, R2Clutch, R2Ratio, R2Mass, R2Drag, R2Top, R2Track, R2Drive, R2Governor, R2Steps, R2Petals, R2Width, R2Edge,
-	R2SymZone, R2SymWidth, R2SymEdge, R2SymPhase, R2SymAsym, R2SymTwist,
+	R2SymZone, R2SymWidth, R2SymEdge, R2SymPhase, R2SymAsym, R2SymTwist, R2Spread,
 	R3On, R3Clutch, R3Ratio, R3Mass, R3Drag, R3Top, R3Track, R3Drive, R3Governor, R3Steps, R3Petals, R3Width, R3Edge,
-	R3SymZone, R3SymWidth, R3SymEdge, R3SymPhase, R3SymAsym, R3SymTwist,
+	R3SymZone, R3SymWidth, R3SymEdge, R3SymPhase, R3SymAsym, R3SymTwist, R3Spread,
 	// THE EFFECTS, in their order in the chain: Repeat, Crush, Filter, Gate, Pan.
 	RepeatDepth, RepeatSlice, RepeatDecay, RepeatPitch, RepeatReverse, RepeatStutter, RepeatR1, RepeatR2, RepeatR3,
 	CrushDepth, CrushBalance, CrushJitter, CrushTone, CrushFold, CrushMix, CrushR1, CrushR2, CrushR3,
@@ -937,7 +937,12 @@ inline constexpr device::Traits kTraits {
 	 .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,                                                \
 	 .tooltip = "Twist: width, outline, place and lean together, at golden rates, so it never comes back; 0 alike",  \
 	 .zones = 0, .modSpan = 1.0, .gateControl = rotorControl(N - 1, RField::SymZone),                               \
-	 .gateMask = (1u << static_cast<unsigned>(SymZone::Twist)), .shortName = "Twist"}
+	 .gateMask = (1u << static_cast<unsigned>(SymZone::Twist)), .shortName = "Twist"},                              \
+	{.key = "pinwheel_r" #N "_spread", .name = "Pinwheel " #N " Spread",                                             \
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},             \
+	 .modulatable = true, .offsetsMayLeaveRange = false,                                                             \
+	 .tooltip = "The petals across the ears: the right ear's a share of a petal later — 0 both alike, 50% between the " \
+	            "left's (the chops alternate), 100% a whole petal on", .shortName = "Spread"}
 
 #define PINWHEEL_ON(N, defOn)                                                                                        \
 	{.key = "pinwheel_r" #N "_on", .name = "Pinwheel " #N " On",                                                     \
@@ -1259,6 +1264,7 @@ struct RotorSettings {
 	float edge = 0.12f;
 	int symZone = 0;
 	std::array<float, static_cast<size_t>(SymZone::kCount)> sym {}; ///< each zone's own coordinate
+	float spread = 0.0f; ///< the right ear's petals this share of a petal on (0 .. 1)
 
 	friend bool operator==(const RotorSettings&, const RotorSettings&) = default;
 };
@@ -1345,9 +1351,14 @@ inline constexpr std::array<uint32_t, kRotors> kRotorHues { 0xffE8483Fu, 0xffF29
 /// THE CROWN's COLOUR, the mock's --spin-crown (violet; `tokens::kSpinCrown`).
 inline constexpr uint32_t kCrownHue = 0xffA070FFu;
 inline constexpr device::SourceDesc kOutputs[] = {
-	{ .key = "pinwheel_rotor1", .name = "Pinwheel 1", .bipolar = false, .perVoice = false, .shortName = "1", .hue = kRotorHues[0] },
-	{ .key = "pinwheel_rotor2", .name = "Pinwheel 2", .bipolar = false, .perVoice = false, .shortName = "2", .hue = kRotorHues[1] },
-	{ .key = "pinwheel_rotor3", .name = "Pinwheel 3", .bipolar = false, .perVoice = false, .shortName = "3", .hue = kRotorHues[2] },
+	// EACH ROTOR's WINDOW IS AN EAR PAIR WHILE ITS SPREAD IS NOT 0 (the right ear's petals Spread x a petal on); mono, and free,
+	// at 0.
+	{ .key = "pinwheel_rotor1", .name = "Pinwheel 1", .bipolar = false, .perVoice = false,
+	  .pairWhile = rotorControl(0, RField::Spread), .shortName = "1", .hue = kRotorHues[0] },
+	{ .key = "pinwheel_rotor2", .name = "Pinwheel 2", .bipolar = false, .perVoice = false,
+	  .pairWhile = rotorControl(1, RField::Spread), .shortName = "2", .hue = kRotorHues[1] },
+	{ .key = "pinwheel_rotor3", .name = "Pinwheel 3", .bipolar = false, .perVoice = false,
+	  .pairWhile = rotorControl(2, RField::Spread), .shortName = "3", .hue = kRotorHues[2] },
 	{ .key = "pinwheel_crown", .name = "Pinwheel Crown", .bipolar = false, .perVoice = false, .shortName = "Crown", .hue = kCrownHue },
 	{ .key = "pinwheel_spin", .name = "Pinwheel Spin", .bipolar = true, .perVoice = false, .shortName = "Spin" },
 	{ .key = "pinwheel_speed", .name = "Pinwheel Speed", .bipolar = false, .perVoice = false, .shortName = "Speed" },
