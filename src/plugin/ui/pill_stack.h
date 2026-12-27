@@ -39,8 +39,10 @@ namespace feathers::ui {
 /// line names the group rather than picking a pill nobody asked about. One line for three controls is only
 /// honest while it says whose number it is.
 ///
-/// It is not a `ControlFace`: it writes no control. The pills are, and a walk of the tree finds them under it.
-class PillStack : public visage::Frame {
+/// It writes no control: the pills do, and a walk of the tree finds them under it, so it offers none of its own
+/// (`offeredControls`). Its own surface still answers a hover (`tooltipAt`): the gaps between the pills and the
+/// readout under them are part of the cell a hand rests on, and a cell that says nothing there reads as broken.
+class PillStack : public visage::Frame, public TooltipSource {
 public:
 	static constexpr size_t kCount = 3;
 	static constexpr float kPillGap = 2.0f;
@@ -91,6 +93,12 @@ public:
 
 	void draw(visage::Canvas& canvas) override;
 	void resized() override;
+
+	/// **THE STACK'S OWN SURFACE SPEAKS FOR THE PILL IT IS BESIDE**: a point in a pill's band (the pill and the gap
+	/// under it) answers with that pill's amount; the readout with the pill it is reading, or nothing while it
+	/// prints the title; the empty third slot of the two-pill form with nothing.
+	[[nodiscard]] const char* tooltipAt(visage::Point local) const override;
+	void offeredControls(std::vector<Offered>&) const override {}
 
 private:
 	void add(size_t i, Spec spec);

@@ -23,6 +23,10 @@
 
 #include "dahdsr/dahdsr_common.h"
 
+#include "fx/pinwheel/pinwheel_types.h"
+
+#include <map>
+
 TEST_CASE("Twin Field's output arms are a 2x4 grid: Mod 1-4 on top, Mod 5-8 below, equal cells, at every card width") {
 	// Two rows of four mod outputs on the card — `Traits::outputGridColumns`. RESTATED: cell width is the
 	// usable width less three gaps over four; output k sits at column k % 4 of row k / 4, from the strip's left pad.
@@ -52,17 +56,67 @@ TEST_CASE("Twin Field's output arms are a 2x4 grid: Mod 1-4 on top, Mod 5-8 belo
 	for (size_t k = 0; k < 8; ++k) {
 		CHECK((short1[k].width() > 0.0f) == (k < 4));
 	}
-	// AND A FLOW DEVICE IS UNTOUCHED: the only other devices that declare a grid are the two Macros devices (their chips mirror their knob
-	// grid, four to a row), so every other device keeps the house flow.
+	// AND A FLOW DEVICE IS UNTOUCHED. THE DEVICES THAT DECLARE A GRID, EACH WITH ITS COLUMNS AND ITS REASON: this one; the two
+	// Macros devices (their chips mirror their knob grid, four to a row); and Pinwheel (six short-named outputs in one row,
+	// its own case below). Every other device keeps the house flow, so a grid declared by
+	// accident, or a column count changed without this table, fails here by tag.
+	const std::map<std::string, int> grids {
+		{ std::string(d.traits.tag), 4 },
+		{ "MACROS", 4 },
+		{ "MACROS8", 4 },
+		{ "pinwheel", 6 },
+	};
+	size_t named = 0;
 	for (const feathers::device::Descriptor& other : feathers::kDevices) {
 		const std::string tag(other.traits.tag);
-		if (tag == std::string(d.traits.tag)) {
-			continue;
-		}
-		const bool macros = tag == "MACROS" || tag == "MACROS8";
 		CAPTURE(tag);
-		CHECK(other.traits.outputGridColumns == (macros ? 4 : 0));
+		const auto grid = grids.find(tag);
+		named += grid != grids.end() ? 1 : 0;
+		CHECK(static_cast<int>(other.traits.outputGridColumns) == (grid != grids.end() ? grid->second : 0));
 	}
+	CHECK(named == grids.size()); // every entry still names a device
+}
+TEST_CASE("a grid whose cells cannot hold an arm breaks into more rows: Pinwheel's six are one row at a card's width, rows of three on a narrow one") {
+	// THE GRID ROAD HID EVERY CHIP ONCE A CELL WAS NARROWER THAN THE ARROW: six to a row on a 170-wide card is 17 px a
+	// cell against the arrow's 19, so no output of the device had an arm. RESTATED: the columns are the declared six
+	// while (usable - 5 gaps) / 6 holds the arrow, else half as many, rounded up, until a cell does.
+	namespace pw = feathers::fx::pinwheel;
+	const feathers::device::Descriptor& d = pw::kDescriptor;
+	REQUIRE(d.traits.outputGridColumns == 6);
+	REQUIRE(d.outputCount() == 6);
+	const float arrow = ui::SourceArm::widthFor("");
+	const auto cellAt = [](float width, float columns) {
+		return (width - 2.0f * ui::kCardOutputChipPadX - (columns - 1.0f) * ui::kCardOutputChipGap) / columns;
+	};
+	size_t broken = 0;
+	size_t whole = 0;
+	for (const float width : { 150.0f, 170.0f, 181.0f, 183.0f, 236.0f, 340.0f }) {
+		CAPTURE(width);
+		const bool sixFit = cellAt(width, 6.0f) >= arrow;
+		const size_t columns = sixFit ? 6 : 3;
+		REQUIRE(cellAt(width, static_cast<float>(columns)) >= arrow); // three hold it at every width asked here
+		(sixFit ? whole : broken) += 1;
+		const size_t rows = sixFit ? 1 : 2;
+		CHECK(ui::outputChipRowsFor(d, width) == rows);
+		const visage::Bounds strip { 5.0f, 100.0f, width, static_cast<float>(rows) * ui::kCardOutputStripHeight };
+		const std::vector<visage::Bounds> cells = ui::outputChipBoundsFor(d, strip);
+		REQUIRE(cells.size() == 6);
+		const float cell = cellAt(width, static_cast<float>(columns));
+		for (size_t k = 0; k < 6; ++k) {
+			CAPTURE(k);
+			const float x = strip.x() + ui::kCardOutputChipPadX + static_cast<float>(k % columns) * (cell + ui::kCardOutputChipGap);
+			const float rowTop = strip.y() + static_cast<float>(k / columns) * ui::kCardOutputStripHeight;
+			CHECK(cells[k].width() >= arrow); // EVERY OUTPUT HAS AN ARM, at every width
+			CHECK(std::abs(cells[k].x() - x) <= 0.01f);
+			CHECK(std::abs(cells[k].width() - cell) <= 0.01f);
+			CHECK(cells[k].y() >= rowTop);
+			CHECK(cells[k].bottom() <= rowTop + ui::kCardOutputStripHeight);
+			CHECK(cells[k].right() <= strip.right() + 0.01f);
+		}
+	}
+	// BOTH SIDES OF THE BREAK WERE ASKED, so neither branch above passed for want of a width.
+	CHECK(broken >= 3);
+	CHECK(whole >= 2);
 }
 TEST_CASE("a card too short for its whole foot can still scroll to the end of its body") {
 	// **`maxBodyScroll` SUBTRACTED THE RAW FOOT WHERE THE PICTURE USES THE CLAMPED ONE.** It spent

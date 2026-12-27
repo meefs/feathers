@@ -881,7 +881,8 @@ inline constexpr device::Traits kTraits {
 	// NO PRE OR POST SITE: its Post-FX lane IS its post (SKLITTER's and Resonate's rule for a container whose lane runs on
 	// its own sound), so a second POST site beside it would be the same place twice.
 	.siteLanes = device::Traits::SiteLanes::None,
-	// THE FIVE OUTPUTS IN ONE ROW of equal cells, each printing its short name (1, 2, 3, Spin, Speed).
+	// THE SIX OUTPUTS IN ONE ROW of equal cells, each printing its short name (1, 2, 3, Crown, Spin, Speed). Where the
+	// card is too narrow for a cell to hold its arrow, the grid breaks into rows of three (`layoutOutputGrid`).
 	.outputGridColumns = 6,
 };
 
