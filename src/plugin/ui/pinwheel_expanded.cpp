@@ -153,6 +153,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	crownRatio_->add(*crownNum_);
 	crownRatio_->add(*crownDen_);
 	crownDepth_ = knob(pw::Param::CrownDepth, "Depth");
+	crownGlide_ = std::make_unique<FaderPill>(control(pw::Param::CrownGlide), "Glide");
 	trig_ = std::make_unique<TrigPad>(control(pw::Param::Trig),
 	                                  [&host, id](uint32_t& fires) { return pinwheelGustFires(host, id, fires); });
 	hits_ = chip(pw::Param::FeedHits, "Hits");
@@ -285,7 +286,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	(void)lane_->setCollapsed(true);
 	for (visage::Frame* fr : std::initializer_list<visage::Frame*> {
 	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), brakeTime_.get(),
-	         crownOn_.get(), crownRatio_.get(), crownDepth_.get(), trig_.get(),
+	         crownOn_.get(), crownRatio_.get(), crownGlide_.get(), crownDepth_.get(), trig_.get(),
 	         hits_.get(), notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), retrig_.get(), retrigMode_.get(), phase_.get(),
 	         around_.get(),
 	         seed_.get(), rate_.get(), hpWet_.get(), subThru_.get(), mix_.get() }) {
@@ -505,9 +506,10 @@ void PinwheelExpanded::layOut() {
 		depthFader_->setBounds(x, y0, kFaderWidth, kFlower);
 		x += kFaderWidth + kFaderGap;
 		// THE BRAKE, BY THE DEPTH FADER, its Stop (Brake Time) under it; then THE CROWN in violet: caption, On, Ratio, Depth.
-		// THE CROWN's ROWS: caption, what it hears (a note and a confidence bar), On, Ratio, Depth.
+		// THE CROWN's ROWS: caption, what it hears (a note and a confidence bar), On, Ratio, Glide, Depth.
 		const float heard = kLabelHeight + 4.0f;
-		const float crown = kLabelHeight + heard + SwitchChip::kHeight + ValueBox::kHeight + kCellHeight + 4.0f * kStackGap + 6.0f;
+		const float crown = kLabelHeight + heard + SwitchChip::kHeight + ValueBox::kHeight + kPillHeight + kCellHeight
+		                    + 5.0f * kStackGap + 6.0f;
 		const float column = 2.0f * kCellHeight + kStackGap + kRowGap + crown;
 		float cy = y0 + 0.5f * (kFlower - column);
 		brake_->setBounds(x, cy, kBrakeWidth, kCellHeight);
@@ -522,6 +524,8 @@ void PinwheelExpanded::layOut() {
 		cy += SwitchChip::kHeight + kStackGap;
 		crownRatio_->setBounds(x + 2.0f, cy, kBrakeWidth - 4.0f, ValueBox::kHeight);
 		cy += ValueBox::kHeight + kStackGap;
+		crownGlide_->setBounds(x + 2.0f, cy, kBrakeWidth - 4.0f, kPillHeight);
+		cy += kPillHeight + kStackGap;
 		crownDepth_->setBounds(x + 0.5f * (kBrakeWidth - kCell), cy, kCell, kCellHeight);
 	}
 
@@ -674,6 +678,9 @@ void PinwheelExpanded::refreshGreys() {
 	}
 	crownNum_->setEnabled(crown || tracksPitch);
 	crownDen_->setEnabled(crown || tracksPitch);
+	// THE GLIDE, by the ratio's rule: the pitch it glides is read by the crown and by a rotor tracking Pitch.
+	crownGlide_->setActive(crown || tracksPitch);
+	crownGlide_->setReadout(control(pw::Param::CrownGlide).text());
 	// RETRIG's MODE: what a retrigger resets, so it waits on Retrig (a chip beside it on this face wakes it).
 	retrigMode_->setEnabled(host_.fieldAt(device_, static_cast<size_t>(pw::Param::Retrig)) >= 0.5f);
 	crownDepth_->setActive(crown);
@@ -846,6 +853,7 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 	case pw::Param::CrownNum: return crownNum_.get();
 	case pw::Param::CrownDen: return crownDen_.get();
 	case pw::Param::CrownDepth: return crownDepth_.get();
+	case pw::Param::CrownGlide: return crownGlide_.get();
 	case pw::Param::Doppler: return &around_->pill(0);
 	case pw::Param::Air: return &around_->pill(1);
 	case pw::Param::HpWet: return hpWet_.get();

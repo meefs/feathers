@@ -428,6 +428,8 @@ void Pinwheel::reset() noexcept {
 	crownTheta_ = 0.0;
 	crownHz_ = 0.0;
 	crownFade_ = 1.0;
+	glideLog2_ = 0.0;
+	glideHeld_ = false;
 	lastCrown_ = 0.0;
 	pendingRetrig_ = false;
 	fadeLeft_ = 0;
@@ -551,13 +553,47 @@ void Pinwheel::kick() noexcept {
 	pendingGust_ += gust * kGustKick * spread;
 }
 
+double Pinwheel::heardHz() const noexcept {
+	if (crownGlideOff(static_cast<double>(target_.crownGlide))) {
+		return ear_.hz();
+	}
+	return glideHeld_ ? std::exp2(glideLog2_) : 0.0;
+}
+
+void Pinwheel::stepGlide() noexcept {
+	// ONE SAMPLE OF THE GLIDE: toward the ear's pitch in log2 Hz; held while nothing is heard; the first pitch lands at
+	// once (there is nothing to slide from). Off, it costs nothing and the ear is read directly (`heardHz`); turned on, it
+	// starts at the pitch heard then.
+	const double glide = static_cast<double>(target_.crownGlide);
+	if (crownGlideOff(glide)) {
+		glideHeld_ = false;
+		return;
+	}
+	const double hz = ear_.hz();
+	if (!(hz > 0.0)) {
+		return;
+	}
+	const double to = std::log2(hz);
+	if (!glideHeld_) {
+		glideLog2_ = to;
+		glideHeld_ = true;
+		return;
+	}
+	if (!(target_.crownGlide == glideFor_)) {
+		glideFor_ = target_.crownGlide;
+		glideStep_ = crownGlideStepOf(glide, sampleRate_);
+	}
+	glideLog2_ += (to - glideLog2_) * glideStep_;
+}
+
 Pinwheel::RotorLaw Pinwheel::lawOf(int k) const noexcept {
 	const RotorSettings& r = target_.rotors[static_cast<size_t>(k)];
 	double top = topHzOf(r.topRate, secondsPerBeat(), r.track == static_cast<int>(Track::Note), key_);
 	// TRACKING THE SOUND's PITCH: Top x the pitch last heard clearly over middle C (held while none is clear), at the
 	// Crown's Ratio (as the crown turns at the heard pitch x Ratio), whether or not the Crown is on.
-	if (r.track == static_cast<int>(Track::Pitch) && ear_.hz() > 0.0) {
-		top = std::min(top * ear_.hz() * crownRatioOf(target_.crownNum, target_.crownDen) / kTrackRefHz, 4000.0);
+	const double heard = heardHz();
+	if (r.track == static_cast<int>(Track::Pitch) && heard > 0.0) {
+		top = std::min(top * heard * crownRatioOf(target_.crownNum, target_.crownDen) / kTrackRefHz, 4000.0);
 	}
 	return { massOf(r.mass), dragOf(r.drag), top };
 }
@@ -795,10 +831,12 @@ void Pinwheel::advance(int n) noexcept {
 		}
 		a.turn = static_cast<float>(spinTurn);
 		// THE CROWN: an audio-rate spinner at the heard pitch x Ratio, its window as deep as the pitch is clear.
-		if (target_.crownOn && ear_.hz() > 0.0) {
+		stepGlide();
+		const double heard = heardHz();
+		if (target_.crownOn && heard > 0.0) {
 			// AT THE HEARD PITCH x NUM / DEN; near Nyquist the ring fades to the dry sound (smoothed, so no step), the turn
 			// itself held under kCrownFadeTo x the rate where it is no longer heard.
-			const double hz = ear_.hz() * crownRatioOf(target_.crownNum, target_.crownDen);
+			const double hz = heard * crownRatioOf(target_.crownNum, target_.crownDen);
 			const double fadeTo = crownNyquistFadeOf(hz, sampleRate_);
 			crownFade_ += (fadeTo - crownFade_) * crownFadeStep_;
 			if (std::fabs(fadeTo - crownFade_) < kCrownFadeLand) {

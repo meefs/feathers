@@ -159,6 +159,9 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     3 : 2 a fifth up, 1 : 2 an octave down. Both modulatable, in whole steps. It replaced a seven-entry Ratio menu
     (1/4 to 4) on 2026-12-26; that key is retired, and an old patch loads with the crown at 1 : 1 (a retired key
     carries into one successor only, and nothing had shipped).
+  - Glide, a pill: how the heard pitch moves to a new note, from off (the bottom, which reads "off": at once, as
+    before) to 4 s. The crown and every rotor tracking Pitch read the glided pitch, so they slide between notes; the
+    note readout above shows the pitch the ear hears. Lit by the ratio's rule.
   - Depth: how deep it rings the sound, a note-locked shimmer, 70% to start. From 0 (none) through a full tremolo at
     the pitch at 50% to a true ring modulation at 100%, where the note itself is gone and only its sidebands are left.
     The ratio greys while it is off and no rotor that is on tracks Pitch; Depth greys while it is off.
@@ -303,6 +306,11 @@ armable and routable).
   d' = 0.45 (none; white noise's deepest dip is about 0.5) to d' = 0.1 (full), from that dip (and 0 while the sound is
   under -80 dBFS RMS). A Hold keeps the confidence a clear pitch reached for 300 ms after it falls, then lets it follow,
   smoothed over 30 ms. All of it is in fixed arrays.
+- **The Glide** is a one-pole on log2 of the ear's pitch (the house's glide, as Pond's Size), its time constant the
+  Glide's value: each sample log2 f += (log2 heard - log2 f) x (1 - exp(-1 / (T x rate))). The first pitch heard lands
+  at once; nothing changes while nothing is heard; off, the ear's pitch is read directly, bit for bit, and nothing is
+  kept, so turning it on starts at the pitch heard then. The crown steps it each sample; a rotor's law reads it as
+  each block of the rotors' ring begins, as it reads the ear.
 - **The crown** turns at min(pitch x n / d, 0.45 x the rate), ahead in the rotors' ring. Near Nyquist it fades to the
   dry sound instead of aliasing: the ring's e and the Crown output are scaled by a fade that is 1 below 0.40 x the rate
   and 0 at 0.45 x it and above (a smoothstep between, on pitch x n / d), followed by a 5 ms one-pole so a pitch that

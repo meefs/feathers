@@ -10366,7 +10366,7 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 		}
 		const bool unit = text.find('%') != std::string::npos || text.find("Hz") != std::string::npos
 		                  || text.find("dB") != std::string::npos || text.find("oct") != std::string::npos
-		                  || text.back() == 's' || text == "Off" || text == "Open" || text.find('/') != std::string::npos
+		                  || text.back() == 's' || text == "Off" || text == "off" /* LogSeconds' own bottom */ || text == "Open" || text.find('/') != std::string::npos
 		                  || text.find(" st") != std::string::npos || text.find("\u00b0") != std::string::npos;
 		CHECK(unit);
 	}
@@ -11845,4 +11845,49 @@ TEST_CASE("Pinwheel's window: the Crown's ratio is one \"n : d\" cell of two com
 		CHECK(c.text() == "1");
 		CHECK(c.textAt(3.0) == "3");
 	}
+}
+
+TEST_CASE("Pinwheel's window: the Crown's Glide is a pill in the Crown block, reading off at the bottom, lit by the ratio's rule") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	auto* glide = dynamic_cast<ui::FaderPill*>(window->widgetForTest(pw::Param::CrownGlide));
+	REQUIRE(glide != nullptr);
+	CHECK(&glide->amountForTest().desc() == &pw::kParamDescs[static_cast<size_t>(pw::Param::CrownGlide)]);
+	const visage::Bounds block = window->crownForTest();
+	CHECK(glide->x() >= block.x());
+	CHECK(glide->x() + glide->width() <= block.x() + block.width() + 0.01f);
+	CHECK(glide->y() >= block.y());
+	CHECK(glide->y() + glide->height() <= block.y() + block.height() + 0.01f);
+	const visage::Frame* depth = window->widgetForTest(pw::Param::CrownDepth);
+	CHECK(glide->y() + glide->height() <= depth->y()); // over Depth, under the ratio
+	CHECK(window->minimumSize().x == 806.0f);
+	CHECK(window->minimumSize().y <= 600.0f);
+	// "off" AT THE BOTTOM, the house's LogSeconds convention; seconds above it.
+	const device::ParamDesc& d = pw::kParamDescs[static_cast<size_t>(pw::Param::CrownGlide)];
+	CHECK(d.unit == fx::ParamUnit::LogSeconds);
+	CHECK(d.def == d.min);
+	CHECK(d.max == 2.0); // 4 s
+	CHECK(d.modulatable);
+	ui::DeviceControl c(f.bridge, id, pw::kDescriptor, static_cast<size_t>(pw::Param::CrownGlide), nullptr, nullptr);
+	CHECK(c.text() == "off");
+	CHECK(c.textAt(std::log2(0.1)) == device::printSeconds(0.1));
+	CHECK(c.textAt(2.0) == device::printSeconds(4.0));
+	CHECK(c.textAt(2.0) != "off");
+	// LIT WHILE THE CROWN IS ON OR A ROTOR THAT IS ON TRACKS PITCH.
+	(void)window->updateContent();
+	CHECK_FALSE(glide->active());
+	pinwheelSet(f, id, pw::Param::CrownOn, 1.0f);
+	(void)window->updateContent();
+	CHECK(glide->active());
+	pinwheelSet(f, id, pw::Param::CrownOn, 0.0f);
+	pinwheelSet(f, id, 0, pw::RField::Track, static_cast<float>(pw::Track::Pitch));
+	(void)window->updateContent();
+	CHECK(glide->active());
+	pinwheelSet(f, id, 0, pw::RField::On, 0.0f);
+	(void)window->updateContent();
+	CHECK_FALSE(glide->active());
 }

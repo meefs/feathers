@@ -85,6 +85,7 @@ enum class Param : int {
 	CrownOn,    ///< Off/On: the crown ring, an audio-rate spinner at the sound's own pitch
 	CrownNum,   ///< 1..kCrownRatioMax: its turns per cycle of the pitch are Num / Den
 	CrownDen,   ///< 1..kCrownRatioMax
+	CrownGlide, ///< log2 s, off at the bottom: how long the heard pitch takes to slide to a new one
 	CrownDepth, ///< 0..1: how deep its ring-modulation cuts
 	// ROTOR 1, the master: its On, then from Mass on (no Rotor, no Ratio).
 	R1On, R1Mass, R1Drag, R1Top, R1Track, R1Drive, R1Governor, R1Steps, R1Petals, R1Width, R1Edge,
@@ -184,6 +185,19 @@ inline constexpr double kCrownFadeFrom = 0.40;
 inline constexpr double kCrownFadeTo = 0.45;
 inline constexpr double kCrownFadeSeconds = 0.005;
 inline constexpr double kCrownFadeLand = 1.0e-7; ///< within this of where it is going, it is there
+/// THE CROWN's GLIDE: a one-pole on log2 of the pitch the ear reports (Pond's Size glide, the house's), its time
+/// constant from off (the bottom, LogSeconds' own "off": today's instant jump) to 4 s. The crown and every rotor
+/// tracking Pitch read the glided pitch; the window's note readout reads the ear itself.
+inline constexpr double kCrownGlideLog2Min = -10.0; // off (about 1 ms, read "off")
+inline constexpr double kCrownGlideLog2Max = 2.0;   // 4 s
+[[nodiscard]] inline bool crownGlideOff(double log2Seconds) noexcept {
+	return log2Seconds <= kCrownGlideLog2Min + 1.0e-4;
+}
+/// ITS ONE-POLE's STEP A SAMPLE at `log2Seconds`: 1 - exp(-1 / (T fs)).
+[[nodiscard]] inline double crownGlideStepOf(double log2Seconds, double sampleRate) noexcept {
+	const double t = std::exp2(std::clamp(log2Seconds, kCrownGlideLog2Min, kCrownGlideLog2Max));
+	return 1.0 - std::exp(-1.0 / (t * sampleRate));
+}
 [[nodiscard]] inline double crownNyquistFadeOf(double hz, double sampleRate) noexcept {
 	const double x = std::clamp((kCrownFadeTo * sampleRate - hz) / ((kCrownFadeTo - kCrownFadeFrom) * sampleRate), 0.0, 1.0);
 	return x * x * (3.0 - 2.0 * x);
@@ -1104,6 +1118,11 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .modulatable = true, .offsetsMayLeaveRange = false,
 	 .tooltip = "The pitch's cycles for each Numerator turns of the crown: 1 over 2 an octave down, 2 over 3 a fifth down",
 	 .shortName = "Den"},
+	{.key = "pinwheel_crown_glide", .name = "Pinwheel Crown Glide",
+	 .min = kCrownGlideLog2Min, .max = kCrownGlideLog2Max, .def = kCrownGlideLog2Min, .stepped = false,
+	 .unit = fx::ParamUnit::LogSeconds, .names = {}, .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "How the heard pitch moves to a new note: off, at once; up, a slide that long, so the crown and a rotor "
+	            "tracking Pitch glide between notes", .shortName = "Glide"},
 	{.key = "pinwheel_crown_depth", .name = "Pinwheel Crown Depth",
 	 .min = 0.0, .max = 1.0, .def = kCrownDepthDefault, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
@@ -1343,6 +1362,7 @@ struct Settings {
 	int crownNum = 1; ///< the crown's ratio is crownNum / crownDen (`crownRatioOf`)
 	int crownDen = 1;
 	float crownDepth = static_cast<float>(kCrownDepthDefault);
+	float crownGlide = static_cast<float>(kCrownGlideLog2Min); ///< off
 	std::array<RotorSettings, kRotors> rotors { rotorDefaults(0), rotorDefaults(1), rotorDefaults(2) };
 	std::array<EffectSettings, kEffects> effects { effectDefaults(Effect::Repeat), effectDefaults(Effect::Crush),
 		                                           effectDefaults(Effect::Filter), effectDefaults(Effect::Gate),

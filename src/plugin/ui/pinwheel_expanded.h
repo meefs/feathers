@@ -233,6 +233,7 @@ private:
 	std::unique_ptr<ValueBox> crownDen_;
 	std::unique_ptr<FmJoinedCell> crownRatio_;
 	std::unique_ptr<Knob> crownDepth_;
+	std::unique_ptr<FaderPill> crownGlide_; ///< how the heard pitch slides, "off" at the bottom (LogSeconds)
 	visage::Bounds crownBlock_ {};
 	std::string crownReadout_ = "\u2014";
 	float crownConfidence_ = 0.0f;

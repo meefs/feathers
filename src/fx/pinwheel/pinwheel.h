@@ -30,6 +30,7 @@
 #include "fx/pinwheel/pinwheel_types.h"
 
 #include <array>
+#include <limits>
 #include <cstdint>
 
 namespace feathers::fx::pinwheel {
@@ -251,6 +252,11 @@ public:
 	[[nodiscard]] const PitchFollower& earForTest() const noexcept { return ear_; }
 	[[nodiscard]] double crownHzForTest() const noexcept { return crownHz_; }
 	[[nodiscard]] double crownFadeForTest() const noexcept { return crownFade_; }
+	/// THE GLIDED PITCH, log2 Hz, as the crown and Track read it at the rotors' head; and whether one has been heard.
+	[[nodiscard]] double glideLog2ForTest() const noexcept { return glideLog2_; }
+	[[nodiscard]] bool glideHeldForTest() const noexcept { return glideHeld_; }
+	/// THE PITCH THE CROWN AND TRACK = PITCH READ: the ear's own with the Glide off (bit for bit), the glided one with it on.
+	[[nodiscard]] double heardHz() const noexcept;
 	[[nodiscard]] double lastCrownForTest() const noexcept { return lastCrown_; }
 	[[nodiscard]] double lastCrownAngleForTest() const noexcept { return lastCrownAngle_; }
 	[[nodiscard]] double lastCrownConfidenceForTest() const noexcept { return lastCrownConfidence_; }
@@ -345,6 +351,11 @@ private:
 	double crownHz_ = 0.0;
 	double crownFade_ = 1.0;     ///< the Nyquist fade, smoothed (held while nothing is heard)
 	double crownFadeStep_ = 1.0; ///< its one-pole's step a sample
+	double glideLog2_ = 0.0;     ///< the glided pitch, log2 Hz (held while nothing is heard)
+	bool glideHeld_ = false;     ///< a pitch has been heard: the glide starts there rather than sliding up from nothing
+	double glideStep_ = 1.0;     ///< the one-pole's step a sample, at glideFor_
+	float glideFor_ = std::numeric_limits<float>::quiet_NaN();
+	void stepGlide() noexcept;
 	double lastCrown_ = 0.0;
 	double lastCrownAngle_ = 0.0;
 	double lastCrownConfidence_ = 0.0;

@@ -20,6 +20,7 @@ param pinwheel pinwheel_phase unit=number min=0 max=1 stepped=0
 param pinwheel pinwheel_crown_on unit=choice choice=Off|On
 param pinwheel pinwheel_crown_num unit=number min=1 max=32 stepped=1
 param pinwheel pinwheel_crown_den unit=number min=1 max=32 stepped=1
+param pinwheel pinwheel_crown_glide unit=log_seconds min=-10 max=2 stepped=0
 param pinwheel pinwheel_crown_depth unit=percent min=0 max=1 stepped=0
 param pinwheel pinwheel_r1_on unit=choice choice=Off|On
 param pinwheel pinwheel_r1_mass unit=log_seconds min=-4 max=3 stepped=0

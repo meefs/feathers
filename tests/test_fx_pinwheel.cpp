@@ -2549,9 +2549,10 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		{ 4, "pinwheel_rate" }, { 5, "pinwheel_poisson" }, { 6, "pinwheel_trig" }, { 7, "pinwheel_wind" },
 		{ 8, "pinwheel_gust" }, { 9, "pinwheel_breeze" }, { 10, "pinwheel_depth" }, { 11, "pinwheel_brake" },
 		{ 12, "pinwheel_brake_time" }, { 13, "pinwheel_retrig" }, { 14, "pinwheel_retrig_mode" }, { 15, "pinwheel_phase" },
-		{ 16, "pinwheel_crown_on" }, { 17, "pinwheel_crown_num" }, { 18, "pinwheel_crown_den" }, { 19, "pinwheel_crown_depth" },
+		{ 16, "pinwheel_crown_on" }, { 17, "pinwheel_crown_num" }, { 18, "pinwheel_crown_den" },
+		{ 19, "pinwheel_crown_glide" }, { 20, "pinwheel_crown_depth" },
 	};
-	int at = 20;
+	int at = 21;
 	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "outline",
 		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_asym", "sym_twist", "spread" };
 	for (int k = 0; k < 3; ++k) {
@@ -3369,6 +3370,121 @@ TEST_CASE("Pinwheel's crown near Nyquist fades to the dry sound: the restated sm
 	CrownRun plain = crownOn(1, 1, 440.0, 0.5);
 	CHECK(plain.worstFadeStep == 0.0);
 	CHECK(plain.e->crownFadeForTest() == 1.0);
+}
+
+namespace {
+/// A TONE AT 220 Hz FOR `first` SECONDS, THEN AT 330 Hz FOR `then`: the Crown on or a rotor tracking Pitch, at `glide`
+/// (log2 s). `each` sees the engine before and after every tick, with the ear's pitch and the count advanced before it.
+struct GlideTick {
+	double before = 0.0;   // glideLog2 before the tick
+	bool heldBefore = false;
+	double earHz = 0.0;    // the ear's pitch while the tick advanced (it moves only in process)
+	uint64_t advanced = 0; // samples the tick advanced the rotors by
+};
+template <class Each>
+std::unique_ptr<Engine> glideRun(float glide, bool crown, bool track, double first, double then, Each&& each) {
+	pw::Settings s = base();
+	only(s, pw::Effect::Gate, 0.0f);
+	s.crownOn = crown;
+	s.crownGlide = glide;
+	if (track) {
+		rot(s, 0).track = static_cast<int>(pw::Track::Pitch);
+	}
+	auto e = made(s);
+	const int total = static_cast<int>((first + then) * kSampleRate);
+	const int jump = static_cast<int>(first * kSampleRate);
+	double phase = 0.0;
+	std::vector<float> l(kTick), r(kTick);
+	for (int n = 0; n < total; n += kTick) {
+		for (int i = 0; i < kTick; ++i) {
+			phase += (n + i < jump ? 220.0 : 330.0) / kSampleRate;
+			phase -= std::floor(phase);
+			l[static_cast<size_t>(i)] = static_cast<float>(0.5 * (2.0 * phase - 1.0));
+		}
+		r = l;
+		GlideTick t { e->glideLog2ForTest(), e->glideHeldForTest(), e->earForTest().hz(), e->advancedForTest() };
+		e->tick();
+		t.advanced = e->advancedForTest() - t.advanced;
+		each(*e, t);
+		e->processStereo(l.data(), r.data(), kTick);
+	}
+	return e;
+}
+} // namespace
+
+TEST_CASE("Pinwheel's Crown Glide off: the crown and Track read the ear's pitch itself, every jump at once, as before") {
+	int checked = 0;
+	auto e = glideRun(static_cast<float>(pw::kCrownGlideLog2Min), true, true, 0.6, 0.6, [&](Engine& g, const GlideTick&) {
+		CHECK(g.heardHz() == g.earForTest().hz()); // bit for bit
+		if (g.earForTest().hz() > 0.0) {
+			CHECK(g.crownHzForTest() == g.earForTest().hz());
+			++checked;
+		}
+	});
+	CHECK(checked > 100);
+	CHECK_FALSE(e->glideHeldForTest()); // off, it keeps nothing
+	CHECK(e->earForTest().hz() == doctest::Approx(330.0).epsilon(5e-3));
+	CHECK(e->crownHzForTest() == e->earForTest().hz()); // jumped
+}
+
+TEST_CASE("Pinwheel's Crown Glide at 100 ms: log2 of the pitch follows the restated one-pole toward the ear's, the crown at its 2 to the power") {
+	const float glide = static_cast<float>(std::log2(0.1));
+	const double step = 1.0 - std::exp(-1.0 / (0.1 * kSampleRate));
+	double worst = 0.0;
+	int checked = 0;
+	double lagAtJump = -1.0;
+	auto e = glideRun(glide, true, false, 0.6, 1.2, [&](Engine& g, const GlideTick& t) {
+		if (!t.heldBefore || !(t.earHz > 0.0)) {
+			return;
+		}
+		// THE TICK's SAMPLES, RESTATED: toward log2 of the ear's pitch (constant while the tick advances), by the step a
+		// sample, t.advanced times: target + (before - target) x (1 - step)^n.
+		const double to = std::log2(t.earHz);
+		const double want = to + (t.before - to) * std::pow(1.0 - step, static_cast<double>(t.advanced));
+		worst = std::max(worst, std::fabs(g.glideLog2ForTest() - want));
+		++checked;
+		CHECK(g.crownHzForTest() == std::exp2(g.glideLog2ForTest()));
+		if (lagAtJump < 0.0 && t.earHz > 320.0) {
+			lagAtJump = to - g.glideLog2ForTest(); // the ear is at the new note; the glide is not
+		}
+	});
+	CHECK(checked > 100);
+	CHECK(worst < 1e-9); // (the restatement's pow against the engine's sample-by-sample steps)
+	CHECK(lagAtJump > 0.1); // a jump is a slide: more than a tenth of an octave still to go when the ear has it
+	// ARRIVED, within a thousandth of an octave (the ear keeps refining its pitch, and the glide follows each refinement).
+	CHECK(std::fabs(e->glideLog2ForTest() - std::log2(e->earForTest().hz())) < 1e-3);
+}
+
+TEST_CASE("Pinwheel's Crown Glide moves Track at Pitch too: Top follows the glided pitch, the Crown off") {
+	const float glide = static_cast<float>(std::log2(0.1));
+	const double top = pw::topHzOf(pw::rotorDefaults(0).topRate, 0.5, false, -1);
+	double worst = 0.0;
+	int checked = 0;
+	bool moving = false;
+	auto e = glideRun(glide, false, true, 0.6, 0.4, [&](Engine& g, const GlideTick& t) {
+		if (!t.heldBefore) {
+			return;
+		}
+		// THE LAW IS SET AT THE TICK's START, from the glided pitch then.
+		const double want = std::min(top * std::exp2(t.before) / pw::kTrackRefHz, 4000.0);
+		worst = std::max(worst, std::fabs(g.rotorForTest(0).topHz - want) / want);
+		moving = moving || std::fabs(std::exp2(t.before) - t.earHz) > 5.0;
+		++checked;
+	});
+	CHECK(checked > 100);
+	CHECK(worst < 1e-12);
+	CHECK(moving); // a glide was under way while Top was checked, not only the settled pitch
+}
+
+TEST_CASE("Pinwheel's Crown Glide holds while nothing is heard: no pitch yet, nothing glided, the crown still") {
+	pw::Settings s = base();
+	s.crownOn = true;
+	s.crownGlide = static_cast<float>(std::log2(0.1));
+	auto e = made(s);
+	runSilent(*e, 0.5);
+	CHECK_FALSE(e->glideHeldForTest());
+	CHECK(e->heardHz() == 0.0);
+	CHECK(e->crownHzForTest() == 0.0);
 }
 
 TEST_CASE("Pinwheel's Track at Pitch follows the Crown's Ratio, the Crown off: Top x the pitch x Ratio over middle C") {

@@ -113,6 +113,7 @@ Row rowOf(const State& state) {
 	putP(Param::CrownNum, static_cast<float>(s.crownNum));
 	putP(Param::CrownDen, static_cast<float>(s.crownDen));
 	putP(Param::CrownDepth, s.crownDepth);
+	putP(Param::CrownGlide, s.crownGlide);
 	for (int k = 0; k < kRotors; ++k) {
 		const RotorSettings& r = s.rotors[static_cast<size_t>(k)];
 		const auto f = [&](RField field, float v) { put(rotorParamIndex(k, field), v); };
@@ -189,6 +190,7 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 	s.crownNum = std::clamp(static_cast<int>(std::lround(readP(Param::CrownNum))), 1, static_cast<int>(kCrownRatioMax));
 	s.crownDen = std::clamp(static_cast<int>(std::lround(readP(Param::CrownDen))), 1, static_cast<int>(kCrownRatioMax));
 	s.crownDepth = readP(Param::CrownDepth);
+	s.crownGlide = readP(Param::CrownGlide);
 	for (int k = 0; k < kRotors; ++k) {
 		RotorSettings& r = s.rotors[static_cast<size_t>(k)];
 		const auto f = [&](RField field) { return read(rotorParamIndex(k, field)); };
