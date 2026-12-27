@@ -54,7 +54,8 @@
 //   (◦)Wind (◦)Depth (◦)Governor·Steps (◦)Mix·Dub   the overall Depth; rotor 1's Governor, its Steps the name chip
 //   [1] [Petals] [Symmetry ▾ coord]                  rotor 1's On, Petals and Symmetry (the house mode cell)
 //   Edge ▭▭▭▭▭▭▭▭▭▭▭▭▭▭▭                              rotor 1's Edge
-//   [1] [2] [3] [Spin] [Speed]                        the outputs' foot, each rotor's in its colour
+//   [1]     [2]    [3]                               the outputs' foot, two rows of three, each rotor's in its colour
+//   [Crown] [Spin] [Speed]
 //
 // THE CARD IS NARROWER THAN IT IS TALL, so the square's side is the body's width less the column; the rows below take
 // the height it leaves. Rotor 1's controls are framed in its colour (`tokens::kSpin1`). Rotors 2 and 3 are the
