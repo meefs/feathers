@@ -588,6 +588,13 @@ void Pinwheel::stepRotor(RotorState& r, const RotorSettings& rs, const RotorLaw&
 	// clutched rotor the clutch's pull toward Ratio x rotor 1.
 	const double dt = 1.0 / sampleRate_;
 	const double g = std::clamp(static_cast<double>(rs.governor), 0.0, 1.0);
+	// TOP MOVED (Track following a note or a pitch, a tempo change): THE TURNING CARRIES ACROSS. The speed is held as a share
+	// of Top, so it is rescaled to keep its turns a second, and the rotor then approaches its new equilibrium over its own
+	// Mass and Drag. Before, the share stood still and the turns a second stepped with Top: a note under middle C, Track on
+	// Note, braked a coasting rotor in one sample.
+	if (r.topHz > 0.0 && law.topHz > 0.0 && law.topHz != r.topHz) {
+		r.s *= r.topHz / law.topHz;
+	}
 	r.topHz = law.topHz;
 	// DRIVE: motored as a full wind would blow it, whatever the wind does (Brake, below, still wins).
 	if (rs.drive) {
@@ -628,7 +635,8 @@ void Pinwheel::stepRotor(RotorState& r, const RotorSettings& rs, const RotorLaw&
 		const double want = (couple.turnHz + clutchPhaseWeightOf(c) * err / kClutchPhaseSeconds) / law.topHz;
 		step = (1.0 - c) * step + c * (want - r.s) / (kClutchTau * law.mass) * dt;
 	}
-	r.s = std::clamp(r.s + step, 0.0, kMaxSpeed);
+	// THE CEILING NEVER CUTS A SPEED THE ROTOR ALREADY HAS (a Top that fell under a fast rotor): its drag brings it down.
+	r.s = std::clamp(r.s + step, 0.0, std::max(kMaxSpeed, r.s));
 	r.turnHz = std::min(r.s * law.topHz, kMaxTurnHz);
 	r.theta += r.turnHz * dt;
 	r.theta -= kThetaCycle * std::floor(r.theta / kThetaCycle);

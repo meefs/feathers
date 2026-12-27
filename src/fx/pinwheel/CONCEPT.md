@@ -68,6 +68,9 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
       Ratio is lit while the Crown is on or a rotor that is on tracks Pitch. (Before 2026-12-26 Pitch ignored the
       Ratio. A patch with Track at Pitch and a Ratio other than 1 sounds different now. Nothing had shipped, so the
       keys are unchanged.)
+      When Top moves (Track following a note or a pitch, or the tempo), the rotor's turns a second carry across, and
+      it approaches its new speed over its Mass and Drag. Only Brake, Drag, static friction and the Governor slow a
+      rotor; a note never does.
     - Drive, by Top: a chip. While it is on, the rotor is motored to its Top whatever the wind does. It still spins up
       and coasts over its Mass and Drag. Under Governor and Steps it holds Top's own rung, phase-locked to the grid.
       Brake still wins.

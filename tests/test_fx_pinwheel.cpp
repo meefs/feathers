@@ -3130,3 +3130,123 @@ TEST_CASE("Pinwheel's Track at Pitch follows the Crown's Ratio, the Crown off: T
 		CHECK(e->rotorForTest(0).topHz == doctest::Approx(want).epsilon(1e-9));
 	}
 }
+
+namespace {
+/// A ROTOR SPUN UP ON A BREEZE, THEN COASTING ON SILENCE, the breeze gone: the engine and its settings.
+std::unique_ptr<Engine> coasting(pw::Settings& s) {
+	s.breeze = 0.8f;
+	auto e = made(s);
+	std::vector<float> l(kTick), r(kTick);
+	for (int b = 0; b < 1500; ++b) {
+		std::fill(l.begin(), l.end(), 0.0f);
+		r = l;
+		e->tick();
+		e->processStereo(l.data(), r.data(), kTick);
+	}
+	s.breeze = 0.0f;
+	e->setTarget(s);
+	for (int b = 0; b < 200; ++b) {
+		std::fill(l.begin(), l.end(), 0.0f);
+		r = l;
+		e->tick();
+		e->processStereo(l.data(), r.data(), kTick);
+	}
+	return e;
+}
+/// A NOTE-ON at the next block's start, and that note's audio (220 Hz at 0.5) for `blocks` ticks; each tick's rotor 1.
+std::vector<pw::Pinwheel::RotorState> noteAndAudio(Engine& e, int key, int blocks) {
+	device::NoteEvent on {};
+	on.kind = device::NoteEvent::Kind::On;
+	on.key = static_cast<uint8_t>(key);
+	on.velocity = 0.8;
+	on.timeSamples = 0;
+	e.queueNotes(&on, 1);
+	std::vector<pw::Pinwheel::RotorState> out;
+	std::vector<float> l(kTick), r(kTick);
+	for (int b = 0; b < blocks; ++b) {
+		for (int i = 0; i < kTick; ++i) {
+			l[static_cast<size_t>(i)] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 220.0 * (b * kTick + i) / kSampleRate));
+		}
+		r = l;
+		e.tick();
+		e.processStereo(l.data(), r.data(), kTick);
+		out.push_back(e.rotorForTest(0));
+	}
+	return out;
+}
+} // namespace
+
+TEST_CASE("Pinwheel: a note never brakes a coasting rotor (Retrig off): Track moving Top carries its turning across, a Notes gust pushes by its kick") {
+	// TRACK AT NOTE, A NOTE UNDER MIDDLE C: Top falls by 2^(-3/12); the turns a second carry across and only drag slows them.
+	pw::Settings s;
+	rot(s, 0).track = static_cast<int>(pw::Track::Note);
+	auto e = coasting(s);
+	const pw::Pinwheel::RotorState before = e->rotorForTest(0);
+	REQUIRE(before.s > 0.3);
+	const std::vector<pw::Pinwheel::RotorState> after = noteAndAudio(*e, 57, 40);
+	CHECK(after.back().topHz == doctest::Approx(before.topHz * std::exp2(-3.0 / 12.0)).epsilon(1e-9)); // Top did move
+	// THE MOST A TICK OF DRAG CAN TAKE, RESTATED at the speed before the note (the fastest it is): 64 samples of the free
+	// law's deceleration with no wind, in turns a second, at the larger Top.
+	const double mass = pw::massOf(pw::rotorDefaults(0).mass);
+	const double c = pw::dragOf(pw::rotorDefaults(0).drag);
+	const double decel = (c * before.s + (1.0 - c) * before.s * before.s + pw::kStatic) / mass;
+	const double tickDrop = 64.0 * decel / kSampleRate * before.topHz;
+	double prev = before.turnHz, worst = 0.0;
+	for (const pw::Pinwheel::RotorState& r : after) {
+		worst = std::max(worst, prev - r.turnHz);
+		prev = r.turnHz;
+	}
+	CAPTURE(worst);
+	CAPTURE(tickDrop);
+	CHECK(worst <= tickDrop * 1.01);
+	// THE NOTES FEED ON, TRACK OFF: the note is a gust, and the speed rises by its kick over the Mass.
+	pw::Settings g;
+	g.feedNotes = true;
+	auto f = coasting(g);
+	const double was = f->rotorForTest(0).s;
+	const std::vector<pw::Pinwheel::RotorState> pushed = noteAndAudio(*f, 57, 4);
+	REQUIRE(f->lastKickForTest() > 0.0);
+	const double kick = f->lastKickForTest() / mass;
+	CHECK(f->kickedSpeedForTest() >= was + kick - 64.0 * decel / kSampleRate * 1.01); // up by the kick, less a tick of drag
+	CHECK(f->kickedSpeedForTest() <= was + kick + 1e-12);
+	double most = 0.0;
+	for (const pw::Pinwheel::RotorState& r : pushed) {
+		most = std::max(most, r.s);
+	}
+	CHECK(most > was); // a push, never a cut (it lands after the rotors' look-ahead, within a tick or two)
+}
+
+TEST_CASE("Pinwheel: a new note's PITCH never brakes a rotor tracking Pitch: Top follows the ear, the turning carries across") {
+	pw::Settings s;
+	s.wind = 1.0f;
+	s.breeze = 0.0f;
+	rot(s, 0).track = static_cast<int>(pw::Track::Pitch);
+	auto e = made(s);
+	std::vector<float> l(kTick), r(kTick);
+	int n = 0;
+	const auto tone = [&](double hz, double amp) {
+		for (int i = 0; i < kTick; ++i, ++n) {
+			l[static_cast<size_t>(i)] = static_cast<float>(amp * std::sin(2.0 * kPi * hz * n / kSampleRate));
+		}
+		r = l;
+		e->tick();
+		e->processStereo(l.data(), r.data(), kTick);
+	};
+	for (int b = 0; b < 1500; ++b) tone(330.0, 0.5); // a note that spins it up, Top following its pitch
+	const pw::Pinwheel::RotorState before = e->rotorForTest(0);
+	REQUIRE(before.s > 0.2);
+	// A LOWER NOTE (a fourth down): the ear moves Top down by its ratio. Each tick's turns a second may fall only by drag.
+	const double mass = pw::massOf(pw::rotorDefaults(0).mass);
+	const double c = pw::dragOf(pw::rotorDefaults(0).drag);
+	double prev = before.turnHz, worst = 0.0, topLowest = before.topHz;
+	for (int b = 0; b < 400; ++b) {
+		tone(247.5, 0.5);
+		const pw::Pinwheel::RotorState now = e->rotorForTest(0);
+		const double decel = (c * now.s + (1.0 - c) * now.s * now.s + pw::kStatic) / mass;
+		worst = std::max(worst, (prev - now.turnHz) - 64.0 * decel / kSampleRate * std::max(now.topHz, before.topHz) * 1.01);
+		prev = now.turnHz;
+		topLowest = std::min(topLowest, now.topHz);
+	}
+	CHECK(topLowest < 0.8 * before.topHz); // not vacuous: the ear did move Top down
+	CHECK(worst <= 0.0);                   // and no tick lost more turns a second than drag takes
+}
