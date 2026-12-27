@@ -302,6 +302,37 @@ TEST_CASE("Pinwheel's retired Filter Env: a patch that holds it loads every othe
 	}
 }
 
+TEST_CASE("Pinwheel's retired Crown Ratio: a patch holding the old Choice loads cleanly, the Ratio reported retired with its reason, the new Num and Den at their defaults") {
+	using Kind = feathers::rack::LoadReport::Kind;
+	namespace pw = feathers::fx::pinwheel;
+	const feathers::device::Descriptor& d = pw::kDescriptor;
+	// A PATCH FROM BEFORE N : D: the old Ratio at "3" (stored by label), and neither of the new keys.
+	std::vector<float> saved(d.params.size());
+	for (size_t i = 0; i < d.params.size(); ++i) {
+		saved[i] = static_cast<float>(d.params[i].def);
+	}
+	feathers::rack::RackPatch::Device dev;
+	feathers::rack::valuesOfRow(d, saved, saved.size(), &dev);
+	std::erase_if(dev.values, [](const feathers::rack::RackPatch::Value& v) {
+		return v.key == "pinwheel_crown_num" || v.key == "pinwheel_crown_den";
+	});
+	dev.values.push_back(feathers::rack::RackPatch::Value::of("pinwheel_crown_ratio", 5.0f));
+	std::vector<float> row(d.params.size() + d.traits.extraState);
+	feathers::rack::LoadReport report;
+	feathers::rack::RackPatch::Device carried;
+	(void)feathers::rack::rowOfValues(d, dev, row, &report, "Pinwheel", &carried);
+	CHECK(report.countOf(Kind::KeyRetired) == 1);
+	CHECK(report.firstOf(Kind::KeyRetired).what == "pinwheel_crown_ratio");
+	CHECK(report.firstOf(Kind::KeyRetired).why.find("numerator/denominator") != std::string::npos);
+	CHECK(report.countOf(Kind::KeyUnknown) == 0);
+	CHECK(carried.values.empty());
+	CHECK(row[static_cast<size_t>(pw::Param::CrownNum)] == 1.0f);
+	CHECK(row[static_cast<size_t>(pw::Param::CrownDen)] == 1.0f);
+	for (const feathers::device::ParamDesc& p : d.params) {
+		CHECK(std::string_view(p.key) != "pinwheel_crown_ratio"); // never reused
+	}
+}
+
 TEST_CASE("Pinwheel Off: the device passes the sound itself, bit for bit, and its Post-FX lane still runs on it") {
 	const std::vector<float> in = phrase(48000);
 	pw::Settings s = settings();

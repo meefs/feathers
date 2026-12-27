@@ -144,7 +144,14 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	brake_->setFaceDiameter(kKnobDiameter);
 	brakeTime_ = knob(pw::Param::BrakeTime, "Stop");
 	crownOn_ = chip(pw::Param::CrownOn, "Crown");
-	crownRatio_ = box(pw::Param::CrownRatio, "Ratio");
+	// THE CROWN's RATIO "n : d", no captions (the tooltips name them), as FM Source's.
+	crownNum_ = box(pw::Param::CrownNum, "");
+	crownDen_ = box(pw::Param::CrownDen, "");
+	crownNum_->setCompact(true);
+	crownDen_->setCompact(true);
+	crownRatio_ = std::make_unique<FmJoinedCell>(FmJoinedCell::Look::Colon);
+	crownRatio_->add(*crownNum_);
+	crownRatio_->add(*crownDen_);
 	crownDepth_ = knob(pw::Param::CrownDepth, "Depth");
 	trig_ = std::make_unique<TrigPad>(control(pw::Param::Trig),
 	                                  [&host, id](uint32_t& fires) { return pinwheelGustFires(host, id, fires); });
@@ -665,7 +672,8 @@ void PinwheelExpanded::refreshGreys() {
 		                  && std::lround(host_.fieldAt(device_, static_cast<size_t>(pw::rotorParam(k, pw::RField::Track))))
 		                         == static_cast<long>(pw::Track::Pitch));
 	}
-	crownRatio_->setEnabled(crown || tracksPitch);
+	crownNum_->setEnabled(crown || tracksPitch);
+	crownDen_->setEnabled(crown || tracksPitch);
 	// RETRIG's MODE: what a retrigger resets, so it waits on Retrig (a chip beside it on this face wakes it).
 	retrigMode_->setEnabled(host_.fieldAt(device_, static_cast<size_t>(pw::Param::Retrig)) >= 0.5f);
 	crownDepth_->setActive(crown);
@@ -835,7 +843,8 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 	case pw::Param::Brake: return brake_.get();
 	case pw::Param::BrakeTime: return brakeTime_.get();
 	case pw::Param::CrownOn: return crownOn_.get();
-	case pw::Param::CrownRatio: return crownRatio_.get();
+	case pw::Param::CrownNum: return crownNum_.get();
+	case pw::Param::CrownDen: return crownDen_.get();
 	case pw::Param::CrownDepth: return crownDepth_.get();
 	case pw::Param::Doppler: return &around_->pill(0);
 	case pw::Param::Air: return &around_->pill(1);

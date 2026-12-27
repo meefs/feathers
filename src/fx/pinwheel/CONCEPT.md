@@ -67,8 +67,8 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
       or 1/32 of the song's grid. Past 1/32 it runs on into Hz, for an audio-rate buzz. With no tempo it reads in Hz.
       Track sets what Top follows: Off; Note, the note played into the lane; or Pitch, the pitch the crown's ear
       hears in the sound, so a rotor can follow a sung or played line. Middle C plays Top itself. Under Pitch, Top
-      follows the pitch x the Crown's Ratio (Top x pitch x Ratio / middle C), whether the Crown is on or not, so the
-      Ratio is lit while the Crown is on or a rotor that is on tracks Pitch. (Before 2026-12-26 Pitch ignored the
+      follows the pitch x the Crown's ratio (Top x pitch x Numerator / Denominator / middle C, at most 4 kHz), whether
+      the Crown is on or not, so the ratio is lit while the Crown is on or a rotor that is on tracks Pitch. (Before 2026-12-26 Pitch ignored the
       Ratio. A patch with Track at Pitch and a Ratio other than 1 sounds different now. Nothing had shipped, so the
       keys are unchanged.)
       When Top moves (Track following a note or a pitch, or the tempo), the rotor's turns a second carry across, and
@@ -152,12 +152,16 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
 - **The pinwheel's own sound**:
   - Air: a breath of noise on each petal's leading edge, on every rotor that is on. It is as loud as the sound's wind;
     a breeze alone makes none, so the rotors fall silent with the sound.
-- **The Crown** (violet, under the Brake): an audio-rate centre spinner at the pitch heard in the sound x Ratio.
+- **The Crown** (violet, under the Brake): an audio-rate centre spinner at the pitch heard in the sound x its ratio.
   - On: its chip. Off, it does nothing, and the ear does not listen unless a rotor tracks Pitch.
-  - Ratio: 1/4 to 4 turns for each cycle of the pitch; 1 at the note itself, 2 an octave up.
+  - Ratio, "n : d" in one cell as FM Source's: a Numerator and a Denominator, each a whole number 1 to 32 (FM's own
+    range), and the crown turns n times for every d cycles of the pitch. 1 : 1 is the note itself, 2 : 1 an octave up,
+    3 : 2 a fifth up, 1 : 2 an octave down. Both modulatable, in whole steps. It replaced a seven-entry Ratio menu
+    (1/4 to 4) on 2026-12-26; that key is retired, and an old patch loads with the crown at 1 : 1 (a retired key
+    carries into one successor only, and nothing had shipped).
   - Depth: how deep it rings the sound, a note-locked shimmer, 70% to start. From 0 (none) through a full tremolo at
     the pitch at 50% to a true ring modulation at 100%, where the note itself is gone and only its sidebands are left.
-    Ratio and Depth grey while it is off.
+    The ratio greys while it is off and no rotor that is on tracks Pitch; Depth greys while it is off.
   - The ear is a pitch follower on the input, from 30 Hz (a dubstep sub) to 1 kHz, with a confidence that is soft
     rather than a gate, so a driven bass or a chord still rings. When the pitch stops being clear, the crown keeps
     ringing at the last clear pitch for 300 ms (its Hold) and then fades; the pitch holds where it last was clear.
@@ -299,9 +303,14 @@ armable and routable).
   d' = 0.45 (none; white noise's deepest dip is about 0.5) to d' = 0.1 (full), from that dip (and 0 while the sound is
   under -80 dBFS RMS). A Hold keeps the confidence a clear pitch reached for 300 ms after it falls, then lets it follow,
   smoothed over 30 ms. All of it is in fixed arrays.
-- **The crown** turns at min(pitch x Ratio, 0.45 x the rate), ahead in the rotors' ring, so its published window is the
-  one that cut the sound. Its window (the Crown output) is confidence x (1 - cos 2 pi turn) / 2. It acts after the five
-  effects by one law from none through AM to a ring: with e = Crown Depth x overall x confidence, the sound x
+- **The crown** turns at min(pitch x n / d, 0.45 x the rate), ahead in the rotors' ring. Near Nyquist it fades to the
+  dry sound instead of aliasing: the ring's e and the Crown output are scaled by a fade that is 1 below 0.40 x the rate
+  and 0 at 0.45 x it and above (a smoothstep between, on pitch x n / d), followed by a 5 ms one-pole so a pitch that
+  crosses the band does not step it, and landed exactly on 0 or 1 once within 1e-7 of it. Under the band it is exactly
+  1, so a crown there is what it was. It is held while nothing is heard. The crown runs ahead in the rotors' ring, so its
+  published window is the one that cut the sound. Its window (the Crown output) is confidence x fade x
+  (1 - cos 2 pi turn) / 2. It acts after the five
+  effects by one law from none through AM to a ring: with e = Crown Depth x overall x confidence x fade, the sound x
   ((1 - e) + e cos 2 pi turn). That is the sound itself at e = 0, a full AM ((1 + cos) / 2, silent once a cycle) at a
   half, and a ring modulation (x cos, the carrier gone) at 1, linear between. The overall Depth is 1 at its default, so
   it does not shrink the crown. It is self-contained (`crownGainOf`), so its effect can change on its own.

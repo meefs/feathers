@@ -110,7 +110,8 @@ Row rowOf(const State& state) {
 	putP(Param::RetrigMode, static_cast<float>(s.retrigMode));
 	putP(Param::Phase, s.phase);
 	putP(Param::CrownOn, on(s.crownOn));
-	putP(Param::CrownRatio, static_cast<float>(s.crownRatio));
+	putP(Param::CrownNum, static_cast<float>(s.crownNum));
+	putP(Param::CrownDen, static_cast<float>(s.crownDen));
 	putP(Param::CrownDepth, s.crownDepth);
 	for (int k = 0; k < kRotors; ++k) {
 		const RotorSettings& r = s.rotors[static_cast<size_t>(k)];
@@ -185,7 +186,8 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 	s.retrigMode = std::clamp(static_cast<int>(std::lround(readP(Param::RetrigMode))), 0, static_cast<int>(RetrigMode::kCount) - 1);
 	s.phase = readP(Param::Phase);
 	s.crownOn = readOn(Param::CrownOn);
-	s.crownRatio = std::clamp(static_cast<int>(std::lround(readP(Param::CrownRatio))), 0, static_cast<int>(kRatios.size()) - 1);
+	s.crownNum = std::clamp(static_cast<int>(std::lround(readP(Param::CrownNum))), 1, static_cast<int>(kCrownRatioMax));
+	s.crownDen = std::clamp(static_cast<int>(std::lround(readP(Param::CrownDen))), 1, static_cast<int>(kCrownRatioMax));
 	s.crownDepth = readP(Param::CrownDepth);
 	for (int k = 0; k < kRotors; ++k) {
 		RotorSettings& r = s.rotors[static_cast<size_t>(k)];

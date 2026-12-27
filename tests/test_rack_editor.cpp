@@ -10360,7 +10360,8 @@ TEST_CASE("Pinwheel shows every value with its unit: the side faders, each rotor
 		REQUIRE_FALSE(text.empty());
 		const std::string name = d.name;
 		if (d.unit == fx::ParamUnit::Choice || name.find("Petals") != std::string::npos || name.find("Symmetry ") != std::string::npos
-		    || name == "Pinwheel Seed" || name == "Pinwheel Trig") {
+		    || name == "Pinwheel Seed" || name == "Pinwheel Trig" || name == "Pinwheel Crown Numerator"
+		    || name == "Pinwheel Crown Denominator") { // a count: the two halves of "n : d"
 			continue;
 		}
 		const bool unit = text.find('%') != std::string::npos || text.find("Hz") != std::string::npos
@@ -10993,23 +10994,31 @@ TEST_CASE("Pinwheel's window seats the crown under the Brake, beside the Depth f
 	CHECK(block.x() >= depth->x() + depth->width());
 	CHECK(block.y() >= stop->y() + stop->height());
 	CHECK(block.y() + block.height() <= window->viewForTest()->y() + window->viewForTest()->height());
-	for (const pw::Param p : { pw::Param::CrownOn, pw::Param::CrownRatio, pw::Param::CrownDepth }) {
+	for (const pw::Param p : { pw::Param::CrownOn, pw::Param::CrownNum, pw::Param::CrownDen, pw::Param::CrownDepth }) {
 		CAPTURE(pw::kParamDescs[static_cast<size_t>(p)].name);
 		const visage::Frame* w = window->widgetForTest(p);
 		REQUIRE(w != nullptr);
-		CHECK(w->x() >= block.x());
-		CHECK(w->x() + w->width() <= block.x() + block.width() + 0.01f);
-		CHECK(w->y() >= block.y());
-		CHECK(w->y() + w->height() <= block.y() + block.height() + 0.01f);
+		// IN THE WINDOW's COORDINATES (n and d sit inside their "n : d" cell).
+		float wx = w->x(), wy = w->y();
+		for (const visage::Frame* up = w->parent(); up != nullptr && up != window.get(); up = up->parent()) {
+			wx += up->x();
+			wy += up->y();
+		}
+		CHECK(wx >= block.x());
+		CHECK(wx + w->width() <= block.x() + block.width() + 0.01f);
+		CHECK(wy >= block.y());
+		CHECK(wy + w->height() <= block.y() + block.height() + 0.01f);
 	}
 	CHECK(brake->x() >= depth->x() + depth->width());
 	CHECK(dynamic_cast<const ui::SwitchChip*>(window->widgetForTest(pw::Param::CrownOn)) != nullptr);
-	CHECK_FALSE(pinwheelHeard(window->widgetForTest(pw::Param::CrownRatio)));
+	CHECK_FALSE(pinwheelHeard(window->widgetForTest(pw::Param::CrownNum)));
+	CHECK_FALSE(pinwheelHeard(window->widgetForTest(pw::Param::CrownDen)));
 	CHECK_FALSE(pinwheelHeard(window->widgetForTest(pw::Param::CrownDepth)));
 	CHECK(pinwheelHeard(window->widgetForTest(pw::Param::CrownOn)));
 	pinwheelSet(f, id, pw::Param::CrownOn, 1.0f);
 	(void)window->updateContent();
-	CHECK(pinwheelHeard(window->widgetForTest(pw::Param::CrownRatio)));
+	CHECK(pinwheelHeard(window->widgetForTest(pw::Param::CrownNum)));
+	CHECK(pinwheelHeard(window->widgetForTest(pw::Param::CrownDen)));
 	CHECK(pinwheelHeard(window->widgetForTest(pw::Param::CrownDepth)));
 	for (int k = 0; k < pw::kRotors; ++k) {
 		auto* track = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::rotorParam(k, pw::RField::Track)));
@@ -11666,9 +11675,21 @@ TEST_CASE("Pinwheel's window lights the Crown's Ratio while the Crown is on or a
 	REQUIRE(id != kNoInstance);
 	ui::WidgetRegistry registry;
 	auto window = pinwheelWindow(f, id, registry);
-	auto* ratio = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::CrownRatio));
+	auto* num = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::CrownNum));
+	auto* den = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::CrownDen));
 	auto* depth = dynamic_cast<ui::Knob*>(window->widgetForTest(pw::Param::CrownDepth));
-	REQUIRE(ratio != nullptr);
+	REQUIRE(num != nullptr);
+	REQUIRE(den != nullptr);
+	// THE TWO HALVES OF THE RATIO GREY TOGETHER, by the rule the Ratio had.
+	struct Pair {
+		ui::ValueBox* n;
+		ui::ValueBox* d;
+		bool enabled() const {
+			CHECK(n->enabled() == d->enabled());
+			return n->enabled() && d->enabled();
+		}
+	} pairBoxes { num, den };
+	Pair* ratio = &pairBoxes;
 	REQUIRE(depth != nullptr);
 	const auto refresh = [&] { (void)window->updateContent(); };
 	pinwheelSet(f, id, pw::Param::CrownOn, 0.0f);
@@ -11786,4 +11807,42 @@ TEST_CASE("Pinwheel's window: Retrig's Mode is a chip beside Retrig printing Pha
 	f.bridge.setField(id, static_cast<size_t>(pw::Param::Retrig), 0.0f);
 	(void)window->updateContent();
 	CHECK_FALSE(mode->enabled());
+}
+
+TEST_CASE("Pinwheel's window: the Crown's ratio is one \"n : d\" cell of two compact boxes, FM Source's, reading whole numbers 1 to 32") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	auto* num = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::CrownNum));
+	auto* den = dynamic_cast<ui::ValueBox*>(window->widgetForTest(pw::Param::CrownDen));
+	REQUIRE(num != nullptr);
+	REQUIRE(den != nullptr);
+	auto* cell = dynamic_cast<ui::FmJoinedCell*>(num->parent());
+	REQUIRE(cell != nullptr);
+	CHECK(den->parent() == cell);
+	REQUIRE(cell->boxes().size() == 2u);
+	CHECK(cell->boxes()[0] == num); // n, then d
+	CHECK(cell->boxes()[1] == den);
+	CHECK(num->naturalHeight() == ui::ValueBox::kCompactHeight);
+	CHECK(den->naturalHeight() == ui::ValueBox::kCompactHeight);
+	CHECK(den->x() >= num->x() + num->width() + ui::FmJoinedCell::kColonWidth - 0.01f); // the colon between
+	CHECK(cell->y() == window->widgetForTest(pw::Param::CrownOn)->y() + ui::SwitchChip::kHeight + ui::PinwheelExpanded::kStackGap);
+	CHECK(window->minimumSize().x == 806.0f);
+	CHECK(window->minimumSize().y <= 600.0f);
+	// THE PARAMS AS FM's ARE: whole numbers 1 to 32, default 1 : 1; here a route may ride them (in whole steps).
+	for (const pw::Param p : { pw::Param::CrownNum, pw::Param::CrownDen }) {
+		const device::ParamDesc& d = pw::kParamDescs[static_cast<size_t>(p)];
+		CAPTURE(d.key);
+		CHECK(d.min == 1.0);
+		CHECK(d.max == 32.0);
+		CHECK(d.def == 1.0);
+		CHECK(d.stepped);
+		CHECK(d.modulatable);
+		ui::DeviceControl c(f.bridge, id, pw::kDescriptor, static_cast<size_t>(p), nullptr, nullptr);
+		CHECK(c.text() == "1");
+		CHECK(c.textAt(3.0) == "3");
+	}
 }

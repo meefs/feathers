@@ -83,7 +83,8 @@ enum class Param : int {
 	RetrigMode, ///< Phase (speeds carry on) / Restart (every rotor's speed to 0 as well): what a retrigger resets
 	Phase,     ///< 0..1 of a turn: where a retrigger lands, and an offset of the whole pattern
 	CrownOn,    ///< Off/On: the crown ring, an audio-rate spinner at the sound's own pitch
-	CrownRatio, ///< its turns per cycle of the pitch (kRatios)
+	CrownNum,   ///< 1..kCrownRatioMax: its turns per cycle of the pitch are Num / Den
+	CrownDen,   ///< 1..kCrownRatioMax
 	CrownDepth, ///< 0..1: how deep its ring-modulation cuts
 	// ROTOR 1, the master: its On, then from Mass on (no Rotor, no Ratio).
 	R1On, R1Mass, R1Drag, R1Top, R1Track, R1Drive, R1Governor, R1Steps, R1Petals, R1Width, R1Edge,
@@ -169,6 +170,24 @@ inline constexpr const char* kStepsNames[] = { "Governor", "Steps" };
 inline constexpr std::array<double, 7> kRatios { 0.25, 1.0 / 3.0, 0.5, 1.0, 2.0, 3.0, 4.0 };
 inline constexpr const char* kRatioNames[] = { "1/4", "1/3", "1/2", "1", "2", "3", "4" };
 inline constexpr int kRatioOne = 3;
+/// THE CROWN's RATIO, NUM / DEN: each 1 to FM Source's own kRatioMax (32), whole numbers. As FM's, so the two ratio
+/// cells read alike; a crown past the top of hearing fades out (`crownNyquistFadeOf`), so the top of the range is safe.
+inline constexpr double kCrownRatioMax = 32.0;
+[[nodiscard]] inline double crownRatioOf(int num, int den) noexcept {
+	return static_cast<double>(std::clamp(num, 1, static_cast<int>(kCrownRatioMax)))
+	       / static_cast<double>(std::clamp(den, 1, static_cast<int>(kCrownRatioMax)));
+}
+/// THE CROWN NEAR NYQUIST: full below kCrownFadeFrom x the sample rate, none at or above kCrownFadeTo x it, a smoothstep
+/// between, so the ring fades to the dry sound instead of aliasing; and smoothed in time (kCrownFadeSeconds, a one-pole)
+/// so a new pitch that crosses the band does not step it.
+inline constexpr double kCrownFadeFrom = 0.40;
+inline constexpr double kCrownFadeTo = 0.45;
+inline constexpr double kCrownFadeSeconds = 0.005;
+inline constexpr double kCrownFadeLand = 1.0e-7; ///< within this of where it is going, it is there
+[[nodiscard]] inline double crownNyquistFadeOf(double hz, double sampleRate) noexcept {
+	const double x = std::clamp((kCrownFadeTo * sampleRate - hz) / ((kCrownFadeTo - kCrownFadeFrom) * sampleRate), 0.0, 1.0);
+	return x * x * (3.0 - 2.0 * x);
+}
 inline constexpr double kThetaCycle = 12.0;
 inline constexpr int16_t kFeedClockControl = static_cast<int16_t>(Param::FeedClock);
 inline constexpr uint32_t kOnBit = 1u << 1;
@@ -829,6 +848,9 @@ inline constexpr const char* kTags[] = { "modulation", "tremolo", "chopper", "ro
 /// KEYS THAT NO LONGER NAME A CONTROL, never to be reused: a patch holding one loads, the value dropped with its reason.
 inline constexpr device::RetiredKey kRetiredKeys[] = {
 	{ "pinwheel_filter_env", "2026-12-26", "the Filter's Env, Cutoff following the sound's level; dropped, the Filter row tightened in its place" },
+	{ "pinwheel_crown_ratio", "2026-12-26",
+	  "replaced by numerator/denominator (pinwheel_crown_num, pinwheel_crown_den); a retired key carries into one "
+	  "successor only, so its value is dropped (nothing had shipped)" },
 };
 
 inline constexpr device::Traits kTraits {
@@ -1070,13 +1092,18 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .modulatable = false, .offsetsMayLeaveRange = false,
 	 .tooltip = "The crown: a ring of fine petals spinning at the sound's own pitch x Ratio, so the sound shimmers in "
 	            "step with its note — and fades when no clear pitch is heard", .shortName = "Crown"},
-	{.key = "pinwheel_crown_ratio", .name = "Pinwheel Crown Ratio",
-	 .min = 0.0, .max = static_cast<double>(kRatios.size()) - 1.0, .def = static_cast<double>(kRatioOne),
-	 .stepped = true, .unit = fx::ParamUnit::Choice, .names = kRatioNames, .modulatable = false,
-	 .offsetsMayLeaveRange = false,
-	 .tooltip = "The crown's turns for each cycle of the pitch heard: 1 at the note itself, 2 an octave up, 1/2 one down; "
-	            "a rotor tracking Pitch follows it too",
-	 .shortName = "Ratio"},
+	{.key = "pinwheel_crown_num", .name = "Pinwheel Crown Numerator",
+	 .min = 1.0, .max = kCrownRatioMax, .def = 1.0, .stepped = true, .unit = fx::ParamUnit::Number, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "The crown turns this many times for every Denominator cycles of the pitch heard: 2 over 1 an octave up, "
+	            "3 over 2 a fifth up. A rotor tracking Pitch follows it too. Where the crown would turn past the top of "
+	            "hearing it fades to the dry sound",
+	 .shortName = "Num"},
+	{.key = "pinwheel_crown_den", .name = "Pinwheel Crown Denominator",
+	 .min = 1.0, .max = kCrownRatioMax, .def = 1.0, .stepped = true, .unit = fx::ParamUnit::Number, .names = {},
+	 .modulatable = true, .offsetsMayLeaveRange = false,
+	 .tooltip = "The pitch's cycles for each Numerator turns of the crown: 1 over 2 an octave down, 2 over 3 a fifth down",
+	 .shortName = "Den"},
 	{.key = "pinwheel_crown_depth", .name = "Pinwheel Crown Depth",
 	 .min = 0.0, .max = 1.0, .def = kCrownDepthDefault, .stepped = false, .unit = fx::ParamUnit::Percent, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
@@ -1313,7 +1340,8 @@ struct Settings {
 	int retrigMode = static_cast<int>(RetrigMode::Phase);
 	float phase = 0.0f;
 	bool crownOn = false;
-	int crownRatio = kRatioOne;
+	int crownNum = 1; ///< the crown's ratio is crownNum / crownDen (`crownRatioOf`)
+	int crownDen = 1;
 	float crownDepth = static_cast<float>(kCrownDepthDefault);
 	std::array<RotorSettings, kRotors> rotors { rotorDefaults(0), rotorDefaults(1), rotorDefaults(2) };
 	std::array<EffectSettings, kEffects> effects { effectDefaults(Effect::Repeat), effectDefaults(Effect::Crush),

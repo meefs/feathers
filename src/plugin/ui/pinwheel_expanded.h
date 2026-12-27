@@ -28,6 +28,7 @@
 #include "plugin/ui/device_control.h"
 #include "plugin/ui/expanded_overlay.h"
 #include "plugin/ui/fader_pill.h"
+#include "plugin/ui/fm_joined_cell.h"
 #include "plugin/ui/fx_lane_rail.h"
 #include "plugin/ui/knob.h"
 #include "plugin/ui/mode_value_cell.h"
@@ -227,7 +228,10 @@ private:
 	std::unique_ptr<Knob> brakeTime_; ///< under the Brake: how hard it stops
 	// THE CROWN, under the Brake in the same column, in violet: its On, Ratio and Depth.
 	std::unique_ptr<SwitchChip> crownOn_;
-	std::unique_ptr<ValueBox> crownRatio_;
+	/// THE CROWN's RATIO, "n : d" in one cell as FM Source's ratio is (`FmJoinedCell`, two compact integer boxes).
+	std::unique_ptr<ValueBox> crownNum_;
+	std::unique_ptr<ValueBox> crownDen_;
+	std::unique_ptr<FmJoinedCell> crownRatio_;
 	std::unique_ptr<Knob> crownDepth_;
 	visage::Bounds crownBlock_ {};
 	std::string crownReadout_ = "\u2014";

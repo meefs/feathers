@@ -1728,7 +1728,8 @@ TEST_CASE("Pinwheel's crown turns at the heard pitch x Ratio and rings the sound
 	pw::Settings s = base();
 	only(s, pw::Effect::Gate, 0.0f); // nothing else acts
 	s.crownOn = true;
-	s.crownRatio = 4; // 2: an octave up
+	s.crownNum = 2; // 2 : 1, an octave up
+	s.crownDen = 1;
 	s.crownDepth = 0.5f;
 	auto e = made(s);
 	double worstRing = 0.0;
@@ -2548,9 +2549,9 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		{ 4, "pinwheel_rate" }, { 5, "pinwheel_poisson" }, { 6, "pinwheel_trig" }, { 7, "pinwheel_wind" },
 		{ 8, "pinwheel_gust" }, { 9, "pinwheel_breeze" }, { 10, "pinwheel_depth" }, { 11, "pinwheel_brake" },
 		{ 12, "pinwheel_brake_time" }, { 13, "pinwheel_retrig" }, { 14, "pinwheel_retrig_mode" }, { 15, "pinwheel_phase" },
-		{ 16, "pinwheel_crown_on" }, { 17, "pinwheel_crown_ratio" }, { 18, "pinwheel_crown_depth" },
+		{ 16, "pinwheel_crown_on" }, { 17, "pinwheel_crown_num" }, { 18, "pinwheel_crown_den" }, { 19, "pinwheel_crown_depth" },
 	};
-	int at = 19;
+	int at = 20;
 	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "outline",
 		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_asym", "sym_twist", "spread" };
 	for (int k = 0; k < 3; ++k) {
@@ -2610,7 +2611,8 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 	st.settings.retrig = true;
 	st.settings.phase = 0.6f;
 	st.settings.crownOn = true;
-	st.settings.crownRatio = 5;
+	st.settings.crownNum = 3;
+	st.settings.crownDen = 2;
 	st.settings.crownDepth = 0.25f;
 	st.settings.rotors[1].track = 2;
 	st.settings.rotors[2].on = true;
@@ -3278,12 +3280,105 @@ TEST_CASE("Pinwheel with nothing to turn its rotors rests on silence once they s
 	CHECK_FALSE(quiet.e->canTurn());
 }
 
+namespace {
+/// THE CROWN ON A SAW AT `hz` for `seconds`, Depth 1 and nothing else acting; each sample's fade read as it is made.
+struct CrownRun {
+	std::unique_ptr<Engine> e;
+	double worstFadeStep = 0.0;
+	double worstRing = 0.0;
+};
+CrownRun crownOn(int num, int den, double hz, double seconds, double thenHz = 0.0) {
+	pw::Settings s = base();
+	only(s, pw::Effect::Gate, 0.0f);
+	s.crownOn = true;
+	s.crownNum = num;
+	s.crownDen = den;
+	s.crownDepth = 1.0f;
+	CrownRun run { made(s) };
+	const int total = static_cast<int>(seconds * kSampleRate);
+	double prev = 1.0;
+	double phase = 0.0;
+	for (int n = 0; n < total; ++n) {
+		const double f = thenHz > 0.0 && n >= total / 2 ? thenHz : hz;
+		phase += f / kSampleRate;
+		phase -= std::floor(phase);
+		const float in = static_cast<float>(0.5 * (2.0 * phase - 1.0));
+		float l = in, r = in;
+		if (n % kTick == 0) run.e->tick();
+		run.e->processStereo(&l, &r, 1);
+		const double fade = run.e->lastCrownFadeForTest(); // the fade this sample was rung by
+		run.worstFadeStep = std::max(run.worstFadeStep, std::fabs(fade - prev));
+		prev = fade;
+		// THE RING LAW WITH THE FADE, RESTATED: the sound x ((1 - e) + e cos 2 pi turn), e = Depth x confidence x fade.
+		const double amount = static_cast<double>(static_cast<float>(run.e->lastCrownConfidenceForTest()))
+		                      * static_cast<double>(static_cast<float>(run.e->lastCrownFadeForTest()));
+		const double gain = (1.0 - amount) + amount * std::cos(2.0 * kPi * run.e->lastCrownAngleForTest());
+		if (run.e->lastCrownConfidenceForTest() > 0.0) {
+			run.worstRing = std::max(run.worstRing, std::fabs(static_cast<double>(l) - static_cast<double>(in) * gain));
+		}
+	}
+	return run;
+}
+/// THE FADE's SHAPE, RESTATED: 1 below 0.40 x the rate, 0 at 0.45 x it and above, smoothstep between.
+double fadeRestated(double hz) {
+	const double lo = 0.40 * kSampleRate, hi = 0.45 * kSampleRate;
+	if (hz <= lo) return 1.0;
+	if (hz >= hi) return 0.0;
+	const double x = (hi - hz) / (hi - lo);
+	return x * x * (3.0 - 2.0 * x);
+}
+} // namespace
+
+TEST_CASE("Pinwheel's crown at Numerator 3, Denominator 2 turns at exactly 1.5 x the heard pitch, and rings by the ring law") {
+	CrownRun run = crownOn(3, 2, 220.0, 1.0);
+	const double heard = run.e->earForTest().hz();
+	REQUIRE(heard == doctest::Approx(220.0).epsilon(5e-3));
+	CHECK(run.e->crownHzForTest() == heard * 1.5);
+	CHECK(pw::crownRatioOf(3, 2) == 1.5);
+	CHECK(pw::crownRatioOf(1, 1) == 1.0);
+	CHECK(pw::crownRatioOf(32, 1) == 32.0);
+	CHECK(pw::crownRatioOf(1, 32) == 1.0 / 32.0);
+	CHECK(run.e->crownFadeForTest() == 1.0); // far under the band: the full ring, exactly
+	CHECK(run.worstRing < 1e-6);
+}
+
+TEST_CASE("Pinwheel's crown near Nyquist fades to the dry sound: the restated smoothstep, landed exactly, and never a step") {
+	// 660 Hz x 32 = 21.1 kHz: inside the band (19.2 to 21.6 kHz at 48 kHz), the ring part-faded.
+	CrownRun mid = crownOn(32, 1, 660.0, 1.0);
+	const double heard = mid.e->earForTest().hz();
+	REQUIRE(heard * 32.0 > 0.40 * kSampleRate);
+	REQUIRE(heard * 32.0 < 0.45 * kSampleRate);
+	// (THE EAR REFINES ITS PITCH every 256 decimated samples, about 21 ms, more than four of the fade's 5 ms time
+	// constants: so the fade sits within 2% of where the pitch it last heard puts it.)
+	CHECK(mid.e->crownFadeForTest() == doctest::Approx(fadeRestated(heard * 32.0)).epsilon(0.02));
+	CHECK(pw::crownNyquistFadeOf(heard * 32.0, kSampleRate) == doctest::Approx(fadeRestated(heard * 32.0)).epsilon(1e-12));
+	CHECK(mid.e->crownFadeForTest() > 0.0);
+	CHECK(mid.e->crownFadeForTest() < 1.0);
+	CHECK(mid.worstRing < 1e-6);
+	// 880 Hz x 32 = 28 kHz: past the band, exactly the dry sound.
+	CrownRun past = crownOn(32, 1, 880.0, 1.0);
+	CHECK(past.e->crownFadeForTest() == 0.0);
+	CHECK(past.e->crownHzForTest() <= 0.45 * kSampleRate); // its turn held under the band
+	// A PITCH THAT JUMPS ACROSS THE BAND (330 Hz to 880 Hz at x 32): the fade moves by at most its one-pole's step a sample.
+	CrownRun jump = crownOn(32, 1, 330.0, 2.0, 880.0);
+	CHECK(jump.e->crownFadeForTest() == 0.0);
+	const double step = 1.0 - std::exp(-1.0 / (0.005 * kSampleRate));
+	CHECK(jump.worstFadeStep > 0.5 * step); // it did move
+	CHECK(jump.worstFadeStep <= step * (1.0 + 1e-9) + 1e-7);
+	// AND AT 1 : 1 the fade is never touched: 1.0 on every sample.
+	CrownRun plain = crownOn(1, 1, 440.0, 0.5);
+	CHECK(plain.worstFadeStep == 0.0);
+	CHECK(plain.e->crownFadeForTest() == 1.0);
+}
+
 TEST_CASE("Pinwheel's Track at Pitch follows the Crown's Ratio, the Crown off: Top x the pitch x Ratio over middle C") {
-	for (const int ratio : { 4, 3 }) { // 2, and 1
-		CAPTURE(ratio);
+	for (const std::pair<int, int> nd : { std::pair { 2, 1 }, std::pair { 1, 1 }, std::pair { 3, 2 } }) {
+		CAPTURE(nd.first);
+		CAPTURE(nd.second);
 		pw::Settings s = base();
 		s.crownOn = false;
-		s.crownRatio = ratio;
+		s.crownNum = nd.first;
+		s.crownDen = nd.second;
 		rot(s, 0).track = static_cast<int>(pw::Track::Pitch);
 		auto e = made(s);
 		for (int n = 0; n < 48000; ++n) {
@@ -3294,7 +3389,8 @@ TEST_CASE("Pinwheel's Track at Pitch follows the Crown's Ratio, the Crown off: T
 		const double heard = e->earForTest().hz();
 		REQUIRE(heard == doctest::Approx(220.0).epsilon(5e-3)); // the ear runs for the tracking, the Crown off
 		const double top = pw::topHzOf(rot(s, 0).topRate, 0.5, false, -1); // the fixture's 120 BPM fallback
-		const double want = std::min(top * heard * pw::kRatios[static_cast<size_t>(ratio)] / pw::kTrackRefHz, 4000.0);
+		const double ratio = static_cast<double>(nd.first) / static_cast<double>(nd.second); // 3 : 2 is exactly 1.5
+		const double want = std::min(top * heard * ratio / pw::kTrackRefHz, 4000.0);
 		CHECK(e->rotorForTest(0).topHz == doctest::Approx(want).epsilon(1e-9));
 	}
 }

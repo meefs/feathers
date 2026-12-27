@@ -250,9 +250,11 @@ public:
 	/// THE CROWN's EAR, the rate the crown turns at, and its window on the last sample the sound read.
 	[[nodiscard]] const PitchFollower& earForTest() const noexcept { return ear_; }
 	[[nodiscard]] double crownHzForTest() const noexcept { return crownHz_; }
+	[[nodiscard]] double crownFadeForTest() const noexcept { return crownFade_; }
 	[[nodiscard]] double lastCrownForTest() const noexcept { return lastCrown_; }
 	[[nodiscard]] double lastCrownAngleForTest() const noexcept { return lastCrownAngle_; }
 	[[nodiscard]] double lastCrownConfidenceForTest() const noexcept { return lastCrownConfidence_; }
+	[[nodiscard]] double lastCrownFadeForTest() const noexcept { return lastCrownFade_; }
 	[[nodiscard]] double lastCrownGainForTest() const noexcept { return lastCrownGain_; }
 	/// HOW MANY RETRIGGERS HAVE LANDED, and each rotor's effective angle (0..1) on the sample the last one did.
 	[[nodiscard]] uint32_t retrigsForTest() const noexcept { return retrigs_; }
@@ -285,6 +287,7 @@ private:
 		float crown = 0.0f;                   ///< the crown's window, 0 off
 		float crownAngle = 0.0f;              ///< the crown's turn, 0..1
 		float crownConfidence = 0.0f;         ///< the ear's confidence it was made with
+		float crownFade = 1.0f;               ///< 1, falling to 0 as the crown nears Nyquist (`crownNyquistFadeOf`)
 	};
 	static constexpr int kRing = 4096;
 	static constexpr int kMonoChunk = 256;
@@ -340,9 +343,12 @@ private:
 	PitchFollower ear_ {};
 	double crownTheta_ = 0.0;
 	double crownHz_ = 0.0;
+	double crownFade_ = 1.0;     ///< the Nyquist fade, smoothed (held while nothing is heard)
+	double crownFadeStep_ = 1.0; ///< its one-pole's step a sample
 	double lastCrown_ = 0.0;
 	double lastCrownAngle_ = 0.0;
 	double lastCrownConfidence_ = 0.0;
+	double lastCrownFade_ = 1.0;
 	double lastCrownGain_ = 1.0;
 	[[nodiscard]] bool earNeeded() const noexcept;
 	// RETRIG: a note's reset, waiting for the rotors' next sample; the crossfade from the old pattern.

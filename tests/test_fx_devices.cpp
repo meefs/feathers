@@ -3402,9 +3402,9 @@ std::vector<std::string> honestyExpected() {
 	// with the Brake on brakes from rest, where there is nothing to stop. It is heard braking a rotor already turning
 	// (`test_fx_pinwheel`, "Pinwheel's Brake stops a rotor from Top in Brake Time ..."), which this sweep does not do.
 	expected.push_back("Pinwheel :: Pinwheel Brake Time");
-	// **THE CROWN RINGS AT THE PITCH IT HEARS**, and noise has none (its ear's window alone is 768 samples): On, Ratio and
-	// Depth are heard on a pitched sound (`test_fx_pinwheel`, the crown's cases).
-	for (const char* c : { "On", "Ratio", "Depth" }) {
+	// **THE CROWN RINGS AT THE PITCH IT HEARS**, and noise has none (its ear's window alone is 768 samples): On, Numerator,
+	// Denominator and Depth are heard on a pitched sound (`test_fx_pinwheel`, the crown's cases).
+	for (const char* c : { "On", "Numerator", "Denominator", "Depth" }) {
 		expected.push_back(std::string("Pinwheel :: Pinwheel Crown ") + c);
 	}
 	// **STUTTER SHORTENS THE SECOND REPEAT ON**, which begins 1.5 slices in, past the probe: heard in `test_fx_pinwheel`

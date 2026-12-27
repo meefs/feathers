@@ -410,6 +410,7 @@ void Pinwheel::prepare(double sampleRate) noexcept {
 	slowStep_ = stepFor(kOnsetSlowSeconds, sampleRate_);
 	slowFall_ = stepFor(kOnsetSlowFallSeconds, sampleRate_);
 	fadeLength_ = std::max(1, static_cast<int>(std::lround(kRetrigFadeSeconds * sampleRate_)));
+	crownFadeStep_ = 1.0 - std::exp(-1.0 / (kCrownFadeSeconds * sampleRate_));
 	ear_.prepare(sampleRate_);
 	minHitSamples_ = static_cast<uint64_t>(std::max(1L, std::lround(kMinHitSeconds * sampleRate_)));
 	quietLimit_ = static_cast<uint64_t>(std::lround(kQuietSeconds * sampleRate_));
@@ -426,6 +427,7 @@ void Pinwheel::reset() noexcept {
 	ear_.reset();
 	crownTheta_ = 0.0;
 	crownHz_ = 0.0;
+	crownFade_ = 1.0;
 	lastCrown_ = 0.0;
 	pendingRetrig_ = false;
 	fadeLeft_ = 0;
@@ -555,7 +557,7 @@ Pinwheel::RotorLaw Pinwheel::lawOf(int k) const noexcept {
 	// TRACKING THE SOUND's PITCH: Top x the pitch last heard clearly over middle C (held while none is clear), at the
 	// Crown's Ratio (as the crown turns at the heard pitch x Ratio), whether or not the Crown is on.
 	if (r.track == static_cast<int>(Track::Pitch) && ear_.hz() > 0.0) {
-		top = std::min(top * ear_.hz() * ratioOf(target_.crownRatio) / kTrackRefHz, 4000.0);
+		top = std::min(top * ear_.hz() * crownRatioOf(target_.crownNum, target_.crownDen) / kTrackRefHz, 4000.0);
 	}
 	return { massOf(r.mass), dragOf(r.drag), top };
 }
@@ -794,16 +796,26 @@ void Pinwheel::advance(int n) noexcept {
 		a.turn = static_cast<float>(spinTurn);
 		// THE CROWN: an audio-rate spinner at the heard pitch x Ratio, its window as deep as the pitch is clear.
 		if (target_.crownOn && ear_.hz() > 0.0) {
-			crownHz_ = std::min(ear_.hz() * ratioOf(target_.crownRatio), 0.45 * sampleRate_);
+			// AT THE HEARD PITCH x NUM / DEN; near Nyquist the ring fades to the dry sound (smoothed, so no step), the turn
+			// itself held under kCrownFadeTo x the rate where it is no longer heard.
+			const double hz = ear_.hz() * crownRatioOf(target_.crownNum, target_.crownDen);
+			const double fadeTo = crownNyquistFadeOf(hz, sampleRate_);
+			crownFade_ += (fadeTo - crownFade_) * crownFadeStep_;
+			if (std::fabs(fadeTo - crownFade_) < kCrownFadeLand) {
+				crownFade_ = fadeTo; // landed: exactly the dry sound past the band, exactly the full ring under it
+			}
+			crownHz_ = std::min(hz, kCrownFadeTo * sampleRate_);
 			crownTheta_ += crownHz_ / sampleRate_;
 			crownTheta_ -= std::floor(crownTheta_);
-			a.crown = static_cast<float>(crownWindowOf(crownTheta_, ear_.confidence()));
+			a.crown = static_cast<float>(crownWindowOf(crownTheta_, ear_.confidence()) * crownFade_);
+			a.crownFade = static_cast<float>(crownFade_);
 			a.crownConfidence = static_cast<float>(ear_.confidence());
 		}
 		else {
 			crownHz_ = 0.0;
 			a.crown = 0.0f;
 			a.crownConfidence = 0.0f;
+			a.crownFade = static_cast<float>(crownFade_); // held while nothing is heard
 		}
 		a.crownAngle = static_cast<float>(crownTheta_);
 		beatsHead_ += bps;
@@ -1168,8 +1180,10 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 		lastCrown_ = a.crown;
 		lastCrownAngle_ = a.crownAngle;
 		lastCrownConfidence_ = a.crownConfidence;
+		lastCrownFade_ = a.crownFade;
 		if (target_.crownOn && a.crownConfidence > 0.0f) {
-			const double amount = std::clamp(static_cast<double>(target_.crownDepth), 0.0, 1.0) * overall * a.crownConfidence;
+			const double amount = std::clamp(static_cast<double>(target_.crownDepth), 0.0, 1.0) * overall * a.crownConfidence
+			                      * static_cast<double>(a.crownFade);
 			const double g = crownGainOf(a.crownAngle, amount);
 			lastCrownGain_ = g;
 			wl *= g;
