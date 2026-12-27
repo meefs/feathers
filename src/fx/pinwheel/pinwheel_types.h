@@ -79,7 +79,8 @@ enum class Param : int {
 	Depth,     ///< 0..1: how hard the petals act — every effect's Depth, scaled
 	Brake,     ///< Off/On: every rotor brakes to a stop
 	BrakeTime, ///< log2 s: how long the Brake takes to stop a rotor of the default Mass from its Top
-	Retrig,    ///< Off/On: a note snaps every rotor's angle back to its start (Phase), speeds untouched
+	Retrig,    ///< Off/On: a note snaps every rotor's angle back to its start (Phase)
+	RetrigMode, ///< Phase (speeds carry on) / Restart (every rotor's speed to 0 as well): what a retrigger resets
 	Phase,     ///< 0..1 of a turn: where a retrigger lands, and an offset of the whole pattern
 	CrownOn,    ///< Off/On: the crown ring, an audio-rate spinner at the sound's own pitch
 	CrownRatio, ///< its turns per cycle of the pitch (kRatios)
@@ -247,6 +248,10 @@ inline constexpr double kTrackRefHz = 261.6255653005986;
 /// WHAT A ROTOR's TOP FOLLOWS: nothing, the played note, or the pitch the crown's ear hears in the sound.
 enum class Track : int { Off, Note, Pitch, kCount };
 inline constexpr const char* kTrackNames[] = { "Off", "Note", "Pitch" };
+/// WHAT A RETRIGGER RESETS: Phase snaps the angles (speeds carry on); Restart snaps them and stops every rotor dead, so
+/// each note winds the pattern up from rest over Mass, Wind, Drive and Governor.
+enum class RetrigMode : int { Phase, Restart, kCount };
+inline constexpr const char* kRetrigModeNames[] = { "Phase", "Restart" };
 /// THE CROWN: an audio-rate spinner at the heard pitch x Ratio. Its window is confidence x (1 - cos 2 pi turn) / 2, a
 /// smooth ring the clearer the pitch the deeper (the Crown output).
 /// ITS EFFECT, FROM NONE THROUGH AM TO A TRUE RING, one smooth law: with e = Crown Depth x overall x confidence, the sound
@@ -657,9 +662,12 @@ struct RingRead {
 ///   PAN Width w: the side signal x (1 - w x Depth x window) before the throw.
 /// RETRIG AND PHASE: a rotor's effective angle is its turns plus an offset — Phase for rotor 1 and a free rotor, Ratio x
 /// Phase for a clutched one — so Phase turns the whole pattern. A retrigger (a note, Retrig on) snaps rotor 1's and every
-/// unlocked rotor's turns to 0 (a locked one follows rotor 1), so the angles land on Phase and Ratio x Phase; speeds
-/// carry on. The jump is crossfaded over kRetrigFadeSeconds: the old pattern runs on beneath the new and fades out, the
-/// windows and Spin both, so no petal edge or output steps.
+/// unlocked rotor's turns to 0 (a locked one follows rotor 1), so the angles land on Phase and Ratio x Phase. In the
+/// Phase mode speeds carry on; in Restart every rotor's speed is set to exactly 0 on that sample too (a locked one
+/// follows rotor 1's 0), and from the next it winds up by its own law from rest — a gust that arrived with the note lands
+/// there, on the first sample from rest, rather than being lost to the stop. The jump is crossfaded over
+/// kRetrigFadeSeconds: the old pattern runs on beneath the new, at the speed it had, and fades out, the windows and Spin
+/// both, so no petal edge or output steps.
 inline constexpr double kRetrigFadeSeconds = 0.003;
 inline constexpr double kCrushToneOctaves = 8.0;
 inline constexpr double kDriveGain = 9.0;
@@ -1044,8 +1052,14 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,
 	 .tooltip = "On: every note played into the lane snaps the rotors back to Phase, so the pattern starts on the note — "
-	            "rotor 1 at Phase, a clutched rotor at Ratio x Phase, a free one at Phase. Their speeds carry on. The "
+	            "rotor 1 at Phase, a clutched rotor at Ratio x Phase, a free one at Phase. Mode says whether their speeds carry on. The "
 	            "Trig pad stays a gust", .shortName = "Retrig"},
+	{.key = "pinwheel_retrig_mode", .name = "Pinwheel Retrig Mode",
+	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kRetrigModeNames,
+	 .modulatable = false, .offsetsMayLeaveRange = false,
+	 .tooltip = "What a retrigger resets. Phase: the angles snap back and the rotors keep their speed. Restart: the "
+	            "angles snap back and every rotor stops dead, so each note winds the pattern up from rest over its "
+	            "Mass, the wind, Drive and the Governor", .shortName = "Mode"},
 	{.key = "pinwheel_phase", .name = "Pinwheel Phase",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = fx::ParamUnit::Number, .names = {},
 	 .modulatable = true, .offsetsMayLeaveRange = false,
@@ -1296,6 +1310,7 @@ struct Settings {
 	bool brake = false;
 	float brakeTime = static_cast<float>(kBrakeLog2Default);
 	bool retrig = false;
+	int retrigMode = static_cast<int>(RetrigMode::Phase);
 	float phase = 0.0f;
 	bool crownOn = false;
 	int crownRatio = kRatioOne;

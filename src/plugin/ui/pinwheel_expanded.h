@@ -62,8 +62,9 @@
 //   └───────────────────────────┘ └───────────────────────────┘ └────────────────────────┘
 //   ──────────────────────────────────────────────────────────────────────────────────────────────
 //   WIND & FEEDS                                       AROUND           [Seed ]   HP ▭▭       (◦)Mix·Dub
-//   (◉)[Hits ][Clock  ](◦)Gust (◦)Breeze [Retrig](◦)Phase (◦)Doppler (◦)Air [Clock]   [Sub Thru]
-//      [Notes][Poisson]
+//   (◉)[Hits  ][Clock  ](◦)Gust (◦)Breeze (◦)Phase (◦)Doppler (◦)Air [Clock]   [Sub Thru]
+//      [Notes ][Poisson]
+//      [Retrig][Phase/Restart]
 //
 // A control whose gate is closed is hidden (the honesty rule): Poisson, and the Symmetry coordinates but the zone's.
 // Greyed, because a control on this face wakes it: an effect's knobs while no rotor routed to it is on (its chips and
@@ -240,6 +241,7 @@ private:
 	std::unique_ptr<Knob> gust_;
 	std::unique_ptr<Knob> breeze_;
 	std::unique_ptr<SwitchChip> retrig_; ///< a note snaps the pattern back to Phase
+	std::unique_ptr<SwitchChip> retrigMode_; ///< Phase / Restart, beside Retrig: greyed while Retrig is off
 	std::unique_ptr<Knob> phase_;
 	std::unique_ptr<PillStack> around_; ///< AROUND: Doppler and Air, the two-pill form
 	std::unique_ptr<ValueBox> seed_;

@@ -430,6 +430,9 @@ void Pinwheel::reset() noexcept {
 	pendingRetrig_ = false;
 	fadeLeft_ = 0;
 	fadeTheta_ = {};
+	fadeHz_ = {};
+	fadeRestart_ = false;
+	traced_ = kRetrigTrace;
 	retrigs_ = 0;
 	retrigAngles_ = {};
 	beatsHead_ = 0.0;
@@ -659,31 +662,48 @@ void Pinwheel::advance(int n) noexcept {
 		turb_ += (turbTo_ - turb_) * turbStep;
 		const double drive = (wind + breeze) * (1.0 + kTurbulence * turb_);
 		drive_ = drive;
-		const double gust = target_.brake ? 0.0 : pendingGust_;
-		pendingGust_ = 0.0;
+		// A RETRIGGER waiting for this sample, and whether it stops the rotors dead (Restart).
+		const bool retrig = pendingRetrig_;
+		pendingRetrig_ = false;
+		const bool restart = retrig && target_.retrigMode == static_cast<int>(RetrigMode::Restart);
+		// A GUST ARRIVING WITH A RESTART waits a sample: it lands on the first sample from rest, not into the stop.
+		const double gust = target_.brake || restart ? 0.0 : pendingGust_;
+		if (!restart || target_.brake) {
+			pendingGust_ = 0.0;
+		}
 		// THE OFFSET EACH ROTOR's ANGLE CARRIES: Phase for rotor 1 and a free rotor, Ratio x Phase for a clutched one.
 		std::array<double, kRotors> offset {};
 		for (int k = 0; k < kRotors; ++k) {
 			const RotorSettings& rs = target_.rotors[static_cast<size_t>(k)];
 			offset[static_cast<size_t>(k)] = (k > 0 && rs.clutch > 0.0f ? ratioOf(rs.ratio) : 1.0) * phase;
 		}
-		// A RETRIGGER: the old pattern's angles kept to fade out beneath the new, then the turns snapped to 0.
-		const bool retrig = pendingRetrig_;
-		pendingRetrig_ = false;
+		// A RETRIGGER: the old pattern's angles kept to fade out beneath the new (at the speed it had), then the turns
+		// snapped to 0 — and under Restart every speed with them.
 		if (retrig) {
 			for (int k = 0; k < kRotors; ++k) {
 				fadeTheta_[static_cast<size_t>(k)] = rotors_[static_cast<size_t>(k)].theta + offset[static_cast<size_t>(k)];
+				fadeHz_[static_cast<size_t>(k)] = rotors_[static_cast<size_t>(k)].turnHz;
 			}
 			fadeLeft_ = fadeLength_;
+			fadeRestart_ = restart;
+			traced_ = 0;
 			++retrigs_;
 		}
+		const auto rest = [](RotorState& r) {
+			r.s = 0.0;
+			r.turnHz = 0.0;
+			r.theta = 0.0;
+		};
 		// ROTOR 1, the master, always free; rotors 2 and 3 free on their own, or geared to it.
 		stepRotor(rotors_[0], target_.rotors[0], laws[0], drive, gust, Coupling {});
 		if (gust > 0.0) {
 			lastKick_ = gust;
 			kickedSpeed_ = rotors_[0].s;
 		}
-		if (retrig) {
+		if (restart) {
+			rest(rotors_[0]);
+		}
+		else if (retrig) {
 			rotors_[0].theta = 0.0;
 		}
 		Ahead& a = ring_[static_cast<size_t>((read_ + pending_) & (kRing - 1))];
@@ -707,7 +727,10 @@ void Pinwheel::advance(int n) noexcept {
 				else {
 					stepRotor(r, rs, laws[ks], drive, gust,
 					          Coupling { clutch, ratio * rotors_[0].theta, ratio * rotors_[0].turnHz });
-					if (retrig) {
+					if (restart) {
+						rest(r);
+					}
+					else if (retrig) {
 						r.theta = 0.0;
 					}
 				}
@@ -725,8 +748,11 @@ void Pinwheel::advance(int n) noexcept {
 			double across = now.across;
 			if (fadeLeft_ > 0) {
 				// THE OLD PATTERN, RUNNING ON AT THE SAME RATE, faded out beneath the new; its position while it is the larger.
-				fadeTheta_[ks] += r.turnHz / sampleRate_;
-				const RingRead old = rs.on ? ringReadOf(frac(fadeTheta_[ks]), petals, petals_[ks], passHz) : RingRead {};
+				// (UNDER RESTART at the speed it had: the stop belongs to the new pattern, not to the one fading out.)
+				const double oldHz = fadeRestart_ ? fadeHz_[ks] : r.turnHz;
+				const double oldPassHz = fadeRestart_ ? static_cast<double>(petals) * oldHz : passHz;
+				fadeTheta_[ks] += oldHz / sampleRate_;
+				const RingRead old = rs.on ? ringReadOf(frac(fadeTheta_[ks]), petals, petals_[ks], oldPassHz) : RingRead {};
 				window = old.window + fade * (window - old.window);
 				across = old.window > now.window ? old.across : now.across;
 			}
@@ -738,7 +764,8 @@ void Pinwheel::advance(int n) noexcept {
 				const double ahead = spread / static_cast<double>(petals);
 				double windowR = ringReadOf(frac(turn + ahead), petals, petals_[ks], passHz).window;
 				if (fadeLeft_ > 0) {
-					const double oldR = ringReadOf(frac(fadeTheta_[ks] + ahead), petals, petals_[ks], passHz).window;
+					const double oldR = ringReadOf(frac(fadeTheta_[ks] + ahead), petals, petals_[ks],
+					                               fadeRestart_ ? static_cast<double>(petals) * fadeHz_[ks] : passHz).window;
 					windowR = oldR + fade * (windowR - oldR);
 				}
 				a.windowR[ks] = static_cast<float>(windowR);
@@ -756,6 +783,14 @@ void Pinwheel::advance(int n) noexcept {
 		}
 		a.spin = static_cast<float>(spin);
 		a.speed = static_cast<float>(rotors_[0].s);
+		if (traced_ < kRetrigTrace) {
+			for (int k = 0; k < kRotors; ++k) {
+				traceSpeed_[static_cast<size_t>(traced_)][static_cast<size_t>(k)] = rotors_[static_cast<size_t>(k)].s;
+			}
+			traceDrive_[static_cast<size_t>(traced_)] = drive;
+			traceKick_[static_cast<size_t>(traced_)] = gust;
+			++traced_;
+		}
 		a.turn = static_cast<float>(spinTurn);
 		// THE CROWN: an audio-rate spinner at the heard pitch x Ratio, its window as deep as the pitch is clear.
 		if (target_.crownOn && ear_.hz() > 0.0) {

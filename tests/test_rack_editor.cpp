@@ -11750,3 +11750,40 @@ TEST_CASE("Pinwheel's window: each rotor's Spread is a pill on its group's capti
 	(void)view->refresh();
 	CHECK_FALSE(view->rightEarDrawn(0));
 }
+
+TEST_CASE("Pinwheel's window: Retrig's Mode is a chip beside Retrig printing Phase or Restart, greyed while Retrig is off") {
+	namespace pw = fx::pinwheel;
+	Fixture f;
+	const DeviceInstanceId id = f.add(pw::kTraits.tag);
+	REQUIRE(id != kNoInstance);
+	ui::WidgetRegistry registry;
+	auto window = pinwheelWindow(f, id, registry);
+	auto* mode = dynamic_cast<ui::SwitchChip*>(window->widgetForTest(pw::Param::RetrigMode));
+	REQUIRE(mode != nullptr);
+	const visage::Frame* retrig = window->widgetForTest(pw::Param::Retrig);
+	const visage::Frame* clock = window->widgetForTest(pw::Param::FeedClock);
+	const visage::Frame* breeze = window->widgetForTest(pw::Param::Breeze);
+	// BESIDE RETRIG: its row, the next cell (under Clock and Poisson), and clear of Gust's knob.
+	CHECK(mode->y() == retrig->y());
+	CHECK(mode->x() >= retrig->x() + retrig->width());
+	CHECK(mode->x() == clock->x());
+	CHECK(mode->y() >= clock->y() + 2.0f * clock->height());
+	CHECK(mode->x() + mode->width() <= window->widgetForTest(pw::Param::Gust)->x());
+	CHECK(mode->y() + mode->height() <= breeze->y() + breeze->height());
+	CHECK(window->minimumSize().x == 806.0f);
+	// A TWO-WAY PICKER: it prints its value.
+	CHECK(mode->caption() == "Phase");
+	// GREYED WHILE RETRIG IS OFF (Retrig, beside it on this face, wakes it); live with Retrig on.
+	(void)window->updateContent();
+	CHECK_FALSE(mode->enabled());
+	f.bridge.setField(id, static_cast<size_t>(pw::Param::Retrig), 1.0f);
+	(void)window->updateContent();
+	CHECK(mode->enabled());
+	f.bridge.setField(id, static_cast<size_t>(pw::Param::RetrigMode), 1.0f);
+	(void)window->updateContent();
+	CHECK(mode->caption() == "Restart");
+	CHECK(mode->enabled());
+	f.bridge.setField(id, static_cast<size_t>(pw::Param::Retrig), 0.0f);
+	(void)window->updateContent();
+	CHECK_FALSE(mode->enabled());
+}

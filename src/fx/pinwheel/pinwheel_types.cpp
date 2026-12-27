@@ -107,6 +107,7 @@ Row rowOf(const State& state) {
 	putP(Param::Brake, on(s.brake));
 	putP(Param::BrakeTime, s.brakeTime);
 	putP(Param::Retrig, on(s.retrig));
+	putP(Param::RetrigMode, static_cast<float>(s.retrigMode));
 	putP(Param::Phase, s.phase);
 	putP(Param::CrownOn, on(s.crownOn));
 	putP(Param::CrownRatio, static_cast<float>(s.crownRatio));
@@ -181,6 +182,7 @@ State stateOf(const Row& row, size_t fieldsPresent) {
 	s.brake = readOn(Param::Brake);
 	s.brakeTime = readP(Param::BrakeTime);
 	s.retrig = readOn(Param::Retrig);
+	s.retrigMode = std::clamp(static_cast<int>(std::lround(readP(Param::RetrigMode))), 0, static_cast<int>(RetrigMode::kCount) - 1);
 	s.phase = readP(Param::Phase);
 	s.crownOn = readOn(Param::CrownOn);
 	s.crownRatio = std::clamp(static_cast<int>(std::lround(readP(Param::CrownRatio))), 0, static_cast<int>(kRatios.size()) - 1);

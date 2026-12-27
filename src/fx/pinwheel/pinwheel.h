@@ -257,6 +257,15 @@ public:
 	/// HOW MANY RETRIGGERS HAVE LANDED, and each rotor's effective angle (0..1) on the sample the last one did.
 	[[nodiscard]] uint32_t retrigsForTest() const noexcept { return retrigs_; }
 	[[nodiscard]] double retrigAngleForTest(int k) const noexcept { return retrigAngles_[static_cast<size_t>(k)]; }
+	/// FROM THE LAST RETRIGGER's SAMPLE ON (index 0 is that sample), each rotor's speed and the drive the law saw: the first
+	/// kRetrigTrace computed samples, so a test can restate the law from there one sample at a time.
+	static constexpr int kRetrigTrace = 256;
+	[[nodiscard]] int retrigTracedForTest() const noexcept { return traced_; }
+	[[nodiscard]] double retrigSpeedForTest(int n, int k) const noexcept {
+		return traceSpeed_[static_cast<size_t>(n)][static_cast<size_t>(k)];
+	}
+	[[nodiscard]] double retrigDriveForTest(int n) const noexcept { return traceDrive_[static_cast<size_t>(n)]; }
+	[[nodiscard]] double retrigKickForTest(int n) const noexcept { return traceKick_[static_cast<size_t>(n)]; }
 	[[nodiscard]] const CrushDoes& crushForTest() const noexcept { return crush_; }
 	[[nodiscard]] uint64_t effectRunsForTest(Effect e) const noexcept { return effectRuns_[static_cast<size_t>(e)]; }
 	[[nodiscard]] const RepeatDoes& repeatForTest() const noexcept { return repeat_; }
@@ -341,6 +350,12 @@ private:
 	int fadeLeft_ = 0;
 	int fadeLength_ = 1;
 	std::array<double, kRotors> fadeTheta_ {}; ///< the old pattern's effective turns, running on beneath the new
+	std::array<double, kRotors> fadeHz_ {}; ///< Restart: the speed the old pattern runs on at (it had, not the new rest)
+	bool fadeRestart_ = false;
+	int traced_ = 0;
+	std::array<std::array<double, kRotors>, kRetrigTrace> traceSpeed_ {};
+	std::array<double, kRetrigTrace> traceDrive_ {};
+	std::array<double, kRetrigTrace> traceKick_ {};
 	uint32_t retrigs_ = 0;
 	std::array<double, kRotors> retrigAngles_ {};
 	std::array<std::array<float, device::kTickWindow>, static_cast<size_t>(Out::kCount)> window_ {};

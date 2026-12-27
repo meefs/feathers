@@ -1298,6 +1298,174 @@ TEST_CASE("Pinwheel's Retrig: a note snaps rotor 1 to Phase, a locked rotor to R
 	}
 }
 
+namespace {
+
+/// A RETRIGGER LANDED: Retrig on with `mode`, the rotors turning, one note; ticked until the reset has reached the rotors
+/// and the trace from it is full.
+std::unique_ptr<Engine> retriggered(pw::RetrigMode mode, bool feedNotes, std::array<double, 3>& before,
+                                    float* leastSpeedOut = nullptr) {
+	pw::Settings s = retrigBase();
+	s.retrig = true;
+	s.retrigMode = static_cast<int>(mode);
+	s.feedNotes = feedNotes;
+	s.phase = 0.25f;
+	auto e = made(s);
+	runSilent(*e, 0.7);
+	for (int k = 0; k < 3; ++k) {
+		before[static_cast<size_t>(k)] = e->rotorForTest(k).s;
+	}
+	playNote(*e, 60, 10);
+	std::vector<float> l(kTick, 0.0f);
+	std::vector<float> r = l;
+	std::vector<float> speed(kTick, 0.0f);
+	float least = 1.0f;
+	for (int b = 0; b < 16; ++b) {
+		e->tick();
+		if (e->renderWindow(static_cast<size_t>(pw::Out::Speed), speed.data())) {
+			least = std::min(least, *std::min_element(speed.begin(), speed.end()));
+		}
+		e->processStereo(l.data(), r.data(), kTick);
+	}
+	if (leastSpeedOut != nullptr) {
+		*leastSpeedOut = least;
+	}
+	return e;
+}
+
+} // namespace
+
+TEST_CASE("Pinwheel's Retrig Mode Restart: a note stops every rotor dead on the retrigger's sample, then each winds up by its own law from rest") {
+	std::array<double, 3> before {};
+	float leastSpeed = 1.0f;
+	auto e = retriggered(pw::RetrigMode::Restart, false, before, &leastSpeed);
+	REQUIRE(e->retrigsForTest() == 1u);
+	REQUIRE(e->retrigTracedForTest() == Engine::kRetrigTrace);
+	REQUIRE(before[0] > 0.1);
+	REQUIRE(before[2] > 0.1);
+	// THE ANGLES SNAP AS IN PHASE: rotor 1 and the free one at Phase, the locked one at Ratio x Phase.
+	CHECK(e->retrigAngleForTest(0) == 0.25);
+	CHECK(e->retrigAngleForTest(1) == 0.5);
+	CHECK(e->retrigAngleForTest(2) == 0.25);
+	// EXACTLY 0 ON THE RETRIGGER's SAMPLE, every rotor (the locked one following rotor 1's 0).
+	for (int k = 0; k < 3; ++k) {
+		CAPTURE(k);
+		CHECK(e->retrigSpeedForTest(0, k) == 0.0);
+	}
+	// FROM REST BY THE FREE LAW, RESTATED one sample at a time on the drive the law saw (no Governor, no gust here):
+	// s' = clamp(s + (D - c s - (1 - c) s^2 - kStatic) / M dt, 0, max(kMaxSpeed, s)).
+	const double dt = 1.0 / kSampleRate;
+	pw::Settings s = retrigBase();
+	for (const int k : { 0, 2 }) {
+		CAPTURE(k);
+		const double mass = pw::massOf(rot(s, k).mass);
+		const double c = pw::dragOf(rot(s, k).drag);
+		double want = 0.0, worst = 0.0;
+		for (int n = 1; n < Engine::kRetrigTrace; ++n) {
+			CHECK(e->retrigKickForTest(n) == 0.0);
+			want = std::clamp(want + pw::freeAccelOf(want, e->retrigDriveForTest(n), c, mass) * dt, 0.0,
+			                  std::max(pw::kMaxSpeed, want));
+			worst = std::max(worst, std::fabs(e->retrigSpeedForTest(n, k) - want));
+		}
+		CHECK(worst == 0.0);
+		CHECK(e->retrigSpeedForTest(Engine::kRetrigTrace - 1, k) > 0.0); // it is winding up
+		CHECK(e->retrigSpeedForTest(Engine::kRetrigTrace - 1, k) < 0.5 * before[static_cast<size_t>(k)]);
+	}
+	// THE LOCKED ROTOR FOLLOWS ROTOR 1: Ratio 2 x its turning, shared in its own Top.
+	for (int n = 0; n < Engine::kRetrigTrace; ++n) {
+		CHECK(e->retrigSpeedForTest(n, 1) * e->rotorForTest(1).topHz
+		      == doctest::Approx(2.0 * e->retrigSpeedForTest(n, 0) * e->rotorForTest(0).topHz).epsilon(1e-12));
+	}
+	// THE SPEED OUTPUT READS THE STOP: exactly 0 on the retrigger's sample.
+	CHECK(leastSpeed == 0.0f);
+}
+
+TEST_CASE("Pinwheel's Retrig Mode Restart with the Notes feed: the note's gust lands on the first sample from rest, not into the stop") {
+	std::array<double, 3> before {};
+	auto e = retriggered(pw::RetrigMode::Restart, true, before);
+	REQUIRE(e->retrigsForTest() == 1u);
+	CHECK(e->retrigSpeedForTest(0, 0) == 0.0);
+	REQUIRE(e->retrigKickForTest(1) > 0.0);
+	pw::Settings s = retrigBase();
+	const double mass = pw::massOf(rot(s, 0).mass);
+	const double c = pw::dragOf(rot(s, 0).drag);
+	const double want = pw::freeAccelOf(0.0, e->retrigDriveForTest(1), c, mass) / kSampleRate + e->retrigKickForTest(1) / mass;
+	CHECK(e->retrigSpeedForTest(1, 0) == want);
+}
+
+TEST_CASE("Pinwheel's Retrig Mode Phase: the speeds run through the note as they would with no note at all") {
+	std::array<double, 3> before {};
+	float leastSpeed = 0.0f;
+	auto e = retriggered(pw::RetrigMode::Phase, false, before, &leastSpeed);
+	CHECK(leastSpeed > 0.05f); // the Speed output never stops
+	REQUIRE(e->retrigsForTest() == 1u);
+	// THE SAME ENGINE WITH NO NOTE, run to the same sample: the speeds are those, to the bit.
+	pw::Settings s = retrigBase();
+	s.retrig = true;
+	s.phase = 0.25f;
+	auto ref = made(s);
+	runSilent(*ref, 0.7);
+	std::vector<float> l(kTick, 0.0f);
+	std::vector<float> r = l;
+	while (ref->advancedForTest() < e->advancedForTest()) {
+		ref->tick();
+		ref->processStereo(l.data(), r.data(), kTick);
+	}
+	REQUIRE(ref->advancedForTest() == e->advancedForTest());
+	for (int k = 0; k < 3; ++k) {
+		CAPTURE(k);
+		CHECK(e->rotorForTest(k).s == ref->rotorForTest(k).s);
+		CHECK(e->retrigSpeedForTest(0, k) > 0.05);
+	}
+}
+
+TEST_CASE("Pinwheel's Restart is as smooth as Phase: the gated output steps no more on a Restart than the crossfaded snap allows") {
+	const auto run = [](bool note, pw::RetrigMode mode, double& maxStep) {
+		pw::Settings s = base();
+		s.breeze = 0.5f;
+		s.retrig = true;
+		s.retrigMode = static_cast<int>(mode);
+		s.phase = 0.5f;
+		only(s, pw::Effect::Gate, 1.0f);
+		rot(s, 0).edge = 0.0f;
+		rot(s, 0).width = 0.5f;
+		rot(s, 0).petals = 1;
+		rot(s, 0).topRate = -1.0f;
+		auto e = made(s);
+		runSilent(*e, 1.0);
+		if (note) {
+			playNote(*e, 60, 20);
+		}
+		maxStep = 0.0;
+		float prev = 0.5f;
+		for (int n = 0; n < 24000; ++n) {
+			float l = 0.5f;
+			float r = 0.5f;
+			if (n % kTick == 0) {
+				e->tick();
+			}
+			e->processStereo(&l, &r, 1);
+			if (n > 0) {
+				maxStep = std::max(maxStep, static_cast<double>(std::fabs(l - prev)));
+			}
+			prev = l;
+		}
+		REQUIRE(e->retrigsForTest() == (note ? 1u : 0u));
+	};
+	double natural = 0.0, phase = 0.0, restart = 0.0;
+	run(false, pw::RetrigMode::Phase, natural);
+	run(true, pw::RetrigMode::Phase, phase);
+	run(true, pw::RetrigMode::Restart, restart);
+	const double fadeSamples = std::lround(pw::kRetrigFadeSeconds * kSampleRate);
+	CAPTURE(natural);
+	CAPTURE(phase);
+	CAPTURE(restart);
+	MESSAGE("largest step: no note " << natural << ", Phase " << phase << ", Restart " << restart << ", fade bound "
+	                                   << natural + 0.5 * 1.05 / fadeSamples);
+	// THE STOP ADDS NO STEP OF ITS OWN: within the fade's own slope over the petals' natural slope, as the snap is.
+	CHECK(restart <= natural + 0.5 * 1.05 / fadeSamples);
+	CHECK(restart > natural); // it did land
+}
+
 TEST_CASE("Pinwheel without Retrig: a note does nothing to the phase — the angles run as with no note at all") {
 	pw::Settings s = retrigBase();
 	s.phase = 0.4f;
@@ -2379,10 +2547,10 @@ TEST_CASE("every control's row is its own: Pinwheel's keys, by Param, restated")
 		{ 0, "pinwheel_enabled" }, { 1, "pinwheel_hits" }, { 2, "pinwheel_clock" }, { 3, "pinwheel_notes" },
 		{ 4, "pinwheel_rate" }, { 5, "pinwheel_poisson" }, { 6, "pinwheel_trig" }, { 7, "pinwheel_wind" },
 		{ 8, "pinwheel_gust" }, { 9, "pinwheel_breeze" }, { 10, "pinwheel_depth" }, { 11, "pinwheel_brake" },
-		{ 12, "pinwheel_brake_time" }, { 13, "pinwheel_retrig" }, { 14, "pinwheel_phase" },
-		{ 15, "pinwheel_crown_on" }, { 16, "pinwheel_crown_ratio" }, { 17, "pinwheel_crown_depth" },
+		{ 12, "pinwheel_brake_time" }, { 13, "pinwheel_retrig" }, { 14, "pinwheel_retrig_mode" }, { 15, "pinwheel_phase" },
+		{ 16, "pinwheel_crown_on" }, { 17, "pinwheel_crown_ratio" }, { 18, "pinwheel_crown_depth" },
 	};
-	int at = 18;
+	int at = 19;
 	const char* body[] = { "mass", "drag", "top", "track", "drive", "governor", "steps", "petals", "width", "outline",
 		                   "sym", "sym_width", "sym_edge", "sym_phase", "sym_asym", "sym_twist", "spread" };
 	for (int k = 0; k < 3; ++k) {

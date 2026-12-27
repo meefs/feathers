@@ -155,6 +155,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	gust_ = knob(pw::Param::Gust, "Gust");
 	breeze_ = knob(pw::Param::Breeze, "Breeze");
 	retrig_ = chip(pw::Param::Retrig, "Retrig");
+	retrigMode_ = chip(pw::Param::RetrigMode, "Mode"); // a two-way picker: it prints Phase or Restart
 	phase_ = knob(pw::Param::Phase, "Phase");
 	around_ = std::make_unique<PillStack>(
 	    std::array<PillStack::Spec, 2> { PillStack::Spec { &control(pw::Param::Doppler), nullptr, "Doppler" },
@@ -278,7 +279,7 @@ PinwheelExpanded::PinwheelExpanded(backplane::DeviceHost& host, WidgetRegistry& 
 	for (visage::Frame* fr : std::initializer_list<visage::Frame*> {
 	         view_.get(), windFader_.get(), depthFader_.get(), windMeter_.get(), speedMeter_.get(), brake_.get(), brakeTime_.get(),
 	         crownOn_.get(), crownRatio_.get(), crownDepth_.get(), trig_.get(),
-	         hits_.get(), notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), retrig_.get(), phase_.get(),
+	         hits_.get(), notes_.get(), clock_.get(), poisson_.get(), gust_.get(), breeze_.get(), retrig_.get(), retrigMode_.get(), phase_.get(),
 	         around_.get(),
 	         seed_.get(), rate_.get(), hpWet_.get(), subThru_.get(), mix_.get() }) {
 		addChild(fr);
@@ -564,8 +565,6 @@ void PinwheelExpanded::layOut() {
 	// THE MASTER STRIP: WIND & FEEDS, AROUND, Seed and the Clock, HP and Sub Thru, and Mix, the one reached for most, last.
 	stripY_ = groupsTop + kGroupHeight + 0.5f * kRowGap;
 	const float y = groupsTop + kGroupHeight + kRowGap + kLabelHeight;
-	const auto pairTop = [&](float rowY) { return rowY + 0.5f * kCellHeight - 0.5f * kStackGap - SwitchChip::kHeight; };
-	const auto pairLow = [&](float rowY) { return rowY + 0.5f * kCellHeight + 0.5f * kStackGap; };
 	const float chipCell = 52.0f;
 	trig_->setBounds(left + 0.5f * (kCell - TrigPad::kDiameter), y + 0.5f * (kCellHeight - TrigPad::kDiameter), TrigPad::kDiameter,
 	                 TrigPad::kDiameter);
@@ -578,8 +577,13 @@ void PinwheelExpanded::layOut() {
 		retrig_->setBounds(x + 2.0f, stackTop + 2.0f * (SwitchChip::kHeight + 2.0f), chipCell - 4.0f, SwitchChip::kHeight);
 	}
 	x += chipCell;
-	clock_->setBounds(x + 2.0f, pairTop(y), chipCell - 4.0f, SwitchChip::kHeight);
-	poisson_->setBounds(x + 2.0f, pairLow(y), chipCell - 4.0f, SwitchChip::kHeight);
+	// CLOCK AND POISSON OVER RETRIG's MODE: the same three rows, so the Mode sits beside the Retrig it qualifies.
+	{
+		const float stackTop = y + 0.5f * (kCellHeight - 3.0f * SwitchChip::kHeight - 2.0f * 2.0f);
+		clock_->setBounds(x + 2.0f, stackTop, chipCell - 4.0f, SwitchChip::kHeight);
+		poisson_->setBounds(x + 2.0f, stackTop + SwitchChip::kHeight + 2.0f, chipCell - 4.0f, SwitchChip::kHeight);
+		retrigMode_->setBounds(x + 2.0f, stackTop + 2.0f * (SwitchChip::kHeight + 2.0f), chipCell - 4.0f, SwitchChip::kHeight);
+	}
 	poisson_->setVisible(isLive(pw::Param::Poisson));
 	x += chipCell;
 	gust_->setBounds(x, y, kCell, kCellHeight);
@@ -662,6 +666,8 @@ void PinwheelExpanded::refreshGreys() {
 		                         == static_cast<long>(pw::Track::Pitch));
 	}
 	crownRatio_->setEnabled(crown || tracksPitch);
+	// RETRIG's MODE: what a retrigger resets, so it waits on Retrig (a chip beside it on this face wakes it).
+	retrigMode_->setEnabled(host_.fieldAt(device_, static_cast<size_t>(pw::Param::Retrig)) >= 0.5f);
 	crownDepth_->setActive(crown);
 	const bool filtering = host_.fieldAt(device_, static_cast<size_t>(pw::Param::HpWet)) > static_cast<float>(fx::kWetHighpassLog2Min);
 	subThru_->setEnabled(filtering && host_.fieldAt(device_, static_cast<size_t>(pw::Param::Mix)) > 0.0f);
@@ -823,6 +829,7 @@ visage::Frame* PinwheelExpanded::widgetForTest(pw::Param p) const {
 	case pw::Param::Gust: return gust_.get();
 	case pw::Param::Breeze: return breeze_.get();
 	case pw::Param::Retrig: return retrig_.get();
+	case pw::Param::RetrigMode: return retrigMode_.get();
 	case pw::Param::Phase: return phase_.get();
 	case pw::Param::Depth: return depthFader_.get();
 	case pw::Param::Brake: return brake_.get();

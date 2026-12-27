@@ -32,9 +32,12 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
       Notes and Trig are the same; Hits and Wind follow the sound.
   - Trig: the house trigger, a gust on demand.
   - Retrig: a chip. While it is on, every note played into the lane snaps the rotors back to their start, so the
-    pattern begins on the note: rotor 1 lands at Phase, a clutched rotor at Ratio x Phase, a free one at Phase. Only
-    the angles snap. The speeds carry on, so a spun-up pinwheel keeps its momentum through the note. Separate from
-    Trig, which stays a gust.
+    pattern begins on the note: rotor 1 lands at Phase, a clutched rotor at Ratio x Phase, a free one at Phase. Separate
+    from Trig, which stays a gust.
+  - Retrig's Mode, a chip beside it printing Phase or Restart, greyed while Retrig is off. Phase (the default): only
+    the angles snap, and the speeds carry on, so a spun-up pinwheel keeps its momentum through the note. Restart: the
+    angles snap and every rotor stops dead, so each note winds the pattern up from rest over its Mass, the wind, Drive
+    and the Governor. The Speed output reads the stop.
   - Phase (0 to 360 degrees): where a retrigger lands. Whether or not Retrig is on, it also turns the whole pattern by
     its value, so it is a modulatable offset too.
   - Breeze: a steady wind that keeps the rotors turning when the sound doesn't blow.
@@ -281,9 +284,13 @@ armable and routable).
   floored at its own share. At k = 0 it is the symmetric outline, to the bit (`skewedAcrossOf`).
 - **Retrig and Phase.** A rotor's effective angle is its turns plus an offset: Phase for rotor 1 and a free rotor,
   Ratio x Phase for a clutched one. A retrigger (a note, Retrig on) lands on the rotors' next computed sample, as a
-  Notes gust does. It sets rotor 1's turns and every unlocked rotor's to 0; a locked rotor follows rotor 1. The jump is
-  crossfaded over 3 ms: the old pattern runs on at the same rate beneath the new and fades out, in the windows (and so
-  in every effect, Repeat's slices included) and in Spin, so no edge steps. The governor still pulls the turns back to
+  Notes gust does. It sets rotor 1's turns and every unlocked rotor's to 0; a locked rotor follows rotor 1. Under
+  Restart it sets every speed to exactly 0 on that sample as well (the locked rotor's following rotor 1's), and each
+  free rotor then steps its own law from rest. A gust that came with the note (the Notes feed) waits one sample, so it
+  lands on the first sample from rest instead of being lost to the stop. The jump is crossfaded over 3 ms: the old
+  pattern runs on beneath the new and fades out, at the rate it had (under Restart too, so the stop belongs to the new
+  pattern only), in the windows (and so in every effect, Repeat's slices included) and in Spin, so no edge steps. The
+  stop itself adds no step: a gated output's largest step through a Restart equals the Phase snap's. The governor still pulls the turns back to
   the song's grid over its time. Doppler's delay follows the new angle at once.
 - **The crown's ear** is the YIN difference function over a copy of the sound lowpassed and decimated to about
   12 kHz. Every 256 decimated samples, over the last 768 (two periods of 30 Hz), it takes d'(tau), the
