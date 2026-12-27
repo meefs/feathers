@@ -28,6 +28,7 @@
 
 #include "fx/drum/drum_types.h"
 #include "fx/owltt/owltt.h"
+#include "fx/pinwheel/pinwheel_types.h"
 #include "fx/owltt/owltt_types.h"
 #include "fx/disperser/disperser_types.h"
 #include "fx/comp/comp_types.h"
@@ -429,6 +430,14 @@ int framesFor(const device::Descriptor& desc, int base) {
 	// (End, Fade Out and the loop's wrap are heard).
 	if (device::sameTag(desc.traits.tag, fx::fmsource::kTraits.tag)) {
 		return std::max(base, 1024);
+	}
+	// **PINWHEEL IS A WIRE UNTIL A ROTOR TURNS INTO A PETAL, AND BETWEEN PETALS.** At its defaults rotor 1 rests between
+	// petals and the sound's own wind takes it into the first: MEASURED, 13,188 samples (0.27 s) on a 0.25 noise probe at
+	// 48 kHz. And at its defaults it turns at most 2 Hz, so the partition case's 256 frames see either a petal or a gap
+	// whole: 30,336 (a whole number of ticks) is the first warm-up MEASURED to put the parked run inside a petal for the
+	// window (208 of 256 samples touched) with the two runs differing at all 256. It serves every sweep that asks.
+	if (device::sameTag(desc.traits.tag, fx::pinwheel::kTraits.tag)) {
+		return std::max(base, 30336);
 	}
 	// **A MARBLE LANDS A FALL AFTER IT DROPS, AND MOST OF ITS CONTROLS ARE HEARD ONLY ON THE RAMP BELOW.** At 60% up their spans
 	// (`variedRowFor`) the fall is 0.5 s (Height), the top ramp lasts 0.3 s from the first landing (Slope: a marble moves along it
@@ -1388,7 +1397,9 @@ TEST_CASE("EVERY device with a NOTE road: fields and notes may arrive in either 
 	// WAX JOINS IT (2026-12-24) for Marble Run's reason: a note lights the candle (Notes) or moves the pool (Track) through
 	// its NOTE road, and its note context is only the tick phase. Held by value in test_fx_candle ("Wax's feeds...",
 	// "Track: the pool follows the played note...").
-	const std::vector<std::string> tickOnlyListeners { "Marble Run", "Wax" };
+	// PINWHEEL JOINS IT (2026-12-25): a note is a gust (Notes) or moves Top (Track) through its NOTE road, its note context
+	// only the tick phase. Held by value in test_fx_pinwheel ("Pinwheel's feeds...").
+	const std::vector<std::string> tickOnlyListeners { "Marble Run", "Wax", "Pinwheel" };
 	std::vector<std::string> readsTickOnly;
 	for (const device::Descriptor* desc : devices) {
 		if (desc->audio->setNoteContext == nullptr) {
@@ -1598,7 +1609,7 @@ TEST_CASE("EVERY device with a NOTE road: fields and notes may arrive in either 
 	CHECK(throughMembers == reachesOnlyThroughMembers);
 	// THE FM RACK IS LISTED WITH THE GENERATORS (an empty one adds nothing to a probe, so the probe sweeps are blind on it); its note does reach its lanes, which test_fm_rack holds.
 	std::sort(readsTickOnly.begin(), readsTickOnly.end());
-	CHECK(readsTickOnly == std::vector<std::string> { "Drum", "FM", "Marble Run", "Wax" });
+	CHECK(readsTickOnly == std::vector<std::string> { "Drum", "FM", "Marble Run", "Pinwheel", "Wax" });
 }
 
 TEST_CASE("EVERY device with a MONO road: it is the stereo road's left channel, sample for sample") {
@@ -2026,6 +2037,34 @@ TEST_CASE("EVERY audio device: the tail reaches exact silence, or is named as on
 			CHECK_FALSE(dev.ops->holdsTail(dev.mem));
 			continue;
 		}
+		if (device::sameTag(desc->traits.tag, fx::pinwheel::kTraits.tag)) {
+			// **PINWHEEL's ROTORS TURN ON SILENCE, BY DESIGN, AND IT SAYS SO**: the varied row's Breeze and Governors move them,
+			// the picture and the outputs carry that motion, so it holds while something can turn them. The sound itself
+			// still falls to exact silence promptly. With nothing to turn them (Breeze and Governors at 0, the Brake on) the
+			// rotors stop and it lets go, the silence exact throughout.
+			CHECK_MESSAGE(lastNonZeroBlock < silentBlocks / 2, "Pinwheel still sounding halfway through the silence");
+			CHECK(holdsAtEnd);
+			DeviceRow still = row;
+			namespace pw = fx::pinwheel;
+			still.field[static_cast<size_t>(pw::Param::Breeze)] = 0.0f;
+			still.field[static_cast<size_t>(pw::Param::Brake)] = 1.0f;
+			for (int k = 0; k < pw::kRotors; ++k) {
+				still.field[static_cast<size_t>(pw::rotorParam(k, pw::RField::Governor))] = 0.0f;
+			}
+			dev.fields(still);
+			bool exact = true;
+			for (int b = 0; b < 400; ++b) {
+				std::fill(l.begin(), l.end(), 0.0f);
+				std::fill(r.begin(), r.end(), 0.0f);
+				dev.process(l.data(), r.data(), kFrames);
+				for (int i = 0; i < kFrames; ++i) {
+					exact = exact && l[i] == 0.0f && r[i] == 0.0f;
+				}
+			}
+			CHECK(exact);
+			CHECK_FALSE(dev.ops->holdsTail(dev.mem));
+			continue;
+		}
 		if (device::sameTag(desc->traits.tag, fx::noise::kTraits.tag)) {
 			// **NOISE GENERATES: WITH LEVEL UP IT SOUNDS FOR EVER, BY DESIGN, AND SAYS SO** (backlog MZ). The rule's third
 			// clause: a device that sustains by design stays awake, and no timeout. So the varied row (Level up) sounds to
@@ -2433,6 +2472,43 @@ DeviceRow honestyBaseFor(const device::Descriptor& desc) {
 		row.field[static_cast<size_t>(fx::candle::Param::NoiseFilterLow)] = 0.3137f;
 		row.field[static_cast<size_t>(fx::candle::Param::GritWarm)] = 0.3137f;
 	}
+	// **PINWHEEL** heard whole within 2048 frames (`honestyFramesFor`): the Clock feed on, whose first light lands at sample 0 and
+	// kicks its lightest rotors (62.5 ms) to full speed at once, at a fast Top (32 turns a beat), so the petals pass from
+	// the start; Phase putting rotor 1 inside a petal at rest; a full Breeze; all three rotors on, 2 and 3 half clutched (so
+	// their own law and the clutch both act), each with a Governor (so Steps acts) and its Symmetry coordinates off 0 (so
+	// the zone and its coordinate act); every effect routed to every rotor at a working Depth, the Filter's Type on; and
+	// Repeat's shortest Slice (1/64: 1,500 samples at the fixture's 120 BPM), so its first repeat lands inside the probe.
+	if (device::sameTag(desc.traits.tag, fx::pinwheel::kTraits.tag)) {
+		namespace pw = fx::pinwheel;
+		const auto set = [&](pw::Param p, double v) { row.field[static_cast<size_t>(p)] = static_cast<float>(v); };
+		set(pw::Param::Breeze, 1.0);
+		set(pw::Param::FeedClock, 1.0);
+		for (int k = 0; k < pw::kRotors; ++k) {
+			set(pw::rotorParam(k, pw::RField::On), 1.0);
+			set(pw::rotorParam(k, pw::RField::Top), 5.0);
+			set(pw::rotorParam(k, pw::RField::Mass), pw::kMassLog2Min);
+			set(pw::rotorParam(k, pw::RField::Governor), 0.5);
+			for (const pw::RField z : { pw::RField::SymWidth, pw::RField::SymEdge, pw::RField::SymPhase, pw::RField::SymAsym,
+			                            pw::RField::SymTwist }) {
+				set(pw::rotorParam(k, z), 0.7);
+			}
+			if (k > 0) {
+				set(pw::rotorParam(k, pw::RField::Clutch), 0.5);
+			}
+		}
+		for (int e = 0; e < pw::kEffects; ++e) {
+			const auto effect = static_cast<pw::Effect>(e);
+			for (int k = 0; k < pw::kRotors; ++k) {
+				set(pw::effectRoute(effect, k), 1.0);
+			}
+			if (effect != pw::Effect::Filter) {
+				set(pw::kEffectParams[static_cast<size_t>(e)].depth, 0.8);
+			}
+		}
+		set(pw::Param::FilterType, static_cast<double>(pw::FilterType::LP));
+		set(pw::Param::Phase, 0.125); // rotor 1's first petal's centre (of four)
+		set(pw::Param::RepeatSlice, 0.0);
+	}
 	return row;
 }
 
@@ -2442,6 +2518,11 @@ int honestyFramesFor(const device::Descriptor& desc, int base) {
 	}
 	if (device::sameTag(desc.traits.tag, fx::candle::kTraits.tag)) {
 		return std::max(base, 57600); // 1.2 s at 48 kHz: see `honestyBaseFor`
+	}
+	if (device::sameTag(desc.traits.tag, fx::pinwheel::kTraits.tag)) {
+		// 43 ms: everything is heard from sample 0 at `honestyBaseFor`'s row but Repeat, whose first pass of a slice is the
+		// live sound (1,500 samples at its shortest). Not `framesFor`'s, which waits on its defaults.
+		return std::max(base, 2048);
 	}
 	return framesFor(desc, base);
 }
@@ -3450,6 +3531,18 @@ std::vector<std::string> honestyExpected() {
 	// entries and running the sweep. COMP's would be heard even on a mono probe since backlog LE: M/S Limit splits its
 	// lookahead between the Mid/Side stage and the L/R stage after decoding (`comp::midSideLookaheadFor`), so it ramps
 	// over half the lookahead L/R does.
+	// **PINWHEEL's BRAKE TIME IS HOW LONG A TURNING ROTOR TAKES TO STOP**, and each arrangement is a device built fresh: one
+	// with the Brake on brakes from rest, where there is nothing to stop. It is heard braking a rotor already turning
+	// (`test_fx_pinwheel`, "Pinwheel's Brake stops a rotor from Top in Brake Time ..."), which this sweep does not do.
+	expected.push_back("Pinwheel :: Pinwheel Brake Time");
+	// **THE CROWN RINGS AT THE PITCH IT HEARS**, and noise has none (its ear's window alone is 768 samples): On, Numerator,
+	// Denominator, Glide (a slide between two pitches) and Depth are heard on a pitched sound (`test_fx_pinwheel`, the crown's cases).
+	for (const char* c : { "On", "Numerator", "Denominator", "Glide", "Depth" }) {
+		expected.push_back(std::string("Pinwheel :: Pinwheel Crown ") + c);
+	}
+	// **STUTTER SHORTENS THE SECOND REPEAT ON**, which begins 1.5 slices in, past the probe: heard in `test_fx_pinwheel`
+	// ("Repeat Stutter").
+	expected.push_back("Pinwheel :: Pinwheel Repeat Stutter");
 	return expected;
 }
 
@@ -3491,7 +3584,9 @@ void checkHonesty(const HonestySweep& sweep, int examinedFloor, int arrangements
 /// AND THE THREE SLOWEST OF THE REST, for the same reason: the Rack (twenty controls this fixture cannot hear, each
 /// rendered against every arrangement of a device that is slow to build), the Delay and the Eroder were over half of the
 /// catch-all's time between them. Alone, no part of the sweep is long enough to press a shard's time limit on a slow runner.
-constexpr std::string_view kHonestySweptAlone[] = { "Drawn", "Resonate", "SKLITTER", "Rack", "Delay", "Eroder" };
+/// And Pinwheel, whose 124 controls over 10,533 arrangements were most of the catch-all's time before the sweep
+/// tried a control's own gate first.
+constexpr std::string_view kHonestySweptAlone[] = { "Drawn", "Resonate", "SKLITTER", "Rack", "Delay", "Eroder", "Pinwheel" };
 
 HonestySweep honestySweepOf(std::string_view name) {
 	HonestySweep sweep = honestySweep([name](const device::Descriptor& d) { return deviceName(d) == name; });
@@ -3526,6 +3621,14 @@ TEST_CASE("Delay: every declared control changes the sound in SOME arrangement")
 
 TEST_CASE("Eroder: every declared control changes the sound in SOME arrangement") {
 	checkHonesty(honestySweepOf("Eroder"), 75, 400); // 78 over 412
+}
+
+TEST_CASE("Pinwheel: every declared control changes the sound in SOME arrangement") {
+	// SWEPT ALONE, as Drawn, Resonate and SKLITTER are: 124 controls over 10,533 arrangements, MEASURED 2026-12-26 (five
+	// minutes; in the catch-all it was most of that case's time). Once the sweep tried a control's own gate first and
+	// stopped at the arrangement that heard it, the same device was 130 controls over 629 arrangements (27 s, MEASURED
+	// 2026-12-27 on the merged tree). The floors are those, rounded down.
+	checkHonesty(honestySweepOf("Pinwheel"), 125, 600); // 130 over 629
 }
 
 TEST_CASE("EVERY declared control of EVERY other device changes the sound in SOME arrangement") {

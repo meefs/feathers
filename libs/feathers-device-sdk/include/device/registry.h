@@ -171,6 +171,10 @@ struct SourceDesc {
 	/// this device, -1 for "the device's". A switched-off output publishes its rest value; the amount scales it. APPENDED.
 	int enableControl = -1;
 	int amountControl = -1;
+	/// **THIS OUTPUT's OWN COLOUR, 0xAARRGGBB — 0 IS THE HOUSE's** (Pinwheel's spinners): what the chip draws its border
+	/// and name in while unarmed, so an output wears the colour its device gives the thing it comes from. A host that
+	/// knows no colours draws the house's. APPENDED.
+	uint32_t hue = 0;
 };
 
 /// HOW A HOST RUNS A DEVICE THAT PROCESSES AUDIO — and NULL IS THE CAPABILITY.

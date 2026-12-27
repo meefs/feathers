@@ -93,6 +93,14 @@ public:
 	[[nodiscard]] const std::string& label() const noexcept { return label_; }
 	/// **WHAT A GRID CELL PRINTS INSTEAD OF THE NAME** (`SourceDesc::shortName`): when set and the chip is narrower than its name, the chip
 	/// prints this, whole. The name stays the tooltip's and the width's. Empty is the house rule (the name's last word).
+	/// THE COLOUR ITS BORDER AND NAME TAKE WHILE UNARMED (`SourceDesc::hue`), 0 for the house's.
+	void setHue(uint32_t hue) {
+		if (hue != hue_) {
+			hue_ = hue;
+			redraw();
+		}
+	}
+	[[nodiscard]] uint32_t hue() const noexcept { return hue_; }
 	void setCaption(std::string caption) {
 		if (caption != caption_) {
 			caption_ = std::move(caption);
@@ -180,6 +188,7 @@ private:
 	std::function<device::Source()> source_;
 	std::string caption_;
 	std::string label_;
+	uint32_t hue_ = 0;
 	std::string tooltip_;
 };
 

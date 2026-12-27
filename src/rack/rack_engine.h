@@ -134,7 +134,8 @@ struct Input {
 	float amount = 0.0f;
 	/// THE CURVE THE SOURCE IS READ THROUGH before `amount` (`device/transfer.h`). Lin keeps the old expression.
 	device::Transfer transfer = device::Transfer::Lin;
-	/// The source's tick window (`Slot::outputsWindow`), or null for a source with none (a macro).
+	/// The source's tick window (`Slot::outputsWindow`), or null for a source with none (a macro, unless its holder declared it
+	/// windowed: `RackEngine::setMacroWindowed`, then the macro's own tick window).
 	const float* window = nullptr;
 	/// The source's PER-VOICE tick windows, `[voice * kTickWindowStride]` (`Slot::outputsPerVoiceWindow`), or null — a device
 	/// output declared per voice has them; a per-voice outer source does not, and a voice reads its cell instead.
@@ -864,6 +865,22 @@ public:
 	/// value into the cell every route from it reads, so a route reaches both ways from the notch and
 	/// the stored value — the DAW's parameter — never changes shape. Message thread, at the drain.
 	void setMacroBipolar(size_t index, bool bipolar);
+	/// **A CORE SOURCE READ PER SAMPLE** — a holder that publishes its source as a tick window (`InnerChain::publishCoreSourceWindow`:
+	/// Pinwheel's six outputs into its Post-FX lane) declares it here, once, before it routes: from the next input rebuild
+	/// every route from this macro reads `macroWindowForTest(index)` per sample, as a device output's route reads its
+	/// `outputsWindow`. **A MACRO NOBODY DECLARES IS EXACTLY AS BEFORE**: its input has no window, and reads its cell.
+	/// A windowed macro is written on the audio thread only (its holder's), so its window and cell never race.
+	void setMacroWindowed(size_t index, bool windowed);
+	[[nodiscard]] bool macroWindowed(size_t index) const;
+	/// AUDIO THREAD, before the tick it covers: the tick's 64 values in the macro's 0..1 stored units (`setMacro`'s), each
+	/// read through its polarity and the host's offset as the cell is, and flagged flat when all agree. Call `setMacro`
+	/// first with the tick's last value — `setMacro` re-flattens a windowed macro's window at its cell, so a scalar
+	/// write never leaves a stale window behind.
+	void setMacroWindow(size_t index, const float* raw);
+	/// TEST ONLY — the macro's tick window (`kTickWindowStride` floats, its flat flag last), or null if it has none.
+	[[nodiscard]] const float* macroWindowForTest(size_t index) const noexcept {
+		return index < macroWindowed_.size() ? &macroWindow_[index * static_cast<size_t>(device::kTickWindowStride)] : nullptr;
+	}
 	[[nodiscard]] bool macroBipolar(size_t index) const;
 	/// **THE CELL A ROUTE FROM MACRO `index` READS** — the value through its polarity, -1..+1 for a bipolar macro
 	/// (`2v - 1`) and 0..1 otherwise; for a core source, the reading its host handed over (`setCoreSource`).
@@ -2545,6 +2562,10 @@ private:
 	bool boundMacroOwn_ = false;        ///< `bindHostMacros` reads `boundMacro_` rather than `macroRaw_`
 	std::vector<float> macroMod_; ///< the host's modulation offset per macro, 0 at rest
 	std::vector<uint8_t> macroBipolar_;
+	/// THE MACROS' TICK WINDOWS (`kTickWindowStride` each, the flat flag last), sized beside `macros_` and never again — an
+	/// input may point into it — and which macros publish one (`setMacroWindowed`).
+	std::vector<float> macroWindow_;
+	std::vector<uint8_t> macroWindowed_;
 	/// Each macro's type and name — the patch's, message thread only (see `setMacroType`). Sized like the rest.
 	std::vector<device::MacroType> macroType_;
 	std::vector<std::string> macroName_;

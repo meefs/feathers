@@ -53,6 +53,9 @@ public:
 	// MESSAGE THREAD                                                                              //
 	//--------------------------------------------------------------------------------------------//
 
+	/// WHAT THE HOLDER DECLARES ON EVERY LANE IT BUILDS (Pinwheel's: its six outputs' polarity as core sources), called by
+	/// `ensure` once per lane, before it is published. Null by default: COMP and the Delay declare nothing.
+	void setOnBuilt(void (*built)(InnerChain&)) noexcept { built_ = built; }
 	/// BUILD THE LANE IF IT IS NOT BUILT, AND RETURN IT. Idempotent.
 	InnerChain* ensure() {
 		if (owned_ == nullptr) {
@@ -71,6 +74,11 @@ public:
 			lane->setVoices(voices_);
 			if (havePrepared_) {
 				lane->prepare(sampleRate_, maxFrames_);
+			}
+			// THE HOLDER's OWN DECLARATIONS (its core sources' polarity), here on the message thread, before the audio
+			// thread can see the lane.
+			if (built_ != nullptr) {
+				built_(*lane);
 			}
 			owned_ = std::move(lane);
 			published_.store(owned_.get(), std::memory_order_release);
@@ -197,6 +205,7 @@ private:
 
 	// MESSAGE THREAD: the lane once built, and what the host handed this storage before it was.
 	std::unique_ptr<InnerChain> owned_;
+	void (*built_)(InnerChain&) = nullptr;
 	bool haveCatalogue_ = false;
 	device::Catalogue catalogue_ {};
 	bool haveGate_ = false;

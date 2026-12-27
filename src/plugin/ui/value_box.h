@@ -302,6 +302,11 @@ public:
 
 	void setCompact(bool compact) { compact_ = compact; }
 	[[nodiscard]] bool isCompact() const noexcept { return compact_; }
+	/// **EVERY WORD THIS BOX CAN SHOW FITS WHERE `draw` PUTS IT** — the house check, as `SegmentedControl::labelsFit`.
+	/// The caption in its room; each choice's readout (every step of a stepped control, else its ends and default) in
+	/// `readoutBox`; and in a compact row the caption and the widest readout side by side without meeting. A box that
+	/// elides its readout fits that by construction, so only its caption is measured.
+	[[nodiscard]] bool textFits() const;
 
 	/// **HOW TALL THIS BOX WANTS TO BE — the one number a surface seating it should ask for.**
 	///

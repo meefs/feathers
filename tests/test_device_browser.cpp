@@ -213,6 +213,8 @@ TEST_CASE("every registered device files under the category it was assigned") {
 		{ "Marble Run", device::Category::TimeSpace },
 		// CANDLE (2026-12-24): the spectrum melts down in pitch, and a tape stop — the wax and the tape both fall in pitch.
 		{ "Wax", device::Category::Pitch },
+		// PINWHEEL (2026-12-25): the sound's loudness turns rings of petals that chop, pan, crush and roll it — a tremolo with mass, a Modulation device.
+		{ "Pinwheel", device::Category::ModulationFx },
 		{ "SKLITTER", device::Category::RhythmGlitch }, { "Automod", device::Category::ModulationFx },
 		{ "Waypoint", device::Category::FilterEq }, { "Bus Utility", device::Category::Utility },
 		{ "Harm", device::Category::Oscillators },       { "Chain", device::Category::Containers },

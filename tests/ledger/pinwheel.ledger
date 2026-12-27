@@ -1,0 +1,142 @@
+# Schema ledger for pinwheel (backlog JF, split per device by NY.1). Checked by tests/test_state_ledger.cpp, whose banner says what each
+# difference means: a new line is pasted, a harmless change is refreshed (FEATHERS_LEDGER_WRITE=1), a MEANING change is a new key or a schema bump.
+device pinwheel - schema=1
+param pinwheel pinwheel_enabled unit=choice choice=Off|On
+param pinwheel pinwheel_hits unit=choice choice=Off|On
+param pinwheel pinwheel_clock unit=choice choice=Off|On
+param pinwheel pinwheel_notes unit=choice choice=Off|On
+param pinwheel pinwheel_rate unit=choice choice=1/64|1/64.|1/64T|1/32|1/32.|1/32T|1/16|1/16.|1/16T|1/8|1/8.|1/8T|1/4|1/4.|1/4T|1/2|1/2.|1/2T|1 bar|1 bar.|1 barT|2 bar|2 bar.|2 barT|4 bar|4 bar.|4 barT
+param pinwheel pinwheel_poisson unit=choice choice=Off|On
+param pinwheel pinwheel_trig unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_wind unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_gust unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_breeze unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_depth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_brake unit=choice choice=Off|On
+param pinwheel pinwheel_brake_time unit=number min=-6.643856189774724 max=2 stepped=0
+param pinwheel pinwheel_retrig unit=choice choice=Off|On
+param pinwheel pinwheel_retrig_mode unit=choice choice=Phase|Restart
+param pinwheel pinwheel_phase unit=number min=0 max=1 stepped=0
+param pinwheel pinwheel_crown_on unit=choice choice=Off|On
+param pinwheel pinwheel_crown_num unit=number min=1 max=32 stepped=1
+param pinwheel pinwheel_crown_den unit=number min=1 max=32 stepped=1
+param pinwheel pinwheel_crown_glide unit=log_seconds min=-10 max=2 stepped=0
+param pinwheel pinwheel_crown_depth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r1_on unit=choice choice=Off|On
+param pinwheel pinwheel_r1_mass unit=log_seconds min=-4 max=3 stepped=0
+param pinwheel pinwheel_r1_drag unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r1_top unit=number min=-2 max=9 stepped=0
+param pinwheel pinwheel_r1_track unit=choice choice=Off|Note|Pitch
+param pinwheel pinwheel_r1_drive unit=choice choice=Off|On
+param pinwheel pinwheel_r1_governor unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r1_steps unit=choice choice=Governor|Steps
+param pinwheel pinwheel_r1_petals unit=number min=1 max=8 stepped=1
+param pinwheel pinwheel_r1_width unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r1_outline unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r1_sym unit=choice choice=Width|Edge|Phase|Asym|Twist
+param pinwheel pinwheel_r1_sym_width unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r1_sym_edge unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r1_sym_phase unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r1_sym_asym unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r1_sym_twist unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r1_spread unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r2_on unit=choice choice=Off|On
+param pinwheel pinwheel_r2_clutch unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r2_ratio unit=choice choice=1/4|1/3|1/2|1|2|3|4
+param pinwheel pinwheel_r2_mass unit=log_seconds min=-4 max=3 stepped=0
+param pinwheel pinwheel_r2_drag unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r2_top unit=number min=-2 max=9 stepped=0
+param pinwheel pinwheel_r2_track unit=choice choice=Off|Note|Pitch
+param pinwheel pinwheel_r2_drive unit=choice choice=Off|On
+param pinwheel pinwheel_r2_governor unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r2_steps unit=choice choice=Governor|Steps
+param pinwheel pinwheel_r2_petals unit=number min=1 max=8 stepped=1
+param pinwheel pinwheel_r2_width unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r2_outline unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r2_sym unit=choice choice=Width|Edge|Phase|Asym|Twist
+param pinwheel pinwheel_r2_sym_width unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r2_sym_edge unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r2_sym_phase unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r2_sym_asym unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r2_sym_twist unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r2_spread unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r3_on unit=choice choice=Off|On
+param pinwheel pinwheel_r3_clutch unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r3_ratio unit=choice choice=1/4|1/3|1/2|1|2|3|4
+param pinwheel pinwheel_r3_mass unit=log_seconds min=-4 max=3 stepped=0
+param pinwheel pinwheel_r3_drag unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r3_top unit=number min=-2 max=9 stepped=0
+param pinwheel pinwheel_r3_track unit=choice choice=Off|Note|Pitch
+param pinwheel pinwheel_r3_drive unit=choice choice=Off|On
+param pinwheel pinwheel_r3_governor unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r3_steps unit=choice choice=Governor|Steps
+param pinwheel pinwheel_r3_petals unit=number min=1 max=8 stepped=1
+param pinwheel pinwheel_r3_width unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r3_outline unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_r3_sym unit=choice choice=Width|Edge|Phase|Asym|Twist
+param pinwheel pinwheel_r3_sym_width unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r3_sym_edge unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r3_sym_phase unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r3_sym_asym unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r3_sym_twist unit=number min=-8388608 max=8388608 stepped=0
+param pinwheel pinwheel_r3_spread unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_repeat_depth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_repeat_slice unit=choice choice=1/64|1/32|1/16|1/8|1/4
+param pinwheel pinwheel_repeat_decay unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_repeat_pitch unit=number min=-12 max=12 stepped=0
+param pinwheel pinwheel_repeat_reverse unit=choice choice=Off|On
+param pinwheel pinwheel_repeat_stutter unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_repeat_r1 unit=choice choice=Off|On
+param pinwheel pinwheel_repeat_r2 unit=choice choice=Off|On
+param pinwheel pinwheel_repeat_r3 unit=choice choice=Off|On
+param pinwheel pinwheel_crush_depth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_crush_balance unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_crush_jitter unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_crush_tone unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_crush_fold unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_crush_mix unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_crush_r1 unit=choice choice=Off|On
+param pinwheel pinwheel_crush_r2 unit=choice choice=Off|On
+param pinwheel pinwheel_crush_r3 unit=choice choice=Off|On
+param pinwheel pinwheel_filter_octaves unit=number min=-6 max=6 stepped=0
+param pinwheel pinwheel_filter_type unit=choice choice=Off|LP|BP|HP
+param pinwheel pinwheel_filter_freq unit=number min=4.321928094887363 max=14.135709286104401 stepped=0
+param pinwheel pinwheel_filter_reso unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_filter_drive unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_filter_key unit=choice choice=Off|On
+param pinwheel pinwheel_filter_slope unit=choice choice=12 dB|24 dB
+param pinwheel pinwheel_filter_r1 unit=choice choice=Off|On
+param pinwheel pinwheel_filter_r2 unit=choice choice=Off|On
+param pinwheel pinwheel_filter_r3 unit=choice choice=Off|On
+param pinwheel pinwheel_gate_depth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_gate_invert unit=choice choice=Off|On
+param pinwheel pinwheel_gate_smooth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_gate_duck unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_gate_hold unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_gate_shape unit=percent min=-1 max=1 stepped=0
+param pinwheel pinwheel_gate_r1 unit=choice choice=Off|On
+param pinwheel pinwheel_gate_r2 unit=choice choice=Off|On
+param pinwheel pinwheel_gate_r3 unit=choice choice=Off|On
+param pinwheel pinwheel_pan_depth unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_pan_spread unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_pan_width unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_pan_mode unit=choice choice=Flip|Sweep|Orbit
+param pinwheel pinwheel_pan_haas unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_pan_r1 unit=choice choice=Off|On
+param pinwheel pinwheel_pan_r2 unit=choice choice=Off|On
+param pinwheel pinwheel_pan_r3 unit=choice choice=Off|On
+param pinwheel pinwheel_doppler unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_air unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_hp_wet unit=log_hertz min=4.321928094887362 max=12.965784284662087 stepped=0
+param pinwheel pinwheel_sub_thru unit=choice choice=Off|On
+param pinwheel pinwheel_mix unit=percent min=0 max=1 stepped=0
+param pinwheel pinwheel_dub unit=choice choice=Mix|Dub
+param pinwheel pinwheel_seed unit=number min=0 max=9999 stepped=1
+out pinwheel pinwheel_rotor1 bipolar=0
+out pinwheel pinwheel_rotor2 bipolar=0
+out pinwheel pinwheel_rotor3 bipolar=0
+out pinwheel pinwheel_crown bipolar=0
+out pinwheel pinwheel_spin bipolar=1
+out pinwheel pinwheel_speed bipolar=0
+retired pinwheel pinwheel_filter_env 2026-12-26 the Filter's Env, Cutoff following the sound's level; dropped, the Filter row tightened in its place
+retired pinwheel pinwheel_crown_ratio 2026-12-26 replaced by numerator/denominator (pinwheel_crown_num, pinwheel_crown_den); a retired key carries into one successor only, so its value is dropped (nothing had shipped)

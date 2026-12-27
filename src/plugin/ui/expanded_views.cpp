@@ -61,9 +61,11 @@
 #include "plugin/ui/pond_expanded.h"
 #include "plugin/ui/marble_expanded.h"
 #include "plugin/ui/candle_expanded.h"
+#include "plugin/ui/pinwheel_expanded.h"
 #include "fx/pond/pond_types.h"
 #include "fx/marble/marble_types.h"
 #include "fx/candle/candle_types.h"
+#include "fx/pinwheel/pinwheel_types.h"
 #include "fx/balance/balance_types.h"
 
 #include <memory>
@@ -226,6 +228,12 @@ const Entry* entryFor(const device::Descriptor& desc) {
 		  [](backplane::DeviceHost& h, ParamBridge*, WidgetRegistry& r, DeviceInstanceId s, Notifier* n)
 		      -> std::unique_ptr<ExpandedView> {
 			  return std::make_unique<CandleExpanded>(h, r, s, n);
+		  } },
+		// PINWHEEL'S WINDOW: OWLTT's layout — the flower between Wind and Drag, the spinners' groups, the rows, Mix last (`pinwheel_expanded.h`).
+		{ fx::pinwheel::kTraits.tag,
+		  [](backplane::DeviceHost& h, ParamBridge*, WidgetRegistry& r, DeviceInstanceId s, Notifier* n)
+		      -> std::unique_ptr<ExpandedView> {
+			  return std::make_unique<PinwheelExpanded>(h, r, s, n);
 		  } },
 		// STEREO BALANCE'S WINDOW: the card's picture large, every control, HP Wet and Sub Thru (`balance_expanded.h`).
 		{ fx::balance::kTraits.tag,

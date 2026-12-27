@@ -1454,6 +1454,21 @@ target_include_directories(test_fx_candle PRIVATE ${CMAKE_SOURCE_DIR}/libs/docte
 target_compile_options(test_fx_candle PRIVATE ${FEATHERS_FP_EXACT})
 add_test(NAME fx-candle COMMAND test_fx_candle)
 
+# PINWHEEL — a rotor's law (spin-up, coast, gust, brake) against its closed forms, the governor's lock to the grid,
+# the Steps ladder, Geared rings on the main rotor and Free ones on their own, each Does by value against the very
+# curve the tick publishes, Doppler's delay, Air, the mono road, the tail's end.
+add_executable(test_fx_pinwheel test_fx_pinwheel.cpp)
+target_link_libraries(test_fx_pinwheel PRIVATE feathers-fx feathers-warnings)
+target_include_directories(test_fx_pinwheel PRIVATE ${CMAKE_SOURCE_DIR}/libs/doctest ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(test_fx_pinwheel PRIVATE ${FEATHERS_FP_EXACT})
+add_test(NAME fx-pinwheel COMMAND test_fx_pinwheel)
+# PINWHEEL's POST-FX LANE: its holder is above the rack (`pinwheel_ops.cpp`, feathers-fx-sklitter), so its cases link there.
+add_executable(test_fx_pinwheel_post test_fx_pinwheel_post.cpp)
+target_link_libraries(test_fx_pinwheel_post PRIVATE feathers-rack feathers-fx-sklitter feathers-warnings)
+target_include_directories(test_fx_pinwheel_post PRIVATE ${CMAKE_SOURCE_DIR}/libs/doctest ${CMAKE_SOURCE_DIR}/src)
+target_compile_options(test_fx_pinwheel_post PRIVATE ${FEATHERS_FP_EXACT})
+add_test(NAME fx-pinwheel-post COMMAND test_fx_pinwheel_post)
+
 # NOISE (backlog MZ) — the tilt's slope per octave against the target, the impulses' rate by count (the shared
 # random-event core and the device), the seed's determinism, the filter's corner, the bit-exact pass-through.
 add_executable(test_fx_noise test_fx_noise.cpp)

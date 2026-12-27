@@ -151,6 +151,16 @@ void VerticalFader::refreshWatch() {
 	watch_ = state != nullptr ? state->watch(this) : Watch {};
 }
 
+visage::Bounds VerticalFader::fillBounds() const {
+	const visage::Bounds t = track();
+	const device::ParamDesc& d = control_.desc();
+	const double span = d.max - d.min;
+	const double rest = span > 0.0 ? std::clamp((d.def - d.min) / span, 0.0, 1.0) : 0.0;
+	const float yAnchor = fromMinimum_ ? yOf(0.0) : yOf(rest);
+	const float yBase = yOf(std::clamp(control_.normalized(), 0.0, 1.0));
+	return { t.x(), std::min(yAnchor, yBase), t.width(), std::fabs(yBase - yAnchor) };
+}
+
 void VerticalFader::draw(visage::Canvas& canvas) {
 	drawFace(canvas);
 	if (controlEditsSound(control_)) {
@@ -177,12 +187,11 @@ void VerticalFader::drawFace(visage::Canvas& canvas) {
 	canvas.setColor(withAlpha(kVoid, 0.45f));
 	canvas.roundedRectangle(t.x(), t.y(), t.width(), t.height(), 2.0f);
 
-	// THE VALUE — `kValue`, the knob's own value colour, from the rest to where the hand put it.
+	// THE VALUE — `kValue`, the knob's own value colour, from its anchor (the rest, or the bottom) to where the hand put it.
 	const float yRest = yOf(rest);
-	const float yBase = yOf(base);
-	if (std::fabs(yBase - yRest) > 0.5f) {
+	if (const visage::Bounds fill = fillBounds(); fill.height() > 0.5f) {
 		canvas.setColor(withAlpha(kValue, 0.85f));
-		canvas.rectangle(t.x(), std::min(yRest, yBase), t.width(), std::fabs(yBase - yRest));
+		canvas.rectangle(fill.x(), fill.y(), fill.width(), fill.height());
 	}
 	canvas.setColor(withAlpha(kInk, 0.55f));
 	canvas.rectangle(t.x() - 2.0f, yRest - 0.5f, t.width() + 4.0f, 1.0f);
