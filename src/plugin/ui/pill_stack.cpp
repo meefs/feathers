@@ -41,6 +41,23 @@ void PillStack::add(size_t i, Spec spec) {
 	amounts_[i] = spec.amount;
 	addChild(pills_[i].get());
 	watchPill(i);
+	// LAST, and once: after the final pill, when nothing more is assigned (see `installTooltipHover`).
+	if (i + 1 == count_) {
+		installTooltipHover(*this, *this);
+	}
+}
+
+const char* PillStack::tooltipAt(visage::Point local) const {
+	if (local.y >= readoutBounds().y()) {
+		const int reading = shown();
+		return reading >= 0 ? tooltipOf(amounts_[static_cast<size_t>(reading)]) : nullptr;
+	}
+	const float band = pillBounds(1).y() - pillBounds(0).y(); // a pill and the gap under it
+	if (band <= 0.0f) {
+		return nullptr;
+	}
+	const auto slot = std::min(kCount - 1, static_cast<size_t>(std::max(0.0f, local.y) / band));
+	return slot < count_ ? tooltipOf(amounts_[slot]) : nullptr;
 }
 
 void PillStack::setActive(bool active) {
