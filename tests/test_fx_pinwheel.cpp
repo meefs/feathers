@@ -2261,7 +2261,7 @@ TEST_CASE("Pinwheel's mono road is the stereo road's left, to the bit") {
 	CHECK(l != in);
 }
 
-TEST_CASE("Pinwheel's tail: when the sound stops the output reaches exact silence, the rotors still turning") {
+TEST_CASE("Pinwheel's tail: when the sound stops the output reaches exact silence, the rotors still turning and the device awake while the Breeze turns them") {
 	pw::Settings s = base();
 	s.breeze = 0.3f;
 	s.doppler = 0.6f;
@@ -2294,8 +2294,11 @@ TEST_CASE("Pinwheel's tail: when the sound stops the output reaches exact silenc
 	}
 	CHECK(last > static_cast<size_t>(kSampleRate));
 	CHECK(last < static_cast<size_t>(kSampleRate * 2.0));
-	CHECK_FALSE(e->holdsTail());
 	CHECK(e->rotorForTest(0).s > 0.0);
+	// AND IT STAYS AWAKE WHILE THE BREEZE CAN TURN THE ROTORS (the picture and the outputs carry the motion on silence);
+	// with nothing to turn them it rests: see the Clock-on-silence case.
+	CHECK(e->canTurn());
+	CHECK(e->holdsTail());
 }
 
 TEST_CASE("Pinwheel without a tick advances its own rotors, and with one never computes a sample twice") {
@@ -2998,3 +3001,111 @@ TEST_CASE("Pinwheel's Pan Orbit's tail reaches exact silence: the head's line an
 	CHECK_FALSE(e->holdsTail()); // and the device lets go
 }
 
+
+namespace {
+/// THE INDEX OF A DIVISION BY ITS NAME ("1/4"), from the SDK's own table.
+int divisionNamed(const char* name) {
+	for (size_t i = 0; i < std::size(device::kDivisionNames); ++i) {
+		if (std::string_view(device::kDivisionNames[i]) == name) {
+			return static_cast<int>(i);
+		}
+	}
+	FAIL("no division " << name);
+	return 0;
+}
+/// NO SOUND AT ALL, Clock on at 1/4 at 120 BPM (a light every half second), and a Gust: n samples of exact zeros.
+struct Silent {
+	std::unique_ptr<Engine> e;
+	bool silentOut = true;
+	std::vector<float> speeds;   // Speed's output at each tick
+	std::vector<float> rotor1;   // Rotor 1's output at each tick
+	int at = 0; // samples run so far
+	explicit Silent(pw::Settings s) : e(made(s)) {}
+	/// `samples` more, or until the first gust has reached the rotors when `untilKick`.
+	void run(int samples, bool untilKick = false) {
+		device::TransportClock clock = device::TransportClock::fromSecondsPerBeat(0.5);
+		clock.playing = true;
+		for (int n = 0; n < samples && !(untilKick && e->lastKickForTest() > 0.0); n += kTick, at += kTick) {
+			clock.songPositionBeats = static_cast<double>(at) / (0.5 * kSampleRate);
+			e->setTransportClock(clock);
+			e->tick();
+			speeds.push_back(e->output(static_cast<size_t>(pw::Out::Speed)));
+			rotor1.push_back(e->output(static_cast<size_t>(pw::Out::Rotor1)));
+			std::vector<float> l(kTick, 0.0f), r(kTick, 0.0f);
+			e->processStereo(l.data(), r.data(), kTick);
+			for (int i = 0; i < kTick; ++i) {
+				silentOut = silentOut && l[static_cast<size_t>(i)] == 0.0f && r[static_cast<size_t>(i)] == 0.0f;
+			}
+		}
+	}
+};
+pw::Settings clockOnly(float gust) {
+	pw::Settings s = base(); // no wind, no breeze
+	s.feedClock = true;
+	s.rate = divisionNamed("1/4");
+	s.gust = gust;
+	return s;
+}
+} // namespace
+
+TEST_CASE("Pinwheel's Clock gusts on silence: each light shoves the rotors at its full Gust, they turn, the outputs move, the sound stays exactly 0") {
+	Silent quiet(clockOnly(0.5f));
+	quiet.run(static_cast<int>(kSampleRate), true); // up to the first light's kick, the rotor at rest before it
+	REQUIRE(quiet.e->lastKickForTest() > 0.0);
+	// THE FIRST LIGHT's KICK, RESTATED: Gust x kGustKick, within its seeded spread (1 +- kGustSpread)...
+	const double kick = quiet.e->lastKickForTest();
+	CHECK(kick >= 0.5 * pw::kGustKick * (1.0 - pw::kGustSpread) - 1e-12);
+	CHECK(kick <= 0.5 * pw::kGustKick * (1.0 + pw::kGustSpread) + 1e-12);
+	// ...and the speed it leaves: from rest, the free law with no wind for one sample, then kick / M.
+	const double mass = pw::massOf(pw::rotorDefaults(0).mass);
+	const double want = std::clamp(-pw::kStatic / mass / kSampleRate + kick / mass, 0.0, pw::kMaxSpeed);
+	CHECK(quiet.e->kickedSpeedForTest() == doctest::Approx(want).epsilon(1e-12));
+	// TWICE THE GUST, TWICE THE KICK, exactly: the spread is the seed's, the same draw.
+	Silent twice(clockOnly(1.0f));
+	twice.run(static_cast<int>(kSampleRate), true);
+	CHECK(twice.e->lastKickForTest() == doctest::Approx(2.0 * kick).epsilon(1e-12));
+	// THEN ON THROUGH FOUR LIGHTS.
+	quiet.run(static_cast<int>(kSampleRate * 2.0));
+	CHECK(quiet.e->gustsForTest() >= 3);
+	// THE OUTPUTS CARRY THE MOTION: Speed rises off 0, and Rotor 1's window moves as the ring turns.
+	CHECK(*std::max_element(quiet.speeds.begin(), quiet.speeds.end()) > 0.0f);
+	std::vector<float> seen = quiet.rotor1;
+	std::sort(seen.begin(), seen.end());
+	CHECK(std::unique(seen.begin(), seen.end()) - seen.begin() > 10);
+	// AND THE SOUND: a chop of silence is silence, exactly.
+	CHECK(quiet.silentOut);
+	// AWAKE WHILE THE CLOCK CAN TURN THEM, between lights too.
+	CHECK(quiet.e->canTurn());
+	CHECK(quiet.e->holdsTail());
+}
+
+TEST_CASE("Pinwheel with nothing to turn its rotors rests on silence once they stop: Clock off, no Breeze, no Drive, no Governor") {
+	pw::Settings s = clockOnly(0.5f);
+	Silent quiet(s);
+	quiet.run(static_cast<int>(kSampleRate * 1.0)); // kicked
+	REQUIRE(quiet.e->canTurn());
+	s.feedClock = false; // the Clock off: they coast down
+	quiet.e->setTarget(s);
+	quiet.run(static_cast<int>(kSampleRate * 30.0));
+	CHECK(quiet.e->rotorForTest(0).s == 0.0); // stopped, exactly
+	CHECK_FALSE(quiet.e->canTurn());
+	CHECK_FALSE(quiet.e->holdsTail()); // rests, with no timeout
+	CHECK(quiet.silentOut);
+	// AND EACH THING THAT CAN TURN THEM KEEPS IT AWAKE.
+	for (const int which : { 0, 1, 2, 3 }) {
+		CAPTURE(which);
+		pw::Settings t = s;
+		if (which == 0) t.feedClock = true;
+		if (which == 1) t.breeze = 0.5f;
+		if (which == 2) t.rotors[0].drive = true;
+		if (which == 3) t.rotors[0].governor = 0.5f;
+		quiet.e->setTarget(t);
+		CHECK(quiet.e->canTurn());
+		quiet.e->setTarget(s);
+	}
+	// A BREEZE TOO WEAK TO BEAT THE FRICTION turns nothing, and keeps nothing awake.
+	pw::Settings weak = s;
+	weak.breeze = 0.01f;
+	quiet.e->setTarget(weak);
+	CHECK_FALSE(quiet.e->canTurn());
+}

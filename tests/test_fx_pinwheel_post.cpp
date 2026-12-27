@@ -213,7 +213,10 @@ TEST_CASE("Pinwheel's Post-FX lane is saved with the patch: a fresh instance loa
 }
 
 TEST_CASE("Pinwheel's Post-FX lane's tail keeps the device awake until the output is exactly silent") {
-	Held dev(settings());
+	// NO BREEZE: nothing else can turn the rotors, so only the lane's tail keeps the device awake (a Breeze would, by design).
+	pw::Settings s = settings();
+	s.breeze = 0.0f;
+	Held dev(s);
 	(void)dev.add("FVERB");
 	settle(dev);
 	std::vector<float> l(256), r(256);
@@ -537,4 +540,34 @@ TEST_CASE("Pinwheel on a host that ticks and cuts on its tick: the lane reads ea
 	CHECK(ticks > 300);
 	CHECK(moving > 50);
 	CHECK(same);
+}
+
+TEST_CASE("Pinwheel's Clock on silence reaches its Post-FX lane: the rotors' motion arrives as its sources, the sound exactly 0") {
+	pw::Settings s;
+	s.wind = 0.0f;
+	s.breeze = 0.0f;
+	s.feedClock = true;
+	s.gust = 0.8f;
+	Held dev(s);
+	(void)dev.add(feathers::fx::busutil::kDescriptor.traits.tag);
+	device::TransportClock clock = device::TransportClock::fromSecondsPerBeat(0.5);
+	clock.playing = true;
+	float most = 0.0f;
+	bool silent = true;
+	for (int n = 0; n < 96000; n += 64) {
+		clock.songPositionBeats = static_cast<double>(n) / (0.5 * kSampleRate);
+		dev.audio.setTransportClock(dev.mem, clock);
+		std::vector<float> l(64, 0.0f), r(64, 0.0f);
+		dev.audio.processStereo(dev.mem, l.data(), r.data(), 64);
+		for (int i = 0; i < 64; ++i) {
+			silent = silent && l[static_cast<size_t>(i)] == 0.0f && r[static_cast<size_t>(i)] == 0.0f;
+		}
+		const float* w = pw::postLaneOf(dev.mem)->engine().macroWindowForTest(static_cast<size_t>(pw::Out::Speed));
+		for (int i = 0; i < 64; ++i) {
+			most = std::max(most, w[i]);
+		}
+	}
+	CHECK(most > 0.01f); // the lane's Speed source moved, with no sound in
+	CHECK(silent);
+	CHECK(dev.audio.holdsTail(dev.mem)); // awake while the Clock can turn them
 }

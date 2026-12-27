@@ -27,7 +27,9 @@ petals: 3 petals on a 1/4 turn give eighth triplets, and 6 give sixteenth triple
     - Hits: every onset in the input.
     - Notes: every note played into the lane.
     - Clock: every Rate on the song's grid. With Poisson on, the lights land at random, Rate apart on average. This is
-      the master strip's Clock, as on Wax.
+      the master strip's Clock, as on Wax. It does not need sound: each light shoves the rotors at its full Gust on
+      silence too, so the petals turn, the picture moves and the outputs carry the motion with nothing coming in.
+      Notes and Trig are the same; Hits and Wind follow the sound.
   - Trig: the house trigger, a gust on demand.
   - Retrig: a chip. While it is on, every note played into the lane snaps the rotors back to their start, so the
     pattern begins on the note: rotor 1 lands at Phase, a clutched rotor at Ratio x Phase, a free one at Phase. Only
@@ -340,6 +342,10 @@ armable and routable).
 - **Silence is exact.** Air follows the sound's wind over -60 dBFS, never the breeze's; every effect is inert on
   silence (Repeat's slice is of the sound, and ends with it). So the output decays to exact zero while the rotors may
   still turn.
+- **Awake while something can turn the rotors** (`canTurn`): a rotor still coasting, the Clock on with Gust up, a
+  Breeze past the static friction, or a rotor's Drive or Governor. While any can, `holdsTail` answers yes on silence,
+  so the rotors, the picture and the outputs keep moving while the sound stays exactly 0. Once none can and the
+  rotors have stopped (friction brings them to exactly 0), it rests as before, with no timeout. Off, nothing turns.
 - **The Post-FX lane** is a `rack::LazyLane` (COMP's and the Delay's component) held by the device's ops
   (`pinwheel_ops.cpp`, above the rack, in `feathers-fx-sklitter`): built only when asked for, run on the output after
   the mix (the mono road as a pair, its left the stereo road's), its devices' latency the device's, its tail keeping the

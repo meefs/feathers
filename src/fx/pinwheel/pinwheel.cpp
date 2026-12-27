@@ -492,6 +492,8 @@ void Pinwheel::reset() noexcept {
 	bypass_ = target_.enabled ? 0.0 : 1.0; // a device loaded Off starts as the sound itself, no fade from the chop
 	shadow_ = {};
 	lastOrbitItd_ = 0.0;
+	lastKick_ = 0.0;
+	kickedSpeed_ = 0.0;
 	seedLatched_ = -1;
 	lastTurn_ = 0.0;
 	lastShape_ = {};
@@ -680,6 +682,10 @@ void Pinwheel::advance(int n) noexcept {
 		}
 		// ROTOR 1, the master, always free; rotors 2 and 3 free on their own, or geared to it.
 		stepRotor(rotors_[0], target_.rotors[0], laws[0], drive, gust, Coupling {});
+		if (gust > 0.0) {
+			lastKick_ = gust;
+			kickedSpeed_ = rotors_[0].s;
+		}
 		if (retrig) {
 			rotors_[0].theta = 0.0;
 		}
@@ -821,10 +827,45 @@ bool Pinwheel::renderWindow(size_t o, float* window) const noexcept {
 	return true;
 }
 
+bool Pinwheel::canTurn() const noexcept {
+	// OFF: no work, the rotors held.
+	if (!target_.enabled) {
+		return false;
+	}
+	// STILL COASTING: a rotor that has not come to rest (the free law's friction brings it to exactly 0).
+	for (const RotorState& r : rotors_) {
+		if (r.s > 0.0) {
+			return true;
+		}
+	}
+	// BRAKED, at rest: nothing moves it.
+	if (target_.brake) {
+		return false;
+	}
+	// SOMETHING THAT TURNS A ROTOR WITH NO SOUND: the Clock's gusts, a Breeze past the friction, a Drive or a Governor.
+	if (target_.feedClock && target_.gust > 0.0f) {
+		return true;
+	}
+	if (static_cast<double>(target_.breeze) * (1.0 + kTurbulence) > kStatic) {
+		return true;
+	}
+	for (const RotorSettings& rs : target_.rotors) {
+		if (rs.drive || rs.governor > 0.0f) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool Pinwheel::holdsTail() const noexcept {
 	// OFF AND FADED: nothing of its own sounds (the Post-FX lane answers for itself, in the ops).
 	if (!target_.enabled && bypass_ >= 1.0) {
 		return false;
+	}
+	// AWAKE WHILE SOMETHING CAN TURN THE ROTORS, on silence too: the picture and the outputs carry the motion. Once nothing
+	// can, and they have stopped, it rests as before (no timeout).
+	if (canTurn()) {
+		return true;
 	}
 	if (repeat_.covering && repeat_.holdsSound()) {
 		return true;
@@ -984,13 +1025,14 @@ void Pinwheel::processFrames(float* left, float* right, int frames) noexcept {
 		else if (!armed_ && onsetFast_ < kRearmRatio * onsetSlow_) {
 			armed_ = true;
 		}
-		const bool sounding = env_ > kClockFloor;
+		// THE CLOCK: a gust at every light (or at random about it, under Poisson), at its full Gust, sound or no sound. The
+		// rotors turn on silence; a chop of silence is still silence.
 		const int64_t step = static_cast<int64_t>(std::floor(beats_ / div));
 		if (step != lastStep_) {
 			lastStep_ = step;
-			gust = gust || (target_.feedClock && !target_.poisson && sounding);
+			gust = gust || (target_.feedClock && !target_.poisson);
 		}
-		if (target_.feedClock && target_.poisson && poisson_.next(poissonSettings) != 0.0f && sounding) {
+		if (target_.feedClock && target_.poisson && poisson_.next(poissonSettings) != 0.0f) {
 			gust = true;
 		}
 		beats_ += beatsPerSample;

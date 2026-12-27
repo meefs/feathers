@@ -68,7 +68,7 @@ inline constexpr const char* kEffectNames[] = { "Repeat", "Crush", "Filter", "Ga
 enum class Param : int {
 	Enabled,
 	FeedHits,  ///< Off/On: a hit in the input is a gust
-	FeedClock, ///< Off/On: the clock gusts every Rate, while the input sounds
+	FeedClock, ///< Off/On: the clock gusts every Rate, sound or no sound
 	FeedNotes, ///< Off/On: a played note is a gust, on its own sample (`fx/note_onsets.h`)
 	Rate,      ///< the Clock: a musical division — how often the Clock feed gusts, and a governor's one rate (a turn a step)
 	Poisson,   ///< Off/On: the clock's gusts fall at random, Rate's step their average gap (Clock only)
@@ -185,8 +185,6 @@ inline constexpr double kClutchPhaseSeconds = 0.25;
 }
 inline constexpr size_t kDefaultRate = 9; // 1/8
 inline constexpr double kFallbackSecondsPerBeat = 0.5;
-/// THE CLOCK GUSTS ONLY WHILE THE INPUT SOUNDS: its wind follower above this.
-inline constexpr double kClockFloor = 1.0e-3;
 
 //--------------------------------------------------------------------------------------------------//
 // THE WIND.                                                                                         //
@@ -838,6 +836,9 @@ inline constexpr device::Traits kTraits {
 	// THE FIVE OUTPUTS IN ONE ROW of equal cells, each printing its short name (1, 2, 3, Spin, Speed).
 	.outputGridColumns = 6,
 	.retiredKeys = kRetiredKeys,
+	// NO PRE OR POST SITE: its Post-FX lane IS its post (SKLITTER's and Resonate's rule for a container whose lane runs on
+	// its own sound), so a second POST site beside it would be the same place twice.
+	.siteLanes = device::Traits::SiteLanes::None,
 };
 
 /// A ROTOR's OWN ROTOR CONTROLS (Mass .. Steps), its petals (Petals, Width, Edge) and its Symmetry. GATE is a gate for
@@ -987,7 +988,8 @@ inline constexpr fx::ParamDesc kParamDescs[] = {
 	{.key = "pinwheel_clock", .name = "Pinwheel Clock",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,
-	 .tooltip = "A gust every Clock step, on the song's grid, while sound is coming in", .shortName = "Clock"},
+	 .tooltip = "A gust every Clock step, on the song's grid, sound or no sound — the rotors turn on silence too",
+	 .shortName = "Clock"},
 	{.key = "pinwheel_notes", .name = "Pinwheel Notes",
 	 .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = fx::ParamUnit::Choice, .names = kOffOnNames,
 	 .modulatable = false, .offsetsMayLeaveRange = false,

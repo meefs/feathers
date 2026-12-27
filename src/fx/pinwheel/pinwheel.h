@@ -162,6 +162,9 @@ public:
 	[[nodiscard]] bool renderWindow(size_t o, float* window) const noexcept;
 
 	[[nodiscard]] bool holdsTail() const noexcept;
+	/// WHETHER SOMETHING CAN TURN A ROTOR WITHOUT SOUND (or one still coasts): the Clock's gusts with Gust up, a Breeze past
+	/// the friction, a Drive, a Governor. While it can, the device stays awake on silence.
+	[[nodiscard]] bool canTurn() const noexcept;
 
 	/// ONE ROTOR: its speed in its Top's, its turns (modulo kThetaCycle), its Steps rung and the governor's target.
 	struct RotorState {
@@ -189,6 +192,9 @@ public:
 	[[nodiscard]] double lastAcrossForTest(int k) const noexcept { return lastAcross_[static_cast<size_t>(k)]; }
 	[[nodiscard]] const PanDoes& panForTest() const noexcept { return pan_; }
 	[[nodiscard]] double bypassForTest() const noexcept { return bypass_; }
+	/// THE LAST GUST's TORQUE, and rotor 1's speed right after the step that took it.
+	[[nodiscard]] double lastKickForTest() const noexcept { return lastKick_; }
+	[[nodiscard]] double kickedSpeedForTest() const noexcept { return kickedSpeed_; }
 	/// ORBIT's far ear this sample: its delay in samples (0 when the source is centred).
 	[[nodiscard]] double lastOrbitItdForTest() const noexcept { return lastOrbitItd_; }
 	[[nodiscard]] double lastPassHzForTest(int k) const noexcept { return lastPassHz_[static_cast<size_t>(k)]; }
@@ -347,6 +353,8 @@ private:
 	/// THE DEVICE's OWN BYPASS (Enabled): 0 engaged .. 1 the sound itself, ramped over kBypassSeconds. The rack calls this
 	/// device's audio whatever Enabled says (its Post-FX lane keeps its tail), so Off is honoured here.
 	double bypass_ = 0.0;
+	double lastKick_ = 0.0;
+	double kickedSpeed_ = 0.0;
 	/// ORBIT's FAR EAR: the head's shadow, a one-pole per ear (run while the Pan is in Orbit), and the interaural delay's
 	/// most, in samples.
 	std::array<double, 2> shadow_ {};
