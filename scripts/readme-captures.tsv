@@ -41,19 +41,29 @@ shot	rot	-	widget-shot	FVERB|--host|Osc Type=${EXPLORE_ENGINE}|--explore|--likes
 shot	f06	-	widget-shot	DRUM|--height|1100
 crop	01-hero-full-editor.png	hero	-
 crop	02-modulation-lane-and-routes.png	f02	915x1370+0+80
-crop	03-twin-field-modulator.png	f03	354x647+1491+669
-crop	04-pattern-window.png	w_PAT	1222x1000+320+0
+crop	03-twin-field-modulator.png	f03	354x646+1491+669
+crop	04-pattern-window.png	w_PAT	1268x1049+296+26
 crop	05-explore-terrain.png	f05	562x810+914+80
 gif	explore-rotate.gif	rot	562x810+914+80	40	4000	60	64
-crop	06-drum-kit.png	f06	-
-# 07-13 are the window shots below with one more pixel of the editor on every side.
+crop	06-drum-kit.png	f06	998x1052+431+25
+# 04, 06 and 07-13 are the window shots below with one more pixel of the editor on every side (12, the Rack, is as wide as
+# the editor, so it has the extra pixel above and below only).
 crop	07-phaser-flanger.png	w_PHFL	1118x698+371+202
 crop	08-delay-multitap.png	w_DELAY	1304x644+278+229
 crop	09-compressor-excomper.png	w_comp	1367x567+247+268
 crop	10-sklitter.png	w_SKLITTER	1860x881+0+110
 crop	11-resonate-with-fx-lanes.png	w_RESONATE	1860x795+0+154
-crop	12-rack-parallel-chains.png	w_RACK	1704x880+154+110
-crop	13-chain-window.png	w_cmps	1436x779+212+161
+crop	12-rack-parallel-chains.png	w_RACK	1860x650+0+226
+crop	13-chain-window.png	w_cmps	1763x779+49+161
+# The FM engine on its stage (Explore, under the FM engine): lane A's Oscillator is a Wavetable, phase-modulated by lane
+# B and folded. 14 is the stage, 15 the Oscillator's card on it. 16 is the Oscillator as a lane device with a sample
+# loaded: "@tone:<name>" is a short plucked tone the script writes to its temporary directory under that name, so the
+# card shows no file of anyone's.
+shot	fm	-	widget-shot	DELAY|--card|--host|Osc Type=7|--fm-engine|--explore|--fm-lane|A|Oscillator Kind=3|--fm-lane|A|Oscillator Table=8|--fm-lane|A|Oscillator Position=0.45|--fm-lane|A|Oscillator Warp 1 Type=1|--fm-lane|A|Oscillator Warp 1 Amount=0.35|--fm-lane|A|Oscillator Warp 2 Type=11|--fm-lane|A|Oscillator Warp 2 Amount=0.3|--fm-lane|B|Oscillator Level=0.7|--fm-lane|B|Oscillator Saw=0.5|--fm-front|A
+shot	smp	-	widget-shot	fmsrc|--card|--height|1550|--sample|@tone:tone.wav|Oscillator Sample Loop=1|Oscillator Sample Loop Start=0.3|Oscillator Sample Loop End=0.7|Oscillator Sample Start=0.03|Oscillator Sample End=0.9|--audio|3
+crop	14-fm-engine.png	fm	540x787+925+89
+crop	15-oscillator-wavetable.png	fm	380x505+971+107
+crop	16-oscillator-sample.png	smp	354x552+1491+669
 #
 # --- the expanded windows (the panel floating over the editor) ----------------------------------------------
 shot	w_AMOD	-	widget-shot	AMOD|--audio|3

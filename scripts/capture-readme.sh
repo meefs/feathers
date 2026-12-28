@@ -19,7 +19,7 @@
 #
 #   <build-dir>   a build configured with -DFEATHERS_BUILD_TOOLS=ON that has widget-shot, guihost and
 #                 feathers.clap (ninja -C <build-dir> widget-shot guihost feathers_clap).
-#   --only        one group: cards (52 device cards), windows (30 expanded windows), shots (the 13 numbered
+#   --only        one group: cards (52 device cards), windows (30 expanded windows), shots (the 16 numbered
 #                 pictures), collages (the four collages, built from the images already in docs/readme),
 #                 site (the website's WebP copies, built from docs/readme). Default: all of them, in that order.
 #   --check       writes nothing into the repository: captures into a temporary directory and reports which
@@ -174,6 +174,27 @@ capture() {
 	for i in "${!args[@]}"; do
 		case "${args[$i]}" in
 		@path:*) args[$i]="$ROOT/${args[$i]#@path:}" ;; # a repository-relative file, made absolute
+		@tone:*)
+			# A generated sample under the given name: a plucked tone (a decaying harmonic stack with a slow beat),
+			# 1.6 s, mono, 48 kHz, 16-bit. Written here so a picture of a loaded sample shows no file from any disk.
+			command -v python3 >/dev/null 2>&1 || die "shot $id: python3 is required to write the generated sample"
+			local tone="$TMP/${args[$i]#@tone:}"
+			python3 -I - "$tone" <<'PY' || die "shot $id: the generated sample was not written"
+import math, struct, sys, wave
+rate = 48000
+w = wave.open(sys.argv[1], 'wb')
+w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+frames = bytearray()
+for i in range(int(rate * 1.6)):
+    t = i / rate
+    env = min(1.0, t / 0.004) * math.exp(-2.6 * t)
+    s = sum(math.sin(2 * math.pi * 110.0 * k * t * (1.0 + 0.0007 * k)) / k for k in range(1, 9))
+    s *= 0.45 * env * (1.0 + 0.25 * math.sin(2 * math.pi * 3.0 * t))
+    frames += struct.pack('<h', int(max(-1.0, min(1.0, s)) * 32767))
+w.writeframes(bytes(frames)); w.close()
+PY
+			args[$i]="$tone"
+			;;
 		@fpreset:*)
 			local pf="$ROOT/${args[$i]#@fpreset:}"
 			[ -r "$pf" ] || die "shot $id: no preset $pf"
@@ -428,6 +449,10 @@ SITE_TABLE=(
 	"wax.webp|windows/wax.png|1000"
 	"pinwheel.webp|windows/pinwheel.png|1200"
 	"marble-run.webp|windows/marble-run.png|1000"
+	"fm-engine.webp|14-fm-engine.png|540"
+	"oscillator-wavetable.webp|15-oscillator-wavetable.png|380"
+	"oscillator-sample.webp|16-oscillator-sample.png|354"
+	"drum.webp|06-drum-kit.png|998"
 )
 SITE_OUT=""
 run_site() {

@@ -38,6 +38,13 @@
 
 #include "fx/filter/filter_types.h"
 #include "fx/plugin/plugin_types.h"
+#include "fx/fmrack/fm_rack_types.h" // `--fm-engine`
+#include "fx/fmsource/fm_source_types.h" // `--fm-lane`, `--sample`
+#include "plugin/ui/fm_stage.h" // `--fm-front`
+#include "rack/inner_chain.h"
+#include "rack/rack_bridge.h"
+#include <cctype>
+#include <tuple>
 #include "fx/owltt/owltt_types.h"
 #include "fx/automod/automod_types.h"
 #include "mod/lfo/lfo_types.h"
@@ -316,6 +323,10 @@ int main(int argc, char** argv) {
 	if (argc < 3) {
 		std::printf("usage: %s <device tag> <out.png> [\"<control name>=<value>\"]...\n"
 		            "       [--card]\n"
+		            "       [--fm-engine]  (the FM engine's rack at the root, so --explore shows the FM stage; pair with\n"
+		            "         --host \"Osc Type=<FM's index>\")  [--fm-lane <A|B|C|D> \"<Oscillator control name>=<value>\"]...\n"
+		            "       [--fm-front <A|B|C|D>]  (that lane's chain in front on the stage)\n"
+		            "       [--sample <file>]  (with the lane device fmsrc: load that audio file into the Oscillator, Kind Sample)\n"
 		            "       [--hue <degrees>]  (the chrome hue, backlog LG, set once the editor is open)\n"
 		            "       [--accent-hue <degrees>]  (the accent hue: the roles turn by chrome + accent)\n"
 		            "       [--settings]  (open the settings screen through the header's Libra mark before the grab)\n"
@@ -508,6 +519,18 @@ int main(int argc, char** argv) {
 	bool radiusRouteBipolar = false;
 	/// `--explore`: the Explore surface, by the header switch's own road, before the grab.
 	bool exploreSurface = false;
+	/// `--fm-engine`: the FM engine's rack at the root (the bridge's own `provisionRoot`), its default body loaded into a
+	/// holder filed under the root's id, as provisioning files it, so the Explore surface shows the FM stage with its four
+	/// lanes. Pair it with `--host "Osc Type=<FM's index>"` and `--explore`.
+	bool fmEngine = false;
+	/// `--fm-lane <A|B|C|D> "<Oscillator control name>=<value>"` (repeatable; implies `--fm-engine`): that control of the
+	/// lane's Oscillator, set through the lane's own bridge.
+	std::vector<std::tuple<int, std::string, double>> fmLaneWanted;
+	/// `--fm-front <A|B|C|D>` (implies `--fm-engine`): that lane's chain in front on the stage (the stage's own selection).
+	int fmFront = -1;
+	/// `--sample <file>` (the lane device `fmsrc` only): the Oscillator's own load of that audio file
+	/// (`fmsource::loadSample`) into an instance filed for its card, with Kind set to Sample. Refused if the load is.
+	std::string sampleFile;
 	/// `--likes N`: N likes made on the Explore stage by its own verbs (backlog ON) — a dice roll, then the heart — so the
 	/// marks and the lit heart can be photographed.
 	int likes = 0;
@@ -873,6 +896,36 @@ int main(int argc, char** argv) {
 		}
 		if (arg == "--explore") {
 			exploreSurface = true;
+			continue;
+		}
+		if (arg == "--fm-engine") {
+			fmEngine = true;
+			continue;
+		}
+		if (arg == "--fm-lane" && i + 2 < argc) {
+			const int lane = std::toupper(static_cast<unsigned char>(argv[i + 1][0])) - 'A';
+			const std::string spec = argv[i + 2];
+			const size_t at = spec.rfind('=');
+			if (lane < 0 || lane > 3 || at == std::string::npos) {
+				std::printf("--fm-lane wants <A|B|C|D> \"<control name>=<value>\"\n");
+				return 1;
+			}
+			fmLaneWanted.emplace_back(lane, spec.substr(0, at), std::strtod(spec.c_str() + at + 1, nullptr));
+			fmEngine = true;
+			i += 2;
+			continue;
+		}
+		if (arg == "--fm-front" && i + 1 < argc) {
+			fmFront = std::toupper(static_cast<unsigned char>(argv[++i][0])) - 'A';
+			if (fmFront < 0 || fmFront > 3) {
+				std::printf("--fm-front wants A, B, C or D\n");
+				return 1;
+			}
+			fmEngine = true;
+			continue;
+		}
+		if (arg == "--sample" && i + 1 < argc) {
+			sampleFile = argv[++i];
 			continue;
 		}
 		if (arg == "--resize-to" && i + 1 < argc) {
@@ -1985,6 +2038,80 @@ int main(int argc, char** argv) {
 		}
 	}
 
+	// **THE FM ENGINE'S RACK AT THE ROOT** (`--fm-engine`): made by the bridge, its body loaded into a holder that is filed under
+	// the root's id (what provisioning does in the plugin), so the stage finds its four lanes. Held to the process' end.
+	if (fmEngine) {
+		namespace fr = fx::fmrack;
+		namespace fs = fx::fmsource;
+		(void)bridge.provisionRoot(true);
+		const DeviceInstanceId root = bridge.rootDevice();
+		if (root == kNoInstance) {
+			std::printf("--fm-engine: the bridge made no root device\n");
+			return 1;
+		}
+		const device::AudioOps& ops = fr::kAudioOps;
+		void* head = ::operator new(ops.stateBytes, std::align_val_t { ops.stateAlign });
+		ops.construct(head);
+		fr::kContainerOps.adopt(head, hostCatalogue());
+		const std::span<const uint8_t> body = bridge.fxBodies().bodyFor(root);
+		if (!fr::kContainerOps.loadState(head, body.data(), body.size())) {
+			std::printf("--fm-engine: the root's body did not load\n");
+			return 1;
+		}
+		bridge.fxBodies().attach(root, head);
+		std::printf("fm:       the FM rack at the root, %zu lanes\n", static_cast<size_t>(fr::kLaneCount));
+		for (const auto& [lane, name, value] : fmLaneWanted) {
+			rack::RackBridge* lb = fr::laneOf(head, static_cast<size_t>(lane))->bridge();
+			DeviceInstanceId source = kNoInstance;
+			for (size_t p = 0; p < lb->chainLength() && source == kNoInstance; ++p) {
+				const DeviceInstanceId d = lb->deviceAtPosition(p);
+				if (d != kNoInstance && device::sameTag(lb->heldTagOf(d).data(), fs::kTraits.tag)) {
+					source = d;
+				}
+			}
+			size_t at = device::kNoControl;
+			for (size_t k = 0; k < std::size(fs::kParamDescs); ++k) {
+				if (name == fs::kParamDescs[k].name) {
+					at = k;
+				}
+			}
+			if (source == kNoInstance || at == device::kNoControl) {
+				std::printf("--fm-lane %c: no Oscillator in that lane, or no control named \"%s\" — refusing rather than setting nothing\n",
+				            'A' + lane, name.c_str());
+				return 1;
+			}
+			lb->setField(source, at, static_cast<float>(value));
+			lb->drain();
+			std::printf("fm lane:  %c %-28s -> %g\n", 'A' + lane, name.c_str(), value);
+		}
+		bridge.refresh();
+	}
+	// **A SAMPLE IN THE LANE'S OSCILLATOR** (`--sample`): an instance of the device filed for its card, the file loaded by the
+	// device's own load (the card's Load and a drop end in the same call), and Kind set to Sample. Held to the process' end.
+	if (!sampleFile.empty()) {
+		namespace fs = fx::fmsource;
+		if (rackMode || !device::sameTag(tag, fs::kTraits.tag)) {
+			std::printf("--sample: the lane device %s only\n", fs::kTraits.tag);
+			return 1;
+		}
+		const DeviceInstanceId id = bridge.fxDeviceAt(slot);
+		void* held = bridge.fxBodies().surfaceOf(id);
+		if (held == nullptr) {
+			const device::AudioOps& ops = fs::kAudioOps;
+			held = ::operator new(ops.stateBytes, std::align_val_t { ops.stateAlign });
+			ops.construct(held);
+			bridge.fxBodies().attach(id, held);
+		}
+		const fs::SampleLoad loaded = fs::loadSample(held, sampleFile);
+		if (!loaded.ok) {
+			std::printf("--sample: not loaded: %s\n", loaded.reason.c_str());
+			return 1;
+		}
+		bridge.setDeviceControl(id, static_cast<size_t>(fs::Param::Kind), static_cast<float>(fs::Kind::Sample));
+		bridge.refresh();
+		std::printf("sample:   \"%s\" loaded, %.2f s\n", fs::sampleName(held).c_str(), fs::sampleSeconds(held));
+	}
+
 	Gui gui(host, bridge);
 	if (!Gui::isAvailable() || !gui.create(CLAP_WINDOW_API_X11, false)) {
 		std::printf("gui.create failed — no X11 backend in this build\n");
@@ -2300,6 +2427,16 @@ int main(int argc, char** argv) {
 		header->showSurfaceForTest(ui::StageMode::Surface::Explore);
 		pump(200);
 		std::printf("venue:    the Explore surface, by the header switch's road\n");
+	}
+	if (fmFront >= 0) {
+		ui::FmStage* stage = findInTree<ui::FmStage>(gui.root());
+		if (stage == nullptr) {
+			std::printf("--fm-front: no FM stage in the tree (it is on the Explore surface, under the FM engine)\n");
+			return 1;
+		}
+		stage->selectSlotForTest(fmFront);
+		pump(300);
+		std::printf("fm front: lane %c\n", 'A' + fmFront);
 	}
 	if (resizeToW > 0 && resizeToH > 0) {
 		ui::ExploreStage* explore = findInTree<ui::ExploreStage>(gui.root());
