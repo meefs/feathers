@@ -478,6 +478,13 @@ TEST_CASE("the helper takes only https, or http to a loopback address") {
 	CHECK(runFetch("file:///etc/passwd").exitCode != 0);
 	CHECK(runFetch("http://127.0.0.1.example.invalid/x").exitCode != 0);
 	CHECK(runFetch("http://127.0.0.1:1/x").exitCode != 0); // a closed port: refused
+	// A NAME THAT MEANS LOOPBACK IS NOT A LOOPBACK ADDRESS: plain http is only for the literal 127.0.0.1, and the server must not even hear it.
+	Server good(Server::Mode::Good);
+	std::string byName = good.url();
+	byName.replace(byName.find("127.0.0.1"), 9, "localhost");
+	CHECK(runFetch(byName).exitCode != 0);
+	CHECK(good.requests() == 0);
+	CHECK(runFetch(good.url()).exitCode == 0); // and the literal address on the same port works, so the refusal above was the rule and not the server
 }
 
 TEST_CASE("a server that never answers: the cancel flag ends the child at once") {
