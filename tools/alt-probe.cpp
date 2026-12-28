@@ -55,6 +55,7 @@
 // and the XTEST extension.
 
 #include "plugin/gui.h"
+#include "tool_env.h"
 #include "plugin/gui_bridge.h"
 #include "plugin/params.h"
 #include "plugin/ui/knob.h"
@@ -111,6 +112,7 @@ struct Drive {
 } // namespace
 
 int main() {
+	feathers::toolhost::keepOffTheSite(); // an editor opened here must not ask the live site (tool_env.h)
 	XInitThreads();
 	Display* display = XOpenDisplay(nullptr);
 	if (display == nullptr) {

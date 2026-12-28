@@ -137,6 +137,7 @@
 // Needs libX11 and ImageMagick's `import` on PATH.
 
 #include "plugin/gui.h"
+#include "tool_env.h"
 #include "plugin/gui_bridge.h"
 #include "plugin/params.h"
 #include "plugin/sound_gamma.h"
@@ -613,6 +614,7 @@ visage::Frame* findNotifyTray(visage::Frame* root) {
 } // namespace
 
 int main() {
+	feathers::toolhost::keepOffTheSite(); // an editor opened here must not ask the live site (tool_env.h)
 	const int cycles = std::getenv("FEATHERS_PROBE_CYCLES") != nullptr
 	                       ? std::atoi(std::getenv("FEATHERS_PROBE_CYCLES"))
 	                       : 20;
