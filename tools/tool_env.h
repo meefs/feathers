@@ -28,7 +28,13 @@ namespace feathers::toolhost {
 /// release-versioned tree would send its request to the live site on each run. So each such tool's `main` calls this first: the off switch is set to 1 unless the caller has already said something
 /// (`FEATHERS_NO_UPDATE_CHECK=0` is how a developer asks to see the check itself, and is believed).
 inline void keepOffTheSite() {
+#if defined(_WIN32)
+	if (std::getenv("FEATHERS_NO_UPDATE_CHECK") == nullptr) { // MSVC has no setenv; _putenv_s overwrites, so only when nothing is set
+		_putenv_s("FEATHERS_NO_UPDATE_CHECK", "1");
+	}
+#else
 	::setenv("FEATHERS_NO_UPDATE_CHECK", "1", 0);
+#endif
 }
 
 } // namespace feathers::toolhost
