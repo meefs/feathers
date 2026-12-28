@@ -109,7 +109,7 @@ Racks nest inside racks and chains to any depth.
 ### Every device card
 
 ![Every device's card, labelled and grouped by category](docs/readme/collage-all-cards.png)
-*The card of all 56 devices, the compact face each one shows in a lane, grouped by category; each card is also in [`docs/readme/cards/`](docs/readme/cards/).*
+*The card of each of the 54 devices that has one, the compact face it shows in a lane, grouped by category (the FM rack and the Sampler Engine sit at the root of the synth, behind the Engine menu, and have no lane card); each card is also in [`docs/readme/cards/`](docs/readme/cards/).*
 
 <details>
 <summary><b>All 56 devices and 9 engines, by category</b></summary>
