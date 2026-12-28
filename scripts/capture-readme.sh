@@ -424,6 +424,10 @@ SITE_TABLE=(
 	"modulation.webp|collage-modulation.png|1600"
 	"effects.webp|collage-effects.png|1600"
 	"cards.webp|collage-all-cards.png|1400"
+	"windows.webp|collage-all-windows.png|1600"
+	"wax.webp|windows/wax.png|1000"
+	"pinwheel.webp|windows/pinwheel.png|1200"
+	"marble-run.webp|windows/marble-run.png|1000"
 )
 SITE_OUT=""
 run_site() {

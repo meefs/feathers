@@ -36,6 +36,21 @@ Then restart your DAW or rescan its plugins. Options, the manual download and pe
 ![The full editor with a patch loaded](docs/readme/01-hero-full-editor.png)
 *The full editor with a patch loaded. From left to right: the Engine rail (voice, pitch and stack, with the route list for the focused source at the bottom), the modulator lane (DAHDSR, two LFOs), the sounds and their blend geometry, and the post-fx lane (Eroder, Resonate, Delay). The route list shows four routes from one modulator into two devices, each with its amount and transfer curve. The preset name box reads "Init" because the capture host loads the patch state directly, not through the preset browser.*
 
+## New in 0.5
+
+Three new effects, each built around a picture of what it is doing, and a sampler inside the Oscillator.
+
+![Wax window](docs/readme/windows/wax.png)
+*Wax: the sound's spectrum is a candle that melts, each drip falling in pitch as it fades, lit by a hit, melting as the sound arrives, or braked like a tape stop.*
+
+![Pinwheel window](docs/readme/windows/pinwheel.png)
+*Pinwheel: three rotors spun by the sound's loudness, whose petals chop it through Repeat, Crush, Filter, Gate and Pan, free or on the song's grid, with a Post-FX lane of its own.*
+
+![Marble Run window](docs/readme/windows/marble-run.png)
+*Marble Run: every hit drops a marble made of a slice of the sound, which bounces in quickening repeats down the ramps, drawn where the engine has it.*
+
+The Oscillator's Sample kind is the sampler: drop or load a file, play it Keyed, Fixed or Raw, and set its region and loop with handles on the waveform.
+
 ## Sound engines
 
 Each sound is a position on a terrain. The Explore surface shows the terrain under the puck, and lets you mutate it, like a result, and undo or redo. Engines include Forge, Additive, Pluck, Resonate, Basic Shapes, Morph and Stair.
