@@ -38,7 +38,7 @@ Then restart your DAW or rescan its plugins. Options, the manual download and pe
 
 ## New in 0.5
 
-Three new effects.
+Six new effects: Wax, Pinwheel, Marble Run, Murmuration, Pond and a Transient Shaper.
 
 ![Wax window](docs/readme/windows/wax.png)
 *Wax: the sound's spectrum is a candle that melts, each drip falling in pitch as it fades, lit by a hit, melting as the sound arrives, or braked like a tape stop. Its record and dubplate sections make it a lo-fi vinyl effect too: crackle and hiss, a lacquer cut, wear and wow.*
@@ -48,6 +48,12 @@ Three new effects.
 
 ![Marble Run window](docs/readme/windows/marble-run.png)
 *Marble Run: every hit drops a marble made of a slice of the sound, which bounces in quickening repeats down the ramps, drawn where the engine has it.*
+
+![Murmuration window](docs/readme/windows/murmuration.png)
+*Murmuration: a granular cloud whose grains are a flock of birds; a hit in the input scatters the flock.*
+
+![Pond window](docs/readme/windows/pond.png)
+*Pond: a modal resonator drawn as a pond, where the input lands as a stone and the ripples ring as tuned modes.*
 
 ![The FM engine's stage, lane A in front](docs/readme/14-fm-engine.png)
 *The FM engine on its stage: four lanes, each led by an Oscillator, here lane A playing a wavetable that lane B phase-modulates and a Fold warp bends.*

@@ -449,6 +449,8 @@ SITE_TABLE=(
 	"wax.webp|windows/wax.png|1000"
 	"pinwheel.webp|windows/pinwheel.png|1200"
 	"marble-run.webp|windows/marble-run.png|1000"
+	"murmuration.webp|windows/murmuration.png|1000"
+	"pond.webp|windows/pond.png|798"
 	"fm-engine.webp|14-fm-engine.png|540"
 	"oscillator-sample.webp|16-oscillator-sample.png|354"
 	"drum.webp|06-drum-kit.png|998"
