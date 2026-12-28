@@ -49,7 +49,14 @@ Three new effects, each built around a picture of what it is doing, and a sample
 ![Marble Run window](docs/readme/windows/marble-run.png)
 *Marble Run: every hit drops a marble made of a slice of the sound, which bounces in quickening repeats down the ramps, drawn where the engine has it.*
 
-The Oscillator's Sample kind is the sampler: drop or load a file, play it Keyed, Fixed or Raw, and set its region and loop with handles on the waveform.
+![The FM engine's stage, lane A in front](docs/readme/14-fm-engine.png)
+*The FM engine on its stage: four lanes, each led by an Oscillator, here lane A playing a wavetable that lane B phase-modulates and a Fold warp bends.*
+
+![An Oscillator playing a wavetable](docs/readme/15-oscillator-wavetable.png)
+*The Oscillator in its Wavetable kind: the table drawn as its frames, Position moving through them, and the two warps under the pitch rows.*
+
+![An Oscillator with a sample loaded](docs/readme/16-oscillator-sample.png)
+*The Oscillator's Sample kind is the sampler: drop or load a file, play it Keyed, Fixed or Raw, and set its region and loop with the handles on the waveform.*
 
 ## Sound engines
 
@@ -115,6 +122,9 @@ Racks nest inside racks and chains to any depth.
 
 ![Chain window](docs/readme/13-chain-window.png)
 *A Chain device holding a Filter, a Delay and a Resonate in series, with its own macro column and route list.*
+
+![Drum window](docs/readme/06-drum-kit.png)
+*Drum: one synthesised drum as a device, struck by the key it answers; its window shows the hit's sweep and level curves, a terrain with its traits, and the body, click and drive controls.*
 
 ### Every device window
 
