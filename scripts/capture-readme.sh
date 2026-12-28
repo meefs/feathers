@@ -19,7 +19,7 @@
 #
 #   <build-dir>   a build configured with -DFEATHERS_BUILD_TOOLS=ON that has widget-shot, guihost and
 #                 feathers.clap (ninja -C <build-dir> widget-shot guihost feathers_clap).
-#   --only        one group: cards (40 device cards), windows (20 expanded windows), shots (the 13 numbered
+#   --only        one group: cards (52 device cards), windows (30 expanded windows), shots (the 13 numbered
 #                 pictures), collages (the four collages, built from the images already in docs/readme),
 #                 site (the website's WebP copies, built from docs/readme). Default: all of them, in that order.
 #   --check       writes nothing into the repository: captures into a temporary directory and reports which
@@ -293,7 +293,7 @@ collage_effects() {
 # Every expanded window, labelled, five to a row. montage reserves the label's row (drawn in the background
 # colour) and the visible label is then drawn four pixels lower, where the published sheet has it.
 collage_windows() {
-	local order="harm:Harm owltt:OWLTT sklitter:SKLITTER waypoint:Waypoint drawn:Drawn shaper:Shaper automod:Automod chain:Chain delay:Delay featherverb:Featherverb compressor:Compressor resonate:Resonate smooth-shaper:Smooth_Shaper eq:EQ owlpass:Owlpass phaser-flanger:Phaser/Flanger spectral:Spectral rack:Rack arp:Arp pattern:Pattern"
+	local order="harm:Harm owltt:OWLTT sklitter:SKLITTER waypoint:Waypoint drawn:Drawn shaper:Shaper automod:Automod chain:Chain delay:Delay featherverb:Featherverb compressor:Compressor resonate:Resonate smooth-shaper:Smooth_Shaper eq:EQ owlpass:Owlpass phaser-flanger:Phaser/Flanger spectral:Spectral rack:Rack arp:Arp pattern:Pattern eroder:Eroder drum:Drum wide-center:Wide_Center chorus:Chorus murmuration:Murmuration pond:Pond marble-run:Marble_Run wax:Wax pinwheel:Pinwheel sampler:Sampler"
 	local o f l tw x y i=0 args=() ann=()
 	for o in $order; do
 		f=${o%%:*}; l=${o#*:}; l=${l//_/ }
@@ -305,7 +305,7 @@ collage_windows() {
 		ann+=(-annotate "+$x+$y" "$l")
 		i=$((i + 1))
 	done
-	montage -font "$FONT" -pointsize 22 -background "$BG" -fill "$BG" "${args[@]}" -tile 5x4 -geometry 560x420+10+10 \
+	montage -font "$FONT" -pointsize 22 -background "$BG" -fill "$BG" "${args[@]}" -tile 5x6 -geometry 560x420+10+10 \
 		-depth 8 "$TMP/windows-sheet.png"
 	convert "$TMP/windows-sheet.png" -font "$FONT" -pointsize 22 -fill "$LABEL_FG" -gravity NorthWest "${ann[@]}" \
 		-depth 8 -strip "$OUT/collage-all-windows.png"
@@ -317,18 +317,19 @@ collage_cards() {
 	# group name|first slug|...  ; a row is groups, optionally a slice "Modulators:0:7"
 	local -A G=(
 		["Filter & EQ"]="drawn eq filter resonate spectral waypoint"
-		["Dynamics"]="compressor owltt"
+		["Dynamics"]="compressor owltt transient-shaper wide-center"
 		["Drive & Colour"]="clipper eroder shaper smooth-shaper"
-		["Time & Space"]="delay featherverb"
-		["Pitch"]="pitch"
+		["Time & Space"]="delay featherverb marble-run murmuration pond"
+		["Pitch"]="pitch wax"
 		["Rhythm & Glitch"]="sklitter"
-		["Modulation FX"]="automod owlpass phaser-flanger"
-		["Utility"]="bus-utility harm noise sidechain-inject"
+		["Modulation FX"]="automod chorus owlpass phaser-flanger pinwheel"
+		["Utility"]="bus-utility noise plugin sidechain-inject"
+		["Oscillators"]="drum harm oscillator sampler"
 		["Modulators"]="dahdsr follower lfo macros macro-1 macros-8 math mseg note-expressions random-trigger sample-hold step-seq stereo-tool tracker twin-field"
 		["Note FX"]="arp pattern"
 		["Containers"]="chain rack"
 	)
-	local plan=("Filter & EQ|Pitch" "Dynamics|Drive & Colour|Rhythm & Glitch" "Time & Space|Modulation FX|Note FX" "Utility|Containers" "Modulators:0:8" "Modulators:8:15")
+	local plan=("Filter & EQ|Pitch" "Dynamics|Drive & Colour" "Time & Space|Rhythm & Glitch|Note FX" "Modulation FX|Containers" "Oscillators|Utility" "Modulators:0:8" "Modulators:8:15")
 	local draws=() y=$M maxx=0 spec g a b items slug i x w h rh tw first label head
 	for spec in "${plan[@]}"; do
 		local IFS_OLD=$IFS cells=() cx=$M started=0
@@ -423,6 +424,10 @@ SITE_TABLE=(
 	"modulation.webp|collage-modulation.png|1600"
 	"effects.webp|collage-effects.png|1600"
 	"cards.webp|collage-all-cards.png|1400"
+	"windows.webp|collage-all-windows.png|1600"
+	"wax.webp|windows/wax.png|1000"
+	"pinwheel.webp|windows/pinwheel.png|1200"
+	"marble-run.webp|windows/marble-run.png|1000"
 )
 SITE_OUT=""
 run_site() {

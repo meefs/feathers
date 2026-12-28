@@ -79,28 +79,50 @@ shot	w_smth	-	widget-shot	smth|--audio|3
 shot	w_spectral	-	widget-shot	spectral|--audio|3
 shot	w_wayp	-	widget-shot	wayp|--audio|3
 crop	windows/automod.png	w_AMOD	582x1077+639+12
-crop	windows/arp.png	w_ARP	624x733+618+185
+crop	windows/arp.png	w_ARP	624x867+618+117
 crop	windows/delay.png	w_DELAY	1302x642+279+230
 crop	windows/owlpass.png	w_DISPERSE	996x618+432+242
-crop	windows/featherverb.png	w_FVERB	624x1003+618+50
-crop	windows/harm.png	w_HARM	993x796+434+153
-crop	windows/owltt.png	w_OWLTT	1086x805+387+149
-crop	windows/pattern.png	w_PAT	1221x1101+320+0
+crop	windows/featherverb.png	w_FVERB	1116x1044+372+29
+crop	windows/harm.png	w_HARM	993x976+434+63
+crop	windows/owltt.png	w_OWLTT	1086x856+387+123
+crop	windows/pattern.png	w_PAT	1266x1047+297+27
 crop	windows/phaser-flanger.png	w_PHFL	1116x696+372+203
-crop	windows/rack.png	w_RACK	1704x880+154+110
+crop	windows/rack.png	w_RACK	1860x648+0+227
 crop	windows/resonate.png	w_RESONATE	1860x793+0+155
 crop	windows/shaper.png	w_SHPR	1212x846+324+128
 crop	windows/sklitter.png	w_SKLITTER	1860x879+0+111
-crop	windows/chain.png	w_cmps	1434x777+213+162
+crop	windows/chain.png	w_cmps	1761x777+50+162
 crop	windows/compressor.png	w_comp	1365x565+248+269
 crop	windows/drawn.png	w_drwn	828x721+516+191
 crop	windows/eq.png	w_eq	1044x526+408+288
-crop	windows/smooth-shaper.png	w_smth	1092x730+384+186
+crop	windows/smooth-shaper.png	w_smth	1092x846+384+128
 crop	windows/spectral.png	w_spectral	1176x828+342+137
 crop	windows/waypoint.png	w_wayp	744x919+558+92
+# The windows added since: the panel from border to border, measured on a kept capture. The Drum's is cut from f06,
+# the kit view's own capture above (a second capture of the same window is the same frame, which the script refuses).
+shot	w_ERODER	-	widget-shot	ERODER|--audio|3
+shot	w_balance	-	widget-shot	balance|--audio|3
+shot	w_CHOR	-	widget-shot	CHOR|--audio|3
+shot	w_murm	-	widget-shot	murm|--audio|3
+shot	w_sampler	-	widget-shot	sampler|--audio|3
+shot	w_pond	-	widget-shot	pond|--audio|3
+shot	w_marble	-	widget-shot	marble|--audio|3
+shot	w_candle	-	widget-shot	candle|--audio|3
+shot	w_pinwheel	-	widget-shot	pinwheel|--audio|3
+crop	windows/eroder.png	w_ERODER	1416x939+222+81
+crop	windows/drum.png	f06	996x1050+432+26
+crop	windows/wide-center.png	w_balance	1128x727+366+188
+crop	windows/chorus.png	w_CHOR	915x616+473+243
+crop	windows/murmuration.png	w_murm	1155x1038+353+32
+crop	windows/sampler.png	w_sampler	624x673+618+215
+crop	windows/pond.png	w_pond	798x892+531+105
+crop	windows/marble-run.png	w_marble	888x996+486+53
+crop	windows/wax.png	w_candle	1050x1044+405+29
+crop	windows/pinwheel.png	w_pinwheel	1245x955+308+74
 #
 # --- the device cards (one per device, in its lane) ---------------------------------------------------------
-# An fx card is 354 wide at +1491+669 in the fx lane, a modulator card 324 wide at +267+573 in the rack lane.
+# An fx card is 354 wide at +1491+669 in the fx lane. A modulator card is 324 wide at +267+774 in the rack lane, under the
+# default patch's own first modulator. A crop runs from the lane's background row above the card to the one below it.
 shot	flt1	-	widget-shot	flt1|--card|--height|1550|--audio|3
 shot	HARM	-	widget-shot	HARM|--card|--height|1550|--audio|3
 shot	OWLTT	-	widget-shot	OWLTT|--card|--height|1550|--audio|3
@@ -135,7 +157,7 @@ shot	MACRO1	-	widget-shot	MACRO1|--rack|--card|--height|1550|--mod-run|3
 shot	MACROS8	-	widget-shot	MACROS8|--rack|--card|--height|1550|--mod-run|3
 shot	MATH	-	widget-shot	MATH|--rack|--card|--height|1550|--mod-run|3
 shot	rtrig	-	widget-shot	rtrig|--rack|--card|--height|1550|--mod-run|3
-shot	TFIELD	-	widget-shot	TFIELD|--rack|--card|--height|1550|--mod-run|3
+shot	TFIELD	2560x2200x24	widget-shot	TFIELD|--rack|--card|--height|2100|--mod-run|3
 shot	FOLLOWER	-	widget-shot	FOLLOWER|--rack|--card|--height|1550|--mod-run|3|Mode=1
 shot	SNH	-	widget-shot	SNH|--rack|--card|--height|1550|--mod-run|3|Rate=8
 shot	STEPSEQ	-	widget-shot	STEPSEQ|--rack|--card|--height|1550|--stepseq-randomise|vgprs|--mod-run|3
@@ -144,47 +166,73 @@ shot	drwn_card	-	widget-shot	drwn|1.3 Type=7|1.3 Pole Q=0.985|1.3 Zero R=0.93|1.
 shot	FVERB	-	widget-shot	FVERB|Featherverb Conv Mode=1|--card|--height|1550|--audio|3
 shot	RACK	-	widget-shot	RACK|--card|--height|1550|--rack-chains|3|--audio|3
 crop	cards/filter.png	flt1	354x519+1491+669
-crop	cards/harm.png	HARM	354x245+1491+669
-crop	cards/owltt.png	OWLTT	354x452+1491+669
+crop	cards/harm.png	HARM	354x397+1491+669
+crop	cards/owltt.png	OWLTT	354x451+1491+669
 crop	cards/waypoint.png	wayp	354x555+1491+669
 crop	cards/shaper.png	SHPR	354x492+1491+669
-crop	cards/automod.png	AMOD	354x482+1491+669
-crop	cards/bus-utility.png	busu	354x596+1491+669
-crop	cards/chain.png	cmps	354x464+1491+669
-crop	cards/delay.png	DELAY	354x413+1491+669
+crop	cards/automod.png	AMOD	354x481+1491+669
+crop	cards/bus-utility.png	busu	354x595+1491+669
+crop	cards/chain.png	cmps	354x463+1491+669
+crop	cards/delay.png	DELAY	354x412+1491+669
 crop	cards/pitch.png	PITCH	354x288+1491+669
-crop	cards/eroder.png	ERODER	354x288+1491+669
+crop	cards/eroder.png	ERODER	354x504+1491+669
 crop	cards/clipper.png	clip	354x324+1491+669
 crop	cards/resonate.png	RESONATE	354x512+1491+669
 crop	cards/smooth-shaper.png	smth	354x561+1491+669
 crop	cards/eq.png	eq	354x453+1491+669
-crop	cards/owlpass.png	DISPERSE	354x431+1491+669
+crop	cards/owlpass.png	DISPERSE	354x463+1491+669
 crop	cards/phaser-flanger.png	PHFL	354x417+1491+669
-crop	cards/spectral.png	spectral	354x392+1491+669
+crop	cards/spectral.png	spectral	354x391+1491+669
 crop	cards/noise.png	noise	354x585+1491+669
-crop	cards/sidechain-inject.png	inject	354x194+1491+669
-crop	cards/sklitter.png	SKLITTER	354x581+1491+669
-crop	cards/compressor.png	comp	354x623+1491+669
+crop	cards/sidechain-inject.png	inject	354x193+1491+669
+crop	cards/sklitter.png	SKLITTER	354x580+1491+669
+crop	cards/compressor.png	comp	354x622+1491+669
 crop	cards/arp.png	ARP	354x453+1491+669
 crop	cards/pattern.png	PAT	354x657+1491+669
-crop	cards/dahdsr.png	DHDS	324x285+267+573
-crop	cards/mseg.png	MSEG	324x279+267+573
-crop	cards/tracker.png	TRAK	324x426+267+573
-crop	cards/note-expressions.png	NEXP	324x285+267+573
-crop	cards/lfo.png	LFO	324x363+267+573
-crop	cards/macros.png	MACROS	324x218+267+573
-crop	cards/macro-1.png	MACRO1	324x260+267+573
-crop	cards/macros-8.png	MACROS8	324x358+267+573
-crop	cards/math.png	MATH	324x276+267+573
-crop	cards/random-trigger.png	rtrig	324x414+267+573
-crop	cards/twin-field.png	TFIELD	324x647+267+573
-crop	cards/follower.png	FOLLOWER	324x413+267+573
-crop	cards/sample-hold.png	SNH	324x375+267+573
-crop	cards/step-seq.png	STEPSEQ	324x488+267+573
-crop	cards/stereo-tool.png	STEREO	324x359+267+573
+crop	cards/dahdsr.png	DHDS	324x285+267+774
+crop	cards/mseg.png	MSEG	324x279+267+774
+crop	cards/tracker.png	TRAK	324x426+267+774
+crop	cards/note-expressions.png	NEXP	324x285+267+774
+crop	cards/lfo.png	LFO	324x363+267+774
+crop	cards/macros.png	MACROS	324x184+267+774
+crop	cards/macro-1.png	MACRO1	324x226+267+774
+crop	cards/macros-8.png	MACROS8	324x324+267+774
+crop	cards/math.png	MATH	324x276+267+774
+crop	cards/random-trigger.png	rtrig	324x414+267+774
+crop	cards/twin-field.png	TFIELD	324x646+267+774
+crop	cards/follower.png	FOLLOWER	324x412+267+774
+crop	cards/sample-hold.png	SNH	324x375+267+774
+crop	cards/step-seq.png	STEPSEQ	324x538+267+774
+crop	cards/stereo-tool.png	STEREO	324x358+267+774
 crop	cards/drawn.png	drwn_card	354x510+1491+669
-crop	cards/featherverb.png	FVERB	354x401+1491+669
-crop	cards/rack.png	RACK	354x350+1491+669
+crop	cards/featherverb.png	FVERB	354x513+1491+669
+crop	cards/rack.png	RACK	354x298+1491+669
+# The cards added since. The Plugin card is the device as it is added, with hosting off (it names no file). The FM rack
+# and the Sampler Engine are sources at the root of the synth and have no lane card, so they have no picture here.
+shot	tshp	-	widget-shot	tshp|--card|--height|1550|--audio|3
+shot	balance	-	widget-shot	balance|--card|--height|1550|--audio|3
+shot	CHOR	-	widget-shot	CHOR|--card|--height|1550|--audio|3
+shot	murm	-	widget-shot	murm|--card|--height|1550|--audio|3
+shot	pond	-	widget-shot	pond|--card|--height|1550|--audio|3
+shot	marble	-	widget-shot	marble|--card|--height|1550|--audio|3
+shot	candle	-	widget-shot	candle|--card|--height|1550|--audio|3
+shot	pinwheel	-	widget-shot	pinwheel|--card|--height|1550|--audio|3
+shot	plugin	-	widget-shot	plugin|--card|--height|1550|--audio|3
+shot	fmsrc	-	widget-shot	fmsrc|--card|--height|1550|--audio|3
+shot	sampler	2560x2200x24	widget-shot	sampler|--card|--height|2100|--audio|3
+shot	DRUM_card	-	widget-shot	DRUM|--card|--height|1550|--audio|3
+crop	cards/transient-shaper.png	tshp	354x444+1491+669
+crop	cards/wide-center.png	balance	354x541+1491+669
+crop	cards/chorus.png	CHOR	354x547+1491+669
+crop	cards/murmuration.png	murm	354x504+1491+669
+crop	cards/pond.png	pond	354x504+1491+669
+crop	cards/marble-run.png	marble	354x504+1491+669
+crop	cards/wax.png	candle	354x504+1491+669
+crop	cards/pinwheel.png	pinwheel	354x537+1491+669
+crop	cards/plugin.png	plugin	354x138+1491+669
+crop	cards/oscillator.png	fmsrc	354x501+1491+669
+crop	cards/sampler.png	sampler	354x816+1491+669
+crop	cards/drum.png	DRUM_card	354x375+1491+669
 #
 # --- labels of collage-all-cards.png ------------------------------------------------------------------------
 name	drawn	Drawn
@@ -229,6 +277,18 @@ name	arp	Arp
 name	pattern	Pattern
 name	chain	Chain
 name	rack	Rack
+name	transient-shaper	Transient Shaper
+name	wide-center	Wide Center
+name	chorus	Chorus
+name	murmuration	Murmuration
+name	pond	Pond
+name	marble-run	Marble Run
+name	wax	Wax
+name	pinwheel	Pinwheel
+name	plugin	Plugin
+name	oscillator	Oscillator
+name	sampler	Sampler
+name	drum	Drum
 #
 # --- images that carry a live display ---------------------------------------------------------------------
 live	cards/eq.png
@@ -237,6 +297,12 @@ live	cards/random-trigger.png
 live	cards/sample-hold.png
 live	cards/stereo-tool.png
 live	cards/twin-field.png
+live	cards/automod.png
+live	cards/dahdsr.png
+live	cards/lfo.png
+live	cards/mseg.png
+live	cards/wide-center.png
+live	windows/wide-center.png
 live	windows/eq.png
 live	windows/sklitter.png
 live	collage-all-cards.png
