@@ -21,6 +21,9 @@
 
 #include "plugin/ui/open_url.h"
 
+#include "plugin/update_check.h"
+
+#include <string>
 #include <string_view>
 
 #if defined(_WIN32)
@@ -41,11 +44,16 @@ extern char** environ;
 namespace feathers::ui {
 
 bool openInBrowser(const char* url) {
-	if (url == nullptr || std::string_view(url) != kPlugUrl) {
+	if (url == nullptr) {
+		return false;
+	}
+	const std::string_view wanted(url);
+	if (wanted != kPlugUrl && wanted != update::kInstallShUrl && wanted != update::kInstallPs1Url) {
 		return false;
 	}
 #if defined(_WIN32)
-	(void)ShellExecuteW(nullptr, L"open", L"https://soundcloud.com/greatowlmusic", nullptr, nullptr, SW_SHOWNORMAL);
+	const std::wstring wide(wanted.begin(), wanted.end()); // the literals are ASCII
+	(void)ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
 #if defined(__APPLE__)
 	const char* opener = "/usr/bin/open";

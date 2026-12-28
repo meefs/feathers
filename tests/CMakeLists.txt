@@ -1819,6 +1819,28 @@ target_link_libraries(test_chrome_hue PRIVATE feathers-ui feathers-warnings)
 target_include_directories(test_chrome_hue PRIVATE ${CMAKE_SOURCE_DIR}/libs/doctest ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME chrome-hue COMMAND test_chrome_hue)
 
+# THE UPDATE CHECK (src/plugin/update_check.*): the grammar, the day rule, the notice and the lifetime of its worker over a counting fake, and, on Linux, the helper's real request against a
+# loopback server of the test's own. The real site is never asked: the binary's main() sets FEATHERS_NO_UPDATE_CHECK.
+# Compiled in rather than linked through feathers-ui: the check needs EditorPrefs and the fetcher, not the editor.
+add_executable(test_update_check test_update_check.cpp
+	${CMAKE_SOURCE_DIR}/src/plugin/update_check.cpp ${CMAKE_SOURCE_DIR}/src/plugin/update_service.cpp ${CMAKE_SOURCE_DIR}/src/plugin/editor_prefs.cpp
+	${CMAKE_SOURCE_DIR}/src/plugin/update_fetch_linux.cpp ${CMAKE_SOURCE_DIR}/src/plugin/update_fetch_win.cpp)
+if(APPLE)
+	target_sources(test_update_check PRIVATE ${CMAKE_SOURCE_DIR}/src/plugin/update_fetch_mac.mm)
+	set_source_files_properties(${CMAKE_SOURCE_DIR}/src/plugin/update_fetch_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_link_libraries(test_update_check PRIVATE "-framework Foundation")
+elseif(WIN32)
+	target_link_libraries(test_update_check PRIVATE winhttp)
+endif()
+target_link_libraries(test_update_check PRIVATE feathers-hosting feathers-warnings)
+target_include_directories(test_update_check PRIVATE ${CMAKE_SOURCE_DIR}/libs/doctest ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_update_check PRIVATE FEATHERS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(TARGET feathers-plugin-scan)
+	target_compile_definitions(test_update_check PRIVATE FEATHERS_TEST_HELPER="$<TARGET_FILE:feathers-plugin-scan>")
+	add_dependencies(test_update_check feathers-plugin-scan)
+endif()
+add_test(NAME update-check COMMAND test_update_check)
+
 # THE RACK'S WRITE BOUNDARY — not a test of behaviour but of the artefact, like `runtime-deps` above.
 #
 # Only `RackBridge::drain` and `applyRack` may write engine state; a direct call races a block

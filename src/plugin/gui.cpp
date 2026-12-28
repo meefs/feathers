@@ -72,7 +72,10 @@
 #include "plugin/ui/window_controls_side_prefs.h"
 #include "plugin/ui/emitters_front_prefs.h"
 #include "plugin/ui/full_redraw.h"
+#include "plugin/ui/open_url.h"
 #include "plugin/ui/settings_screen.h"
+#include "plugin/ui/update_notice.h"
+#include "plugin/update_check.h"
 #include "plugin/ui/tuning_row.h"
 #include "plugin/ui/wave_display.h"
 #include "plugin/ui/text_field.h"
@@ -462,6 +465,24 @@ struct Gui::Impl : ModStateHolder, WatcherHolder, PluginWindow::Client {
 	/// `NotifyTray::kToastTiming`, under the preset name in the header; deaf to the mouse and never
 	/// focused. Its clock is `toastClock` when a case installs one.
 	std::unique_ptr<NotifyTray> presetToast;
+	/// **THE UPDATE NOTICE** (update_check.h): a card near the top that says a newer Feathers exists and what to run. It shows only while the setting is on and the checker knows a newer version that has
+	/// not been skipped here or dismissed in this editor's session. `updateHeld`: this editor is counted in the process's one checker (opened in setParent, released in destroy).
+	std::unique_ptr<UpdateNotice> updateNotice;
+	bool updateHeld = false;
+	std::string updateDismissed;
+	bool updateSettingOn() const { return prefs.flag(update::kSettingKey, update::kSettingDefault); }
+	void refreshUpdateNotice() {
+		if (updateNotice == nullptr) {
+			return;
+		}
+		const std::optional<std::string> version = updateSettingOn() ? update::currentNotice() : std::nullopt;
+		if (version && *version != updateDismissed) {
+			updateNotice->show(*version);
+		}
+		else {
+			updateNotice->hide();
+		}
+	}
 	/// THE AS-MODULATED READOUT OVER THE WHOLE EDITOR (backlog PU) — for the faces no card holds: the knob tray, the
 	/// Engine rail, Explore. A card's or window's own layer (`FxCard`, `ExpandedView`) answers first when it holds the face.
 	std::unique_ptr<ModReadoutLayer> modReadout;
@@ -1078,6 +1099,10 @@ struct Gui::Impl : ModStateHolder, WatcherHolder, PluginWindow::Client {
 		if (settings != nullptr) {
 			settings->setBounds(0.0f, 0.0f, w, h);
 		}
+		if (updateNotice != nullptr) {
+			const float noticeWidth = std::max(0.0f, std::min(UpdateNotice::kMaxWidth, w - 24.0f));
+			updateNotice->setBounds(std::round((w - noticeWidth) * 0.5f), HeaderBar::kHeight + 8.0f, noticeWidth, UpdateNotice::kHeight);
+		}
 		// EVERY RAIL AT WHICHEVER WIDTH IT IS CURRENTLY WEARING, and each one's column starts where the
 		// last one ended. Written as a running edge rather than as three sums of constants, so a rail
 		// that opens or closes moves everything outboard of it and nothing else.
@@ -1418,6 +1443,7 @@ struct Gui::Impl : ModStateHolder, WatcherHolder, PluginWindow::Client {
 		if (presetToast != nullptr) {
 			presetToast->update();
 		}
+		refreshUpdateNotice();
 		// The tray's master-scale knob follows the published engine (V17 + the V12c honesty idiom):
 		// its enablement is patch state, so it needs a frame to notice the engine moved — same
 		// contract as the stages' updates, and guarded the same way.
@@ -2497,6 +2523,19 @@ bool Gui::create(const char* api, bool isFloating) noexcept {
 	impl_->modReadout = std::make_unique<ModReadoutLayer>();
 	app->addChild(impl_->modReadout.get()); // the as-modulated readout (backlog PU), over every surface
 	app->addChild(impl_->presetToast.get()); // last: over everything, the notify readout included
+	// THE UPDATE NOTICE, hidden until the checker has news; it only offers: copy the command, open the script's source, skip the version, dismiss.
+	impl_->updateNotice = std::make_unique<UpdateNotice>();
+	impl_->updateNotice->onCopy = [](const std::string& text) { visage::setClipboardText(text); };
+	impl_->updateNotice->onOpen = [](const std::string& url) { (void)ui::openInBrowser(url.c_str()); };
+	impl_->updateNotice->onSkip = [this] {
+		update::skipCurrent();
+		impl_->refreshUpdateNotice();
+	};
+	impl_->updateNotice->onDismiss = [this] {
+		impl_->updateDismissed = impl_->updateNotice->version();
+		impl_->refreshUpdateNotice();
+	};
+	app->addChild(impl_->updateNotice.get());
 	// THE SETTINGS SCREEN, built now and hidden; `openSettings` lifts it over everything each time it opens.
 	impl_->settings = std::make_unique<SettingsScreen>();
 	impl_->settings->uiScaleNow = [this] { return impl_->window.uiScale(); };
@@ -2505,6 +2544,12 @@ bool Gui::create(const char* api, bool isFloating) noexcept {
 	impl_->settings->onHostPluginsChanged = [this](bool on) { impl_->prefs.setFlag(hosting::kHostPluginsKey, on); };
 	impl_->settings->onPluginFoldersChanged = [this](const std::vector<std::filesystem::path>& folders) { ui::storePluginFolders(impl_->prefs, folders); };
 	impl_->settings->onNewWindowsChanged = [this](bool on) { impl_->prefs.setFlag(ui::window_kind::kSwitchKey, on); };
+	impl_->settings->setUpdateCheckOn(impl_->updateSettingOn());
+	impl_->settings->onUpdateCheckChanged = [this](bool on) {
+		impl_->prefs.setFlag(update::kSettingKey, on);
+		update::settingChanged(on);
+		impl_->refreshUpdateNotice();
+	};
 	app->addChild(impl_->settings.get(), false);
 	impl_->notify = std::move(notify);
 
@@ -2622,6 +2667,10 @@ void Gui::destroy() noexcept {
 		(void)ui::PresetBrowser::closePromptsUnder(*top);
 	}
 	impl_->window.destroy();
+	if (impl_->updateHeld) {
+		impl_->updateHeld = false;
+		update::editorClosed(); // the last editor to close cancels and joins the worker: promptly, never on the network
+	}
 	// THE DRAG TRACE GOES WITH THE EDITOR, AFTER the window's detach (so its "detached" line is said), and only if it is still this one's: another
 	// instance's editor may have set it since.
 	impl_->dragDropSay = nullptr;
@@ -2639,6 +2688,12 @@ bool Gui::setParent(const clap_window* window) noexcept {
 	if (!impl_->window.setParent(window)) {
 		return false;
 	}
+	// THE EDITOR IS OPEN: counted in the process's one checker, which asks at most once a day if the setting is on (never from init, activate or a scan).
+	if (!impl_->updateHeld) {
+		impl_->updateHeld = true;
+		update::editorOpened(impl_->updateSettingOn());
+	}
+	impl_->updateDismissed.clear();
 	// THE TRACE SAYS ONCE THAT IT IS LISTENING, AND WHERE: then a drag that leaves no "xdnd enter" after this line is a drag the host never sent
 	// toward this window (an in-app drag), not one we refused. (X11 only: the window is the host's, a number.)
 	if (impl_->dragDropSay && window != nullptr && window->api != nullptr && std::strcmp(window->api, CLAP_WINDOW_API_X11) == 0) {

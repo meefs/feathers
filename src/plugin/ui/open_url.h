@@ -21,9 +21,10 @@
 
 #pragma once
 
-// OPEN THE ABOUT PART'S ONE LINK IN THE DEFAULT BROWSER.
+// OPEN ONE OF OUR FEW FIXED LINKS IN THE DEFAULT BROWSER: the About part's `kPlugUrl`, and the update notice's installer script (update::kInstallShUrl,
+// update::kInstallPs1Url).
 //
-// Only the fixed `kPlugUrl` is ever accepted, so no user input, patch text or host string
+// Only those literals are ever accepted, so no user input, patch text, host string or fetched file
 // can reach the OS opener. Linux `xdg-open` and macOS `open` are posix_spawn'd with a fixed argv (no
 // shell, no command string); Windows calls ShellExecuteW. The child is not waited on, so the main thread
 // never blocks; a failure to launch is silent (there is nothing to do about a desk with no browser).
@@ -32,8 +33,8 @@ namespace feathers::ui {
 
 inline constexpr const char* kPlugUrl = "https://soundcloud.com/greatowlmusic";
 
-/// Opens `url` in the default browser. Refuses (returns false) anything but an https://soundcloud.com/greatowlmusic
-/// link, so no caller can turn it into a general launcher. The screen passes `kPlugUrl` and nothing else.
+/// Opens `url` in the default browser. Refuses (returns false) anything but one of the literals above,
+/// so no caller can turn it into a general launcher.
 bool openInBrowser(const char* url);
 
 } // namespace feathers::ui

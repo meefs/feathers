@@ -360,8 +360,9 @@ target_link_libraries(feathers-hosting PUBLIC feathers-scan-core feathers-clap-s
 # scans in-process.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	set(FEATHERS_SCAN_HELPER_FILE "${CMAKE_BINARY_DIR}/scan-helper/feathers-plugin-scan")
-	add_executable(feathers-plugin-scan src/hosting/scan_helper_main.cpp)
-	target_link_libraries(feathers-plugin-scan PRIVATE feathers-scan-core feathers-warnings)
+	# `--fetch` is the update check's one request (fetch_child.cpp; libcurl by dlopen, so no new NEEDED entry), and the version grammar it shares with the plugin.
+	add_executable(feathers-plugin-scan src/hosting/scan_helper_main.cpp src/hosting/fetch_child.cpp src/plugin/update_check.cpp)
+	target_link_libraries(feathers-plugin-scan PRIVATE feathers-scan-core feathers-warnings ${CMAKE_DL_LIBS})
 	target_link_options(feathers-plugin-scan PRIVATE -s -static-libstdc++ -static-libgcc)
 	set_target_properties(feathers-plugin-scan PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/scan-helper")
 	add_dependencies(feathers-hosting feathers-plugin-scan)
@@ -619,6 +620,10 @@ add_library(feathers-ui STATIC
 	# reads FEATHERS_GUI_VISAGE or FEATHERS_DEBUG_PANEL, so neither has a per-target meaning
 	# the way gui.cpp does.
 	src/plugin/editor_prefs.cpp
+	src/plugin/update_check.cpp
+	src/plugin/update_service.cpp
+	src/plugin/update_fetch_linux.cpp
+	src/plugin/update_fetch_win.cpp
 	src/plugin/preset_store.cpp
 	src/plugin/device_preset.cpp
 	src/plugin/chain_preset.cpp
@@ -683,6 +688,7 @@ add_library(feathers-ui STATIC
 	src/plugin/ui/harmonic_row.cpp
 	src/plugin/ui/header_bar.cpp
 	src/plugin/ui/settings_screen.cpp
+	src/plugin/ui/update_notice.cpp
 	src/plugin/ui/open_url.cpp
 	src/plugin/ui/libra_door.cpp
 	src/plugin/ui/engine_rail.cpp
@@ -911,12 +917,13 @@ target_link_libraries(feathers-ui PRIVATE feathers-event-log)
 # new — the static-link posture, which `runtime-deps` checks. macOS is Objective-C++ under ARC, as
 # visage's own is; Windows is COM from the system DLLs every Windows has.
 if(APPLE)
-	target_sources(feathers-ui PRIVATE src/plugin/ui/file_dialog_mac.mm src/plugin/ui/window_kind_cocoa.mm src/plugin/ui/escape_grab_cocoa.mm)
-	set_source_files_properties(src/plugin/ui/file_dialog_mac.mm src/plugin/ui/window_kind_cocoa.mm src/plugin/ui/escape_grab_cocoa.mm
+	target_sources(feathers-ui PRIVATE src/plugin/ui/file_dialog_mac.mm src/plugin/ui/window_kind_cocoa.mm src/plugin/ui/escape_grab_cocoa.mm src/plugin/update_fetch_mac.mm)
+	set_source_files_properties(src/plugin/ui/file_dialog_mac.mm src/plugin/ui/window_kind_cocoa.mm src/plugin/ui/escape_grab_cocoa.mm src/plugin/update_fetch_mac.mm
 		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 	target_link_libraries(feathers-ui PUBLIC "-framework AppKit")
 elseif(WIN32)
 	target_link_libraries(feathers-ui PUBLIC ole32 shell32 uuid user32 comctl32) # window_kind_win32: popups of ours, subclassed
+	target_link_libraries(feathers-ui PUBLIC winhttp) # the update check's one request (update_fetch_win.cpp)
 endif()
 target_compile_definitions(feathers-ui PRIVATE FEATHERS_VERSION="${PROJECT_VERSION}")
 # THE EDITOR RECOMPUTES THE CHARACTER, so it carries the same flag the layers under it do — the note

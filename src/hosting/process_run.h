@@ -17,6 +17,7 @@
 #pragma once
 
 #include <chrono>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,7 @@ struct ProcessResult {
 	bool timedOut = false;       ///< it was killed for taking longer than the timeout
 	bool tooMuchOutput = false;  ///< it was killed for answering with more than allowed
 	bool signalled = false;      ///< it ended by a signal (a crash)
+	bool cancelled = false;      ///< it was killed because the caller's cancel flag went up
 	bool statusUnknown = false;  ///< the host's SIGCHLD handling took the status: only the answer's text can be judged
 	int exitCode = 0;            ///< its exit status when it exited by itself
 	int signal = 0;              ///< the signal, when `signalled`
@@ -50,6 +52,7 @@ struct ProcessSpec {
 	std::vector<std::string> args;
 	std::chrono::milliseconds timeout { 15000 };
 	size_t maxOutput = 0;
+	const std::atomic<bool>* cancel = nullptr; ///< when it goes true the child is killed (its group, by pid) and the call returns within a poll tick
 };
 
 [[nodiscard]] ProcessResult runProcess(const ProcessSpec& spec);
