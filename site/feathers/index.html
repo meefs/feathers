@@ -118,14 +118,16 @@
 		</figure>
 	</div>
 
-	<div class="wrap sec sub">
-		<h3>Effects</h3>
-		<p>Effects sit in a lane. Each has a compact card and a larger window with every card control and usually more. Several hold effects of their own: a filter in the Delay feedback, or processing in the middle of the Compressor.</p>
-		<figure>
-			<img class="shot" src="img/effects.webp" width="1600" height="810" loading="lazy" alt="Collage of the Phaser/Flanger, Compressor, Resonate and SKLITTER windows.">
-			<figcaption>Phaser/Flanger, Compressor, Resonate, SKLITTER.</figcaption>
-		</figure>
-		<p>New in 0.5: six new effects: Wax, Pinwheel, Marble Run, Murmuration, Pond and a Transient Shaper.</p>
+	<div class="wrap sec sub" id="new">
+		<h3>New in 0.5</h3>
+		<ul>
+			<li><strong>Six new effects</strong>: Wax, Pinwheel, Marble Run, Murmuration, Pond and a Transient Shaper.</li>
+			<li><strong>A sampler inside the Oscillator</strong>: its Sample kind plays a dropped or loaded file Keyed, Fixed or Raw, stacked and detuned. Start, End, the loop and the fades are handles on the waveform, each a modulation target; the wheel zooms, and an Offset slides the whole region. The add menus&#39; &quot;Sampler&quot; gives you this.</li>
+			<li><strong>FM</strong>: portamento in the FM and Sampler engines, Explore shows Path, Pos X and Pos Y, and an Oscillator with Poly off plays its stack.</li>
+			<li><strong>Interface</strong>: Featherverb has a new window around a picture of the wet signal, with a wet high-pass, Sub Thru, Dub and Balance. The Pattern and Drum windows are redesigned. Key tracking no longer moves a plot&#39;s handles: the played note&#39;s place is drawn as a dashed ghost.</li>
+			<li><strong>Fixes</strong>: Drum hits repeated on one note were cut short in Mono; sample one-shots restart on a re-struck key and behave in the effects lane; a bounce or latency change no longer rebuilds the FM Rack and its hosted plugins; on Linux, Feathers no longer jams Bitwig&#39;s own drag and drop, and a clip dragged from Bitwig onto the sample plot loads; a Chain just made by grouping no longer dims its cards.</li>
+		</ul>
+		<p><a href="https://github.com/owlet-labs/feathers/releases">Full release notes</a></p>
 		<figure>
 			<img class="shot" src="img/wax.webp" width="1000" height="994" loading="lazy" alt="The Wax window: a candle drawn from the spectrum, melting.">
 			<figcaption>Wax: the spectrum is a candle that melts, each drip falling in pitch as it fades. Its record and dubplate sections make it a lo-fi vinyl effect too: crackle and hiss, a lacquer cut, wear and wow.</figcaption>
@@ -157,6 +159,15 @@
 		<figure>
 			<img class="shot" src="img/drum.webp" width="998" height="1052" loading="lazy" alt="The Drum window: sweep and level curves, a terrain and its traits.">
 			<figcaption>Drum: one synthesised drum as a device, struck by the key it answers.</figcaption>
+		</figure>
+	</div>
+
+	<div class="wrap sec sub">
+		<h3>Effects</h3>
+		<p>Effects sit in a lane. Each has a compact card and a larger window with every card control and usually more. Several hold effects of their own: a filter in the Delay feedback, or processing in the middle of the Compressor.</p>
+		<figure>
+			<img class="shot" src="img/effects.webp" width="1600" height="810" loading="lazy" alt="Collage of the Phaser/Flanger, Compressor, Resonate and SKLITTER windows.">
+			<figcaption>Phaser/Flanger, Compressor, Resonate, SKLITTER.</figcaption>
 		</figure>
 		<figure>
 			<img class="shot" src="img/cards.webp" width="1400" height="2290" loading="lazy" alt="The compact card of every device, grouped by category.">

@@ -38,7 +38,13 @@ Then restart your DAW or rescan its plugins. Options, the manual download and pe
 
 ## New in 0.5
 
-Six new effects: Wax, Pinwheel, Marble Run, Murmuration, Pond and a Transient Shaper.
+- **Six new effects**: Wax, Pinwheel, Marble Run, Murmuration, Pond and a Transient Shaper.
+- **A sampler inside the Oscillator**: its Sample kind plays a dropped or loaded file Keyed, Fixed or Raw, stacked and detuned. Start, End, the loop and the fades are handles on the waveform, each a modulation target; the wheel zooms, and an Offset slides the whole region. The add menus' "Sampler" gives you this.
+- **FM**: portamento in the FM and Sampler engines, Explore shows Path, Pos X and Pos Y, and an Oscillator with Poly off plays its stack.
+- **Interface**: Featherverb has a new window around a picture of the wet signal, with a wet high-pass, Sub Thru, Dub and Balance. The Pattern and Drum windows are redesigned. Key tracking no longer moves a plot's handles: the played note's place is drawn as a dashed ghost.
+- **Fixes**: Drum hits repeated on one note were cut short in Mono; sample one-shots restart on a re-struck key and behave in the effects lane; a bounce or latency change no longer rebuilds the FM Rack and its hosted plugins; on Linux, Feathers no longer jams Bitwig's own drag and drop, and a clip dragged from Bitwig onto the sample plot loads; a Chain just made by grouping no longer dims its cards.
+
+The full list is in the [release notes](https://github.com/owlet-labs/feathers/releases).
 
 ![Wax window](docs/readme/windows/wax.png)
 *Wax: the sound's spectrum is a candle that melts, each drip falling in pitch as it fades, lit by a hit, melting as the sound arrives, or braked like a tape stop. Its record and dubplate sections make it a lo-fi vinyl effect too: crackle and hiss, a lacquer cut, wear and wow.*
