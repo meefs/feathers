@@ -23,6 +23,12 @@
 #include "plugin/update_fetch.h"
 
 #include <windows.h>
+// The test build's force-included compat header undefines `far` (a K&R relic that breaks locals of that name), which leaves FAR expanding to a bare `far` and
+// winhttp.h's `LPCWSTR FAR *` unparseable. FAR means nothing on a flat address space, so it is emptied here.
+#ifdef FAR
+#undef FAR
+#endif
+#define FAR
 #include <winhttp.h>
 
 #include <memory>
