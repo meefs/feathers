@@ -450,7 +450,6 @@ SITE_TABLE=(
 	"pinwheel.webp|windows/pinwheel.png|1200"
 	"marble-run.webp|windows/marble-run.png|1000"
 	"fm-engine.webp|14-fm-engine.png|540"
-	"oscillator-wavetable.webp|15-oscillator-wavetable.png|380"
 	"oscillator-sample.webp|16-oscillator-sample.png|354"
 	"drum.webp|06-drum-kit.png|998"
 )
