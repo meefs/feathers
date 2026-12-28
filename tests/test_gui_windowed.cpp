@@ -55,6 +55,8 @@
 #include "plugin/ui/chrome_hue.h"
 #include "plugin/ui/chrome_hue_prefs.h"
 #include "plugin/ui/settings_screen.h"
+#include "plugin/ui/update_notice.h"
+#include "plugin/update_check.h"
 #include "plugin/ui/theme.h"
 #include "plugin/ui/tooltip.h"
 #include "plugin/ui/ui_state.h"
@@ -7254,3 +7256,132 @@ TEST_CASE("the editor across a bounce and a silent re-embed: what an activate te
 	XCloseDisplay(display);
 }
 #endif // defined(__linux__)
+
+// THE UPDATE CHECK THROUGH THE REAL EDITOR ROAD (update_check.h): an editor that is opened (Gui::setParent) counts itself into the process's one checker; the day's check starts once, writes
+// update.conf, and the editor's own tick shows the notice. The fetcher is the process seam (no network); everything else is the shipped code: the setting read from editor.conf, the state file
+// beside it, the editor count, the card in the real Gui. (This is the case that goes red when setParent stops counting the editor, or the setting stops being read.)
+TEST_CASE("update check: an opened editor starts the day's check once, a second editor and a later open ask nothing, and the setting off asks nothing") {
+	const char* wasEnv = std::getenv("FEATHERS_NO_UPDATE_CHECK");
+	const std::string savedEnv = wasEnv != nullptr ? wasEnv : "";
+	const bool hadEnv = wasEnv != nullptr;
+	::unsetenv("FEATHERS_NO_UPDATE_CHECK"); // the venue sets it for every other case; this one is about the check being on
+	std::atomic<int> calls { 0 };
+	update::setFetcherForTest([&calls](update::Cancel&) {
+		calls.fetch_add(1);
+		return update::FetchResult { true, "9.9.9" };
+	});
+	const std::filesystem::path state = update::stateFileBeside(EditorPrefs::path());
+	std::error_code code;
+	std::filesystem::remove(state, code);
+	const auto setting = [](bool on) {
+		EditorPrefs prefs;
+		prefs.load();
+		prefs.setFlag(update::kSettingKey, on);
+	};
+	setting(true);
+	struct Restore {
+		bool hadEnv;
+		std::string env;
+		std::filesystem::path state;
+		~Restore() {
+			update::setFetcherForTest({});
+			if (hadEnv) {
+				::setenv("FEATHERS_NO_UPDATE_CHECK", env.c_str(), 1);
+			}
+			std::error_code ec;
+			std::filesystem::remove(state, ec);
+			EditorPrefs prefs;
+			prefs.load();
+			prefs.setFlag(update::kSettingKey, true);
+		}
+	} restore { hadEnv, savedEnv, state };
+	const auto waitFor = [](const auto& done) {
+		for (int i = 0; i < 400; ++i) {
+			if (done()) {
+				return true;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		return false;
+	};
+	const auto settle = [] { std::this_thread::sleep_for(std::chrono::milliseconds(200)); };
+	Display* display = XOpenDisplay(nullptr);
+	REQUIRE(display != nullptr);
+	const auto parentFor = [&](Gui& gui) {
+		uint32_t w = 0, h = 0;
+		REQUIRE(gui.getSize(&w, &h));
+		const int screen = DefaultScreen(display);
+		clap_window window {};
+		window.api = CLAP_WINDOW_API_X11;
+		window.x11 = XCreateSimpleWindow(display, RootWindow(display, screen), 0, 0, w, h, 0, BlackPixel(display, screen), BlackPixel(display, screen));
+		XFlush(display);
+		return window;
+	};
+	const auto press = [](ui::UpdateNotice& notice, visage::Bounds box) {
+		visage::MouseEvent e;
+		e.position = { box.x() + box.width() * 0.5f, box.y() + box.height() * 0.5f };
+		notice.mouseDown(e);
+	};
+	{
+		EditorFixture f;
+		clap_window window = parentFor(f.gui);
+		settle();
+		CHECK(calls.load() == 0); // created, not opened: nothing asked, nothing written
+		CHECK_FALSE(std::filesystem::exists(state));
+		REQUIRE(f.gui.setParent(&window));
+		REQUIRE(waitFor([&] { return calls.load() == 1; }));
+		REQUIRE(waitFor([&] { return update::currentNotice().has_value(); }));
+		CHECK(*update::currentNotice() == "9.9.9");
+		CHECK(update::loadState(state).lastAttempt > 0);
+		CHECK(update::loadState(state).latest == "9.9.9");
+		f.gui.processEvents(); // the editor's tick shows what the checker knows
+		ui::UpdateNotice* notice = f.gui.updateNoticeForTest();
+		REQUIRE(notice != nullptr);
+		CHECK(notice->shown());
+		CHECK(notice->version() == "9.9.9");
+		{
+			// A SECOND EDITOR IN THE SAME PROCESS asks nothing, and shows the same news.
+			EditorFixture g;
+			clap_window second = parentFor(g.gui);
+			REQUIRE(g.gui.setParent(&second));
+			settle();
+			CHECK(calls.load() == 1);
+			g.gui.processEvents();
+			REQUIRE(g.gui.updateNoticeForTest() != nullptr);
+			CHECK(g.gui.updateNoticeForTest()->shown());
+		}
+		// DISMISS hides it for this editor, and nothing is remembered.
+		press(*notice, notice->dismissBounds());
+		CHECK_FALSE(notice->shown());
+		CHECK(update::loadState(state).skipped.empty());
+	}
+	{
+		// EVERY EDITOR WAS CLOSED, so the process's checker is gone; a new one reads the day from the file and asks nothing, yet the news stays.
+		EditorFixture f;
+		clap_window window = parentFor(f.gui);
+		REQUIRE(f.gui.setParent(&window));
+		settle();
+		CHECK(calls.load() == 1);
+		f.gui.processEvents();
+		ui::UpdateNotice* notice = f.gui.updateNoticeForTest();
+		REQUIRE(notice != nullptr);
+		CHECK(notice->shown()); // dismissed only for the earlier editor's session
+		press(*notice, notice->skipBounds());
+		CHECK_FALSE(notice->shown());
+		CHECK(update::loadState(state).skipped == "9.9.9");
+	}
+	{
+		// THE SETTING OFF: no check, no state, no card, even with a day long past.
+		std::filesystem::remove(state, code);
+		setting(false);
+		EditorFixture f;
+		clap_window window = parentFor(f.gui);
+		REQUIRE(f.gui.setParent(&window));
+		settle();
+		CHECK(calls.load() == 1);
+		CHECK_FALSE(std::filesystem::exists(state));
+		f.gui.processEvents();
+		REQUIRE(f.gui.updateNoticeForTest() != nullptr);
+		CHECK_FALSE(f.gui.updateNoticeForTest()->shown());
+	}
+}

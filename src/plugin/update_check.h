@@ -159,6 +159,9 @@ std::optional<std::string> currentNotice();
 void skipCurrent();
 uint64_t currentChanges();
 
+/// A TEST SEAM: the fetcher the process's checker is given instead of the platform's, set BEFORE the first editor opens and cleared with an empty Fetcher. It is how a case runs the real editor road without a network.
+void setFetcherForTest(Fetcher fetcher);
+
 /// The setting's key in editor.conf, and its default.
 inline constexpr const char* kSettingKey = "update_check";
 inline constexpr bool kSettingDefault = true;

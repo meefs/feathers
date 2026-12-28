@@ -2931,6 +2931,9 @@ ui::PresetBrowser* Gui::presetBrowserForTest() noexcept {
 ui::NotifyTray* Gui::presetToastForTest() noexcept {
 	return impl_ == nullptr ? nullptr : impl_->presetToast.get();
 }
+ui::UpdateNotice* Gui::updateNoticeForTest() noexcept {
+	return impl_ == nullptr ? nullptr : impl_->updateNotice.get();
+}
 void Gui::setPresetToastClockForTest(std::function<int64_t()> clock) {
 	if (impl_ != nullptr) {
 		impl_->toastClock = std::move(clock);
@@ -3057,6 +3060,9 @@ ui::PresetBrowser* Gui::presetBrowserForTest() noexcept {
 	return nullptr;
 }
 ui::NotifyTray* Gui::presetToastForTest() noexcept {
+	return nullptr;
+}
+ui::UpdateNotice* Gui::updateNoticeForTest() noexcept {
 	return nullptr;
 }
 void Gui::setPresetToastClockForTest(std::function<int64_t()>) {}

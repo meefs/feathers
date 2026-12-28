@@ -36,6 +36,7 @@ namespace {
 std::mutex gMutex;
 std::unique_ptr<Checker> gChecker;
 int gEditors = 0;
+Fetcher gTestFetcher;
 
 bool environmentOff() {
 	const char* v = std::getenv("FEATHERS_NO_UPDATE_CHECK");
@@ -53,7 +54,10 @@ void editorOpened(bool settingOn) {
 		options.running = FEATHERS_VERSION;
 		options.environmentOff = environmentOff();
 		// The fetcher is handed over whatever the setting says: it is only ever CALLED by maybeStart(true), so with the setting off it is never invoked.
-		if (!options.environmentOff && systemFetchAvailable()) {
+		if (gTestFetcher) {
+			options.fetcher = gTestFetcher;
+		}
+		else if (!options.environmentOff && systemFetchAvailable()) {
 			options.fetcher = makeSystemFetcher();
 		}
 		gChecker = std::make_unique<Checker>(std::move(options));
@@ -61,6 +65,11 @@ void editorOpened(bool settingOn) {
 	if (settingOn) {
 		gChecker->maybeStart(true);
 	}
+}
+
+void setFetcherForTest(Fetcher fetcher) {
+	std::lock_guard<std::mutex> lock(gMutex);
+	gTestFetcher = std::move(fetcher);
 }
 
 void settingChanged(bool on) {
