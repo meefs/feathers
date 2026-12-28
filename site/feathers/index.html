@@ -34,7 +34,7 @@
 			<svg class="hero-libra" role="img" aria-label="Libra constellation, the Owlet mark"><use href="#libra"/></svg>
 			<h1>Feathers</h1>
 		</div>
-		<p class="tag">A terrain-based procedural synthesizer for CLAP and VST3, with a modular effects rack. <span>Every sound is a position on a terrain. Eight engines read it: procedural wavetables, additive spectra, plucked strings, drums.</span></p>
+		<p class="tag">A terrain-based procedural synthesizer for CLAP and VST3, with a modular effects rack. <span>Every sound is a position on a terrain, read by engines for procedural wavetables, additive spectra, resonators and plucked strings. An FM engine and a sampler sit beside them.</span></p>
 		<div class="ctas">
 			<a class="cta" href="#install">Install</a>
 			<a class="cta alt" href="https://github.com/owlet-labs/feathers">Source on GitHub</a>
@@ -69,7 +69,7 @@
 
 	<div class="wrap sec sub">
 		<h3>Terrain</h3>
-		<p>The terrain is a field with no edges. Every position is a different sound. In Morph, Stair and Forge it is a procedural wavetable, a waveform computed for each position; in the other engines it sets a spectrum, a string or a drum. The Explore surface shows it under the puck. It can be mutated, with undo and redo. Engines are tabled below.</p>
+		<p>The terrain is a field with no edges. Every position is a different sound. In Morph, Stair and Forge it is a procedural wavetable, a waveform computed for each position; in Resonate, Basic Shapes, Additive and Pluck it sets a resonator, a spectrum or a string. The FM and Sampler engines have a stage of their own instead. The Explore surface shows it under the puck. It can be mutated, with undo and redo. Engines are tabled below.</p>
 			<p><strong>Likes.</strong> Hearting a sound bends the terrain toward it.</p>
 			<p><strong>Perform.</strong> Sounds become waypoints, stars in a blend circle. One puck interpolates between all their settings. A modulator routed to the puck position steps through the waypoints.</p>
 		<div class="pair">
@@ -86,10 +86,10 @@
 
 	<div class="wrap sec sub" id="engines">
 		<h3>The engines</h3>
-		<p>One terrain, eight engines. The engine decides what a position becomes.</p>
+		<p>Nine engines. Seven read the terrain, and the engine decides what a position becomes; FM and Sampler have a stage of their own.</p>
 		<div class="devtable" role="region" aria-label="Engines" tabindex="0">
 		<table>
-			<caption>The eight engines, in the order of the Engine menu.</caption>
+			<caption>The nine engines, in the order of the Engine menu.</caption>
 			<thead><tr><th scope="col">Engine</th><th scope="col">Sound</th><th scope="col">What the terrain shapes</th></tr></thead>
 			<tbody>
 			<tr><th scope="row">Morph</th><td>A procedural wavetable: a waveform drawn through a chain of waypoints.</td><td>The shape of the waveform at every position.</td></tr>
@@ -99,7 +99,8 @@
 			<tr><th scope="row">Basic Shapes</th><td>Sine, triangle, saw and square, mixed together.</td><td>How much FM each position applies.</td></tr>
 			<tr><th scope="row">Additive</th><td>A sound built from a spectrum of sine partials, with a spectrum panel for reshaping them.</td><td>The partial spectrum: how loud each partial is and how bright the sound.</td></tr>
 			<tr><th scope="row">Pluck</th><td>A plucked string.</td><td>The brightness and noise of the pluck, where it is picked, how long it rings and how sharp its upper partials are.</td></tr>
-			<tr><th scope="row">Drum</th><td>Layered drum synthesis: kick, membrane, snare, metal, clap and string kinds, in an eight-pad kit.</td><td>The same seven qualities for every kind (pitch sweep, tone, snap, decay and the like), so a place keeps its meaning from one kind to the next.</td></tr>
+			<tr><th scope="row">FM</th><td>Frequency modulation: four lanes, each led by an Oscillator (Basic Shapes, Noise, Sub, Wavetable or Sample), with FM, AM and ring modulation between them.</td><td>Nothing: it has a stage of its own.</td></tr>
+			<tr><th scope="row">Sampler</th><td>One audio file per voice, played at the note's pitch.</td><td>Nothing: it has a stage of its own.</td></tr>
 			</tbody>
 		</table>
 		</div>
@@ -157,7 +158,8 @@
 	<div class="wrap sec sub">
 		<h3>Hosting</h3>
 		<p><strong>Built:</strong> any control, at any depth in chains and racks, reaches the DAW, in CLAP and VST3. The synth's own parameters are always available. Device controls share 256 host slots. A touched control takes a slot automatically; when all 256 are in use, the least recently used is reused. Right-click a control and choose &quot;Expose to host&quot; to pin it. Turning a knob records automation; DAW automation and modulation move the knob. Slots are saved with the project.</p>
-		<p><strong>Planned, not built:</strong> hosting other CLAP and VST3 plugins inside chains and racks, and third-party devices that look and modulate like Feathers' own.</p>
+		<p><strong>Built, experimental and off until you turn it on in the settings:</strong> hosting other CLAP and VST3 plugins inside chains and racks. A hosted plugin's parameters become device controls and take modulation routes. Plugins run in the same process as Feathers, so one that crashes can take the DAW with it.</p>
+		<p><strong>Planned, not built:</strong> third-party devices that look and modulate like Feathers' own.</p>
 	</div>
 </section>
 
@@ -197,7 +199,7 @@
 		<!-- device-table:begin -->
 <div class="devtable" role="region" aria-labelledby="devtable-title" tabindex="0">
 <table>
-<caption>41 devices by category, with what each one can do.</caption>
+<caption>56 devices by category, with what each one can do.</caption>
 <thead><tr><th scope="col">Device</th><th scope="col">Description</th><th scope="col">Extras</th></tr></thead>
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Filter &amp; EQ</th></tr>
@@ -212,6 +214,8 @@
 <tr class="group"><th scope="rowgroup" colspan="3">Dynamics</th></tr>
 <tr><th scope="row">Compressor</th><td>Compressor, limiter and compander, with a lane between the compander's halves.</td><td>Window, Sidechain, Latency</td></tr>
 <tr><th scope="row">OWLTT</th><td>Three-band upward and downward compressor, with Character and Vibe zones.</td><td>Window, Keytrack, Latency</td></tr>
+<tr><th scope="row">Transient Shaper</th><td>Attack, Pump and Sustain, each driven by the ratio between two envelope followers rather than by level, with a soft clip.</td><td></td></tr>
+<tr><th scope="row">Wide Center</th><td>Splits the signal into comb bands and pulls each band's left/right imbalance towards the centre, with a pan after the correction.</td><td>Window, Keytrack</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Drive &amp; Colour</th></tr>
@@ -224,10 +228,14 @@
 <tr class="group"><th scope="rowgroup" colspan="3">Time &amp; Space</th></tr>
 <tr><th scope="row">Delay</th><td>Delay with Clean, Granular, Xfade, Tape, Multi-Tap, Reverse and Buckets modes, and an effects lane in its feedback loop.</td><td>Window</td></tr>
 <tr><th scope="row">Featherverb</th><td>An algorithmic reverb, extended with a convolution section.</td><td>Window</td></tr>
+<tr><th scope="row">Marble Run</th><td>Every hit drops a marble made of a slice of the input, which bounces in quickening repeats down a zigzag of ramps across the stereo field.</td><td>Window, Note input</td></tr>
+<tr><th scope="row">Murmuration</th><td>A granular cloud whose grains are a flock of birds, where each bird's place sets its pan, pitch and delay and a hit in the input scatters the flock.</td><td>Window, Note input</td></tr>
+<tr><th scope="row">Pond</th><td>A modal resonator drawn as a pond, where the input lands as a stone, the ripples ring as tuned modes and two floats, one for each ear, pick up what you hear.</td><td>Window</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Pitch</th></tr>
 <tr><th scope="row">Pitch</th><td>Pitch shifter, with an option to lock to a scale.</td><td></td></tr>
+<tr><th scope="row">Wax</th><td>A spectral melt, where the sound's spectrum drips down in pitch as it fades: frozen on a hit, melting continuously, or braked like a tape stop.</td><td>Window, Keytrack, Note input</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Rhythm &amp; Glitch</th></tr>
@@ -236,16 +244,17 @@
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Modulation FX</th></tr>
 <tr><th scope="row">Automod</th><td>The Automodulator: an auto-wah whose filter, comb and envelope response are read from one position in the φ-field.</td><td>Window, Keytrack</td></tr>
+<tr><th scope="row">Chorus</th><td>Chorus with three modes: Chorus (two swept taps per ear), Ensemble (three to six taps per ear) and Wide (a widener whose wet cancels in mono).</td><td>Window, Poly, Mod outputs</td></tr>
 <tr><th scope="row">Owlpass</th><td>A dispersion (allpass group-delay) effect.</td><td>Window, Keytrack</td></tr>
 <tr><th scope="row">Phaser/Flanger</th><td>Phaser and flanger, with a response view and an explore field.</td><td>Window, Keytrack, Latency</td></tr>
+<tr><th scope="row">Pinwheel</th><td>Three rotors spun by the input's loudness, whose petals chop the sound through Repeat, Crush, Filter, Gate and Pan, free or on the song's grid, and whose turning is offered as modulation.</td><td>Window, Keytrack, Mod outputs, Note input, Latency</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Utility</th></tr>
 <tr><th scope="row">Bus Utility</th><td>Gain, pan, dual pan, width and polarity.</td><td></td></tr>
-<tr><th scope="row">Harm</th><td>Strips the fundamental with a note-tracking notch and puts a clean sine sub-harmonic back.</td><td>Window, Poly</td></tr>
 <tr><th scope="row">Noise</th><td>Adds noise or pseudorandom impulses to whatever passes, through its own filter.</td><td>Poly, Keytrack, Mod outputs</td></tr>
+<tr><th scope="row">Plugin</th><td>Hosts a third-party CLAP or VST3 plugin as a device, with its parameters as device controls (experimental, off until switched on in settings).</td><td>Mod outputs, Note input, Latency</td></tr>
 <tr><th scope="row">Sidechain Inject</th><td>Brings the plugin's sidechain input into the chain at this point.</td><td>Sidechain</td></tr>
-<tr><th scope="row">Stereo Balance</th><td>Work in progress: splits the signal into comb bands and corrects each band's left/right balance, with Widen, Pan and a goniometer.</td><td>Window, Keytrack</td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Modulators</th></tr>
@@ -273,10 +282,15 @@
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Oscillators</th></tr>
 <tr><th scope="row">Drum</th><td>One drum as a device in a chain: it takes notes, strikes a synthesised hit on the key it answers and adds it to what comes in, so two drums on one key layer.</td><td>Window, Note input, Note output</td></tr>
+<tr><th scope="row">FM</th><td>The FM engine as a device, four lanes each led by an Oscillator, where a later lane can modulate an earlier one by FM, AM or ring.</td><td>Note input</td></tr>
+<tr><th scope="row">Harm</th><td>Strips the fundamental with a note-tracking notch and puts a clean sine sub-harmonic back.</td><td>Window, Poly</td></tr>
+<tr><th scope="row">Oscillator</th><td>One sound-maker with a kind (Basic Shapes, Noise, Sub, Wavetable or Sample), where the Sample kind is the sampler: drop or load a file, play it Keyed, Fixed or Raw, and set its region and loop with handles on the waveform.</td><td>Poly</td></tr>
+<tr><th scope="row">Sampler</th><td>The earlier sampler device, one audio file played per voice at the note's pitch; it is no longer offered in the add menus (the Oscillator's Sample kind replaces it) and is kept so that old patches load.</td><td>Window, Poly</td></tr>
+<tr><th scope="row">Sampler Engine</th><td>The sampler as a sound source at the root of the synth, where the Engine menu's Sampler seats it.</td><td></td></tr>
 </tbody>
 <tbody>
 <tr class="group"><th scope="rowgroup" colspan="3">Containers</th></tr>
-<tr><th scope="row">Chain</th><td>Devices in series inside one slot, with its own macros and routes.</td><td>Window, Sidechain, Latency</td></tr>
+<tr><th scope="row">Chain</th><td>Devices in series inside one slot, with its own macros and routes.</td><td>Window, Sidechain, Note input, Note output, Latency</td></tr>
 <tr><th scope="row">Rack</th><td>Chains side by side, combined by mode (Parallel, Select/Blend, Mid/Side, Left/Right, Bands), each with level, mute and solo, plus eight macros.</td><td>Window, Keytrack, Sidechain, Note input, Note output, Latency</td></tr>
 </tbody>
 </table>
