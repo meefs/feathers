@@ -32,6 +32,8 @@
 #include "plugin/ui/open_url.h"
 #include "plugin/ui/settings_screen.h"
 #include "plugin/ui/theme.h"
+#include "plugin/ui/update_notice.h"
+#include "plugin/update_check.h"
 #include "plugin/ui/window_controls_side.h"
 #include "plugin/ui/window_controls_side_prefs.h"
 
@@ -1075,4 +1077,111 @@ TEST_CASE("about plug: the opener refuses any URL but the plug, so it cannot bec
 	CHECK_FALSE(ui::openInBrowser(nullptr));
 	CHECK_FALSE(ui::openInBrowser("file:///etc/passwd"));
 	CHECK_FALSE(ui::openInBrowser("https://soundcloud.com/greatowlmusic; rm -rf ~"));
+}
+
+TEST_CASE("update check: the settings row is ON by default, sets and tells the editor, and sits inside the panel clear of the other About controls") {
+	for (const auto& [w, h] : std::array<std::pair<float, float>, 3> { { { 1240.0f, 800.0f }, { 720.0f, 466.0f }, { 600.0f, 400.0f } } }) {
+		CAPTURE(w);
+		CAPTURE(h);
+		ui::SettingsScreen screen;
+		screen.uiScaleNow = [] { return 1.0; };
+		screen.setBounds(0.0f, 0.0f, w, h);
+		CHECK(screen.updateCheckOn()); // on by default
+		CHECK(update::kSettingDefault);
+		const visage::Bounds panel = screen.panelBounds();
+		for (int i = 0; i < 2; ++i) {
+			const visage::Bounds b = screen.updateCheckSegmentBounds(i);
+			CHECK(b.width() > 0.0f);
+			CHECK(b.x() >= panel.x());
+			CHECK(b.right() <= panel.right() + 0.01f);
+			CHECK(b.y() >= panel.y());
+			CHECK(b.bottom() <= panel.bottom() + 0.01f);
+			const visage::Bounds button = screen.pluginLocationsButtonBounds();
+			CHECK(b.y() >= button.bottom() - 0.01f); // under the plugin-page button, not on it
+		}
+		CHECK(screen.updateCheckSegmentBounds(1).x() >= screen.updateCheckSegmentBounds(0).right() - 0.01f);
+		std::vector<bool> told;
+		screen.onUpdateCheckChanged = [&](bool on) { told.push_back(on); };
+		const auto press = [&](visage::Bounds box) {
+			visage::MouseEvent e;
+			e.position = { box.x() + box.width() * 0.5f, box.y() + box.height() * 0.5f };
+			screen.mouseDown(e);
+			screen.mouseUp(e);
+		};
+		press(screen.updateCheckSegmentBounds(0)); // already on: nothing to tell
+		CHECK(told.empty());
+		press(screen.updateCheckSegmentBounds(1));
+		CHECK_FALSE(screen.updateCheckOn());
+		press(screen.updateCheckSegmentBounds(0));
+		CHECK(screen.updateCheckOn());
+		REQUIRE(told.size() == 2);
+		CHECK_FALSE(told[0]);
+		CHECK(told[1]);
+	}
+	CHECK(ui::SettingsScreen::updateCheckHint().find("Off: no request is ever made") != std::string::npos);
+}
+
+TEST_CASE("update notice: says what to run, copies exactly that, opens exactly the script's source, skips and dismisses") {
+	for (const update::Platform platform : { update::Platform::Posix, update::Platform::Windows }) {
+		ui::UpdateNotice notice(platform);
+		notice.setBounds(0.0f, 0.0f, 600.0f, ui::UpdateNotice::kHeight);
+		std::vector<std::string> copied, opened;
+		int skipped = 0, dismissed = 0;
+		notice.onCopy = [&](const std::string& t) { copied.push_back(t); };
+		notice.onOpen = [&](const std::string& u) { opened.push_back(u); };
+		notice.onSkip = [&] { ++skipped; };
+		notice.onDismiss = [&] { ++dismissed; };
+		const auto press = [&](visage::Bounds box) {
+			visage::MouseEvent e;
+			e.position = { box.x() + box.width() * 0.5f, box.y() + box.height() * 0.5f };
+			notice.mouseDown(e);
+		};
+		// HIDDEN: it answers nothing.
+		press(notice.copyBounds());
+		press(notice.skipBounds());
+		CHECK(copied.empty());
+		CHECK(skipped == 0);
+		notice.show("0.5.2");
+		CHECK(notice.shown());
+		const std::vector<std::string> lines = notice.lines();
+		REQUIRE(lines.size() == 5);
+		CHECK(lines[0] == "Feathers 0.5.2 is available. Close your DAW before running it.");
+		CHECK(lines[1] == "Run this in your command line to update:");
+		CHECK(lines[2] == update::installCommand(platform));
+		CHECK(lines[3] == "View the script's source:");
+		CHECK(lines[4] == update::installSource(platform));
+		CHECK(lines[2].find(lines[4]) != std::string::npos); // the link IS the script in the command
+		press(notice.copyBounds());
+		REQUIRE(copied.size() == 1);
+		CHECK(copied[0] == update::installCommand(platform));
+		CHECK(notice.copied());
+		press(notice.linkBounds());
+		REQUIRE(opened.size() == 1);
+		CHECK(opened[0] == update::installSource(platform));
+		press(notice.skipBounds());
+		CHECK(skipped == 1);
+		press(notice.dismissBounds());
+		CHECK(dismissed == 1);
+		// The four hit areas are apart, and inside the card.
+		const std::array<visage::Bounds, 4> boxes { notice.copyBounds(), notice.linkBounds(), notice.skipBounds(), notice.dismissBounds() };
+		for (size_t i = 0; i < boxes.size(); ++i) {
+			CHECK(boxes[i].x() >= 0.0f);
+			CHECK(boxes[i].right() <= 600.0f + 0.01f);
+			CHECK(boxes[i].bottom() <= ui::UpdateNotice::kHeight + 0.01f);
+			for (size_t j = i + 1; j < boxes.size(); ++j) {
+				const visage::Bounds a = boxes[i], b = boxes[j];
+				const bool overlap = a.x() < b.right() - 0.01f && b.x() < a.right() - 0.01f && a.y() < b.bottom() - 0.01f && b.y() < a.bottom() - 0.01f;
+				CHECK_FALSE(overlap);
+			}
+		}
+		notice.hide();
+		CHECK_FALSE(notice.shown());
+	}
+}
+
+TEST_CASE("update notice: the opener opens none but our own few links") {
+	CHECK_FALSE(ui::openInBrowser("https://raw.githubusercontent.com/owlet-labs/feathers/main/scripts/install.sh?x=1"));
+	CHECK_FALSE(ui::openInBrowser("https://raw.githubusercontent.com/owlet-labs/feathers/main/scripts/evil.sh"));
+	CHECK_FALSE(ui::openInBrowser("https://example.invalid/"));
+	CHECK_FALSE(ui::openInBrowser(""));
 }

@@ -153,6 +153,8 @@ private:
 /// (joined, prompt). Message thread. Not called from init, activate or a scan: only an editor that is actually open asks.
 void editorOpened(bool settingOn);
 void editorClosed();
+/// The setting was switched on while an editor is open: ask now if the day is up.
+void settingChanged(bool on);
 std::optional<std::string> currentNotice();
 void skipCurrent();
 uint64_t currentChanges();

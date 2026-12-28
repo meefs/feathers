@@ -52,12 +52,20 @@ void editorOpened(bool settingOn) {
 		options.statePath = stateFileBeside(EditorPrefs::path());
 		options.running = FEATHERS_VERSION;
 		options.environmentOff = environmentOff();
-		if (settingOn && !options.environmentOff && systemFetchAvailable()) {
+		// The fetcher is handed over whatever the setting says: it is only ever CALLED by maybeStart(true), so with the setting off it is never invoked.
+		if (!options.environmentOff && systemFetchAvailable()) {
 			options.fetcher = makeSystemFetcher();
 		}
 		gChecker = std::make_unique<Checker>(std::move(options));
 	}
 	if (settingOn) {
+		gChecker->maybeStart(true);
+	}
+}
+
+void settingChanged(bool on) {
+	std::lock_guard<std::mutex> lock(gMutex);
+	if (gChecker && on) {
 		gChecker->maybeStart(true);
 	}
 }
@@ -95,9 +103,8 @@ bool canCheck() {
 }
 
 std::string settingTooltip() {
-	std::string text = "Once a day, while an editor is open, asks labs.owletrecords.com/feathers/version.json whether a newer Feathers exists, and says so here. "
-	                   "One HTTPS request: no query, no cookies and nothing that identifies you, this install or its version; the site sees the address the request comes from, as for any web page. "
-	                   "Nothing is downloaded or run. Off: no request is ever made.";
+	std::string text = "Once a day, while an editor is open: one HTTPS request to labs.owletrecords.com/feathers/version.json to see whether a newer Feathers exists. "
+	                   "No query, cookies or identifiers; the site sees the address it came from, as for any page. Nothing is downloaded or run. Off: no request is ever made.";
 	if (!canCheck()) {
 		text += " This build cannot check for updates on this system.";
 	}

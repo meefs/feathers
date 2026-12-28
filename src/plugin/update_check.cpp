@@ -315,6 +315,9 @@ void Checker::run() {
 }
 
 std::optional<std::string> Checker::notice() const {
+	if (options_.environmentOff) {
+		return std::nullopt;
+	}
 	std::lock_guard<std::mutex> lock(mutex_);
 	const auto latest = parseVersion(state_.latest);
 	const auto running = parseVersion(options_.running);

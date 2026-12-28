@@ -35,6 +35,7 @@
 #include "plugin/ui/tooltip.h"
 #include "plugin/ui/window_controls_side.h"
 #include "plugin/ui/window_kind.h"
+#include "plugin/update_check.h"
 
 #include <feathers/credits.h>
 
@@ -232,7 +233,27 @@ float SettingsScreen::debugOptionsTop() const {
 	// Under the About part's four lines (version, build, label, the plug link: 15 px each, after a caption) and a gap:
 	// see drawAbout.
 	const visage::Bounds column = aboutColumn();
-	return column.y() + kCaptionHeight + 2.0f + 4.0f * 15.0f + 16.0f + kRowHeight + kRowGap; // under the plugin-page button
+	return column.y() + kCaptionHeight + 2.0f + 4.0f * 15.0f + 16.0f + kRowHeight + kRowGap + updateBlockHeight(); // under the plugin-page button and the update row
+}
+
+std::string SettingsScreen::updateCheckHint() {
+	return update::settingTooltip();
+}
+
+float SettingsScreen::updateBlockHeight() const {
+	const size_t lines = wrappedLines(updateCheckHint(), font(kKnobLabelSize), aboutColumn().width()).size();
+	return kCaptionHeight + kRowHeight + 3.0f + 11.0f * static_cast<float>(lines) + kRowGap;
+}
+
+void SettingsScreen::setUpdateCheckOn(bool on) {
+	updateCheck_ = on;
+	redraw();
+}
+
+visage::Bounds SettingsScreen::updateCheckSegmentBounds(int index) const {
+	const visage::Bounds column = aboutColumn();
+	const float top = pluginLocationsButtonBounds().bottom() + kRowGap + kCaptionHeight;
+	return { column.x() + kTooltipSegmentWidth * static_cast<float>(index), top, kTooltipSegmentWidth, kRowHeight };
 }
 
 visage::Bounds SettingsScreen::repaintSegmentBounds(int index) const {
@@ -395,6 +416,19 @@ void SettingsScreen::mouseDown(const visage::MouseEvent& e) {
 	for (int i = 0; i < 2; ++i) {
 		if (windowSideSegmentBounds(i).contains(p)) {
 			(void)setWindowControlsSide(i == 0 ? WindowControlsSide::Left : WindowControlsSide::Right);
+			redraw();
+			return;
+		}
+	}
+	for (int i = 0; i < 2; ++i) {
+		if (updateCheckSegmentBounds(i).contains(p)) {
+			const bool on = i == 0;
+			if (on != updateCheck_) {
+				updateCheck_ = on;
+				if (onUpdateCheckChanged) {
+					onUpdateCheckChanged(on);
+				}
+			}
 			redraw();
 			return;
 		}
@@ -633,6 +667,24 @@ void SettingsScreen::drawAbout(visage::Canvas& canvas, visage::Bounds column) {
 		const std::array<std::string, 1> manage { "THIRD-PARTY PLUGINS..." };
 		drawSegments(canvas, manage, -1, [&locations](size_t) { return locations; });
 		y = locations.bottom() + kRowGap;
+	}
+	// CHECK FOR UPDATES — On | Off, and under it what is sent, since this screen has no tooltips.
+	{
+		const visage::Bounds on = updateCheckSegmentBounds(0);
+		canvas.setColor(kMuted);
+		drawTracked(canvas, "CHECK FOR UPDATES", caption, kBylineTracking, column.x(), on.y() - kCaptionHeight, kCaptionHeight);
+		const std::array<std::string, 2> choices { "ON", "OFF" };
+		drawSegments(canvas, choices, updateCheck_ ? 0 : 1, [this](size_t i) { return updateCheckSegmentBounds(static_cast<int>(i)); });
+		const visage::Font& hintFace = font(kKnobLabelSize);
+		float hy = on.bottom() + 3.0f;
+		canvas.setColor(kDisabled);
+		for (const std::string& line : wrappedLines(updateCheckHint(), hintFace, column.width())) {
+			if (hy + 11.0f <= column.bottom()) { // a small window clips the words rather than drawing past its panel
+				canvas.text(line, hintFace, visage::Font::kLeft, column.x(), hy, column.width(), 11.0f);
+			}
+			hy += 11.0f;
+		}
+		y = hy + kRowGap;
 	}
 
 #ifdef FEATHERS_DEBUG_OPTIONS

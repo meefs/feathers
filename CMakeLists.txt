@@ -688,6 +688,7 @@ add_library(feathers-ui STATIC
 	src/plugin/ui/harmonic_row.cpp
 	src/plugin/ui/header_bar.cpp
 	src/plugin/ui/settings_screen.cpp
+	src/plugin/ui/update_notice.cpp
 	src/plugin/ui/open_url.cpp
 	src/plugin/ui/libra_door.cpp
 	src/plugin/ui/engine_rail.cpp

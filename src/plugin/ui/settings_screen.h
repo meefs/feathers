@@ -120,6 +120,13 @@ public:
 	/// empty bounds elsewhere. The screen switches the window kind, for the next window opened; the editor stores it.
 	std::function<void(bool on)> onNewWindowsChanged;
 	visage::Bounds newWindowsSegmentBounds(int index) const;
+	/// "CHECK FOR UPDATES", in the About column under the plugin-page button: ON (0) and OFF (1). On by default. The editor stores it (`update_check` in editor.conf) and, when it goes ON, asks the checker.
+	/// The words under it say exactly what is sent (`update::settingTooltip`: the screen has no tooltips).
+	std::function<void(bool on)> onUpdateCheckChanged;
+	visage::Bounds updateCheckSegmentBounds(int index) const;
+	bool updateCheckOn() const noexcept { return updateCheck_; }
+	void setUpdateCheckOn(bool on);
+	static std::string updateCheckHint();
 	/// THE LINE UNDER THE SWITCH.
 	static constexpr const char* kHostPluginsHint =
 	    "Plugins run inside this process; a faulty one can take the host down. Turning this off stops offering them; ones already loaded stay until their device is removed or the patch is reloaded.";
@@ -176,6 +183,8 @@ public:
 	/// DEBUG OPTIONS (compiled under FEATHERS_DEBUG_OPTIONS), in the About column: where its header sits, and REPAINT's
 	/// Partial (0) and Every frame (1) — whether every frame repaints the whole window (`full_redraw.h`).
 	float debugOptionsTop() const;
+	/// The height of the update row's block (caption, segments, the hint, a gap): everything under it moves down by this.
+	float updateBlockHeight() const;
 	visage::Bounds repaintSegmentBounds(int index) const;
 	/// The hue strip: −180° at its left edge, +180° at its right.
 	/// The SoundCloud line under "Owlet Records" in the About part (backlog: the shameless plug).
@@ -238,6 +247,7 @@ private:
 	enum class Dragging { None, Chrome, Accent };
 	Dragging dragging_ = Dragging::None;
 	bool linkHovered_ = false;
+	bool updateCheck_ = true; ///< update::kSettingDefault
 };
 
 } // namespace feathers::ui
