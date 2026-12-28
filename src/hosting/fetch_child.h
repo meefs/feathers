@@ -24,7 +24,7 @@
 // HTTPS and print the version it names, one line, on the answer descriptor. libcurl is opened with dlopen at run time, so the helper, and with it the plugin,
 // gains no NEEDED entry (the runtime-deps test says so); a machine without libcurl answers exit 5 and the check does not happen.
 //
-// THE REQUEST: HTTPS only (http is allowed to a loopback address alone, for the tests), no redirect followed, certificate and host always verified, no cookies,
+// THE REQUEST: HTTPS only (http to the literal 127.0.0.1 exists only in the helper the tests build, FEATHERS_FETCH_ALLOW_LOOPBACK; the shipped one refuses it), no redirect followed, certificate and host always verified, no cookies,
 // a fixed User-Agent, 5 s in all, at most kMaxBody + 1 bytes read.
 // Exit 0: the version was printed. 5: no libcurl. 6: the request failed. 7: the answer was not a version.
 

@@ -21,8 +21,11 @@
 #define DOCTEST_CONFIG_IMPLEMENT
 #include "doctest.h"
 
+#include "hosting/fetch_child.h"
 #include "hosting/process_run.h"
+#include "plugin/editor_prefs.h"
 #include "plugin/update_check.h"
+#include "plugin/update_fetch.h"
 
 #include <atomic>
 #include <chrono>
@@ -351,6 +354,56 @@ TEST_CASE("the service with the environment switch on asks nothing and shows not
 	CHECK(settingTooltip().find("Off: no request is ever made") != std::string::npos);
 }
 
+TEST_CASE("a system without libcurl says so: the helper's exit 5 is 'unavailable', any other failure is only a failed check, and the setting's text carries it") {
+#if defined(__linux__)
+	feathers::hosting::ProcessResult run;
+	run.started = true;
+	run.exitCode = feathers::hosting::kFetchNoCurl;
+	CHECK(fetchResultFromRun(run).unavailable);
+	CHECK_FALSE(fetchResultFromRun(run).ok);
+	run.exitCode = feathers::hosting::kFetchFailed;
+	CHECK_FALSE(fetchResultFromRun(run).unavailable);
+	run.exitCode = 0;
+	run.out = "0.5.2\n";
+	CHECK(fetchResultFromRun(run).ok);
+	CHECK_FALSE(fetchResultFromRun(run).unavailable);
+#endif
+	// The checker keeps what the fetcher said, and the service's text names it (no real site: the fetcher is the seam).
+	Clock clock;
+	Checker checker(options(scratch("unavailable"), clock, [](Cancel&) {
+		FetchResult none;
+		none.unavailable = true;
+		return none;
+	}));
+	CHECK_FALSE(checker.unavailable());
+	REQUIRE(checker.maybeStart(true));
+	checker.waitIdle();
+	CHECK(checker.unavailable());
+	CHECK_FALSE(checker.notice().has_value());
+
+#if !defined(_WIN32)
+	::unsetenv("FEATHERS_NO_UPDATE_CHECK"); // this case is about the check running
+	std::filesystem::remove(stateFileBeside(EditorPrefs::path()));
+	setFetcherForTest([](Cancel&) {
+		FetchResult none;
+		none.unavailable = true;
+		return none;
+	});
+	const std::string before = settingTooltip();
+	CHECK(before.find("libcurl") == std::string::npos);
+	editorOpened(true);
+	for (int i = 0; i < 400 && !checkUnavailable(); ++i) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	const std::string after = settingTooltip();
+	editorClosed();
+	setFetcherForTest(nullptr);
+	::setenv("FEATHERS_NO_UPDATE_CHECK", "1", 1);
+	CHECK(after.find("libcurl was not found") != std::string::npos);
+	CHECK(after.find("Off: no request is ever made") != std::string::npos);
+#endif
+}
+
 #if defined(__linux__) && defined(FEATHERS_TEST_HELPER)
 namespace {
 
@@ -430,9 +483,9 @@ private:
 	std::string last_;
 };
 
-feathers::hosting::ProcessResult runFetch(const std::string& url, const std::atomic<bool>* cancel = nullptr) {
+feathers::hosting::ProcessResult runFetch(const std::string& url, const std::atomic<bool>* cancel = nullptr, const char* program = FEATHERS_TEST_HELPER) {
 	feathers::hosting::ProcessSpec spec;
-	spec.program = FEATHERS_TEST_HELPER;
+	spec.program = program;
 	spec.args = { "--fetch", url };
 	spec.timeout = std::chrono::milliseconds(15000);
 	spec.maxOutput = 64;
@@ -486,6 +539,19 @@ TEST_CASE("the helper takes only https, or http to a loopback address") {
 	CHECK(good.requests() == 0);
 	CHECK(runFetch(good.url()).exitCode == 0); // and the literal address on the same port works, so the refusal above was the rule and not the server
 }
+
+#if defined(FEATHERS_SHIPPED_HELPER)
+TEST_CASE("the SHIPPED helper has no http road at all: not even the loopback address the test helper allows") {
+	Server good(Server::Mode::Good);
+	CHECK(runFetch(good.url()).exitCode == 0); // the test helper answers it ...
+	CHECK(good.requests() == 1);
+	const auto r = runFetch(good.url(), nullptr, FEATHERS_SHIPPED_HELPER); // ... the shipped one refuses it, and the server does not even hear the attempt
+	REQUIRE(r.started);
+	CHECK(r.exitCode != 0);
+	CHECK(r.out.empty());
+	CHECK(good.requests() == 1);
+}
+#endif
 
 TEST_CASE("a server that never answers: the cancel flag ends the child at once") {
 	Server hang(Server::Mode::Hang);

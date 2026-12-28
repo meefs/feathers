@@ -95,6 +95,7 @@ private:
 struct FetchResult {
 	bool ok = false;
 	std::string version; ///< the version as the fetcher read it (still checked here, by parseVersion)
+	bool unavailable = false; ///< this system cannot ask at all (Linux: no libcurl), as against a request that failed
 };
 using Fetcher = std::function<FetchResult(Cancel&)>;
 
@@ -130,6 +131,8 @@ public:
 	void skip();
 	/// Bumps when a check finished with an answer, so an editor knows to look again.
 	uint64_t changeCount() const noexcept { return changes_.load(); }
+	/// A fetch said this system cannot ask at all (Linux without libcurl). Set by the worker, read by the settings text.
+	bool unavailable() const noexcept { return unavailable_.load(); }
 	/// The number of fetches started over this object's life (tests).
 	int started() const noexcept { return started_.load(); }
 	/// Wait for a running fetch to end (tests).
@@ -147,6 +150,7 @@ private:
 	std::atomic<bool> busy_ { false };
 	std::atomic<uint64_t> changes_ { 0 };
 	std::atomic<int> started_ { 0 };
+	std::atomic<bool> unavailable_ { false };
 };
 
 /// THE PROCESS'S ONE CHECKER, counted by open editors: the first editor to open makes it (and may start the day's check), the last to close takes it down
@@ -169,5 +173,7 @@ inline constexpr bool kSettingDefault = true;
 std::string settingTooltip();
 /// Whether this build can ask at all (Linux without the embedded helper cannot).
 bool canCheck();
+/// A check ran and found this system unable to ask (Linux without libcurl); the setting's text then says so.
+bool checkUnavailable();
 
 } // namespace feathers::update
