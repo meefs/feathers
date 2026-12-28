@@ -45,6 +45,19 @@ ARP	Classic arpeggiator: makes notes from the held chord.
 PAT	Pattern: a terrain arpeggiator with four patterns, fills and routable outputs.
 TFIELD	Twin Field: eight modulation outputs read off the φ terrain in two crossfaded layers.
 DRUM	One drum as a device in a chain: it takes notes, strikes a synthesised hit on the key it answers and adds it to what comes in, so two drums on one key layer.
+tshp	Transient shaper: Attack, Pump and Sustain, each driven by the ratio between two envelope followers rather than by level, with a soft clip.
+balance	Wide Center: splits the signal into comb bands and pulls each band's left/right imbalance towards the centre, with a pan after the correction.
+CHOR	Chorus with three modes: Chorus (two swept taps per ear), Ensemble (three to six taps per ear) and Wide (a widener whose wet cancels in mono).
+plugin	Plugin: hosts a third-party CLAP or VST3 plugin as a device, with its parameters as device controls (experimental, off until switched on in settings).
+fmsrc	Oscillator: one sound-maker with a kind (Basic Shapes, Noise, Sub, Wavetable or Sample), where the Sample kind is the sampler: drop or load a file, play it Keyed, Fixed or Raw, and set its region and loop with handles on the waveform.
+fmrack	FM: the FM engine as a device, four lanes each led by an Oscillator, where a later lane can modulate an earlier one by FM, AM or ring.
+murm	Murmuration: a granular cloud whose grains are a flock of birds, where each bird's place sets its pan, pitch and delay and a hit in the input scatters the flock.
+sampler	Sampler: the earlier sampler device, one audio file played per voice at the note's pitch; it is no longer offered in the add menus (the Oscillator's Sample kind replaces it) and is kept so that old patches load.
+smpeng	Sampler Engine: the sampler as a sound source at the root of the synth, where the Engine menu's Sampler seats it.
+pond	Pond: a modal resonator drawn as a pond, where the input lands as a stone, the ripples ring as tuned modes and two floats, one for each ear, pick up what you hear.
+marble	Marble Run: every hit drops a marble made of a slice of the input, which bounces in quickening repeats down a zigzag of ramps across the stereo field.
+candle	Wax: a spectral melt, where the sound's spectrum drips down in pitch as it fades: frozen on a hit, melting continuously, or braked like a tape stop.
+pinwheel	Pinwheel: three rotors spun by the input's loudness, whose petals chop the sound through Repeat, Crush, Filter, Gate and Pan, free or on the song's grid, and whose turning is offered as modulation.
 engine:Morph	The original PhiMorph oscillator.
 engine:Stair	The original PhiStair oscillator.
 engine:Forge	The default engine.
@@ -52,3 +65,5 @@ engine:Resonate	A resonator engine: a string, bar, tube or membrane model.
 engine:Basic Shapes	Classic oscillator shapes.
 engine:Additive	Additive synthesis, with a spectrum panel of partial operators and a vocoder.
 engine:Pluck	Plucked-string engine.
+engine:FM	Frequency-modulation engine: four lanes, each led by an Oscillator (Basic Shapes, Noise, Sub, Wavetable or Sample), with FM, AM and ring modulation between them, on a stage of its own instead of a terrain.
+engine:Sampler	Plays one audio file per voice at the note's pitch.
