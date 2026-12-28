@@ -18,8 +18,13 @@
 #
 #   irm https://raw.githubusercontent.com/owlet-labs/feathers/main/scripts/install.ps1 | iex
 #
-# It finds the newest release on GitHub, downloads the Windows zip, checks it against the release's SHA256SUMS.txt,
-# and copies the synth and the Chain (CLAP and VST3) into YOUR plugin folders, which need no administrator rights:
+# WHAT THIS SCRIPT DOES, in order:
+#   1. Finds the newest Feathers release on GitHub.
+#   2. Downloads the Windows zip into a temporary folder.
+#   3. Checks the download against the release's SHA256SUMS.txt, and stops if they differ.
+#   4. Copies the synth and the Chain (CLAP and VST3) into YOUR plugin folders.
+# It needs no administrator rights and deletes its temporary folder when it ends. Close your DAW before
+# running it: Windows cannot replace a plugin a DAW has open. The plugin folders are:
 #   %LOCALAPPDATA%\Programs\Common\CLAP   and   %LOCALAPPDATA%\Programs\Common\VST3
 # Options, as environment variables set before the command (a piped script takes no arguments):
 #   $env:FEATHERS_VERSION = 'v0.1.0'   install that release instead of the latest
@@ -38,6 +43,7 @@
 	$dryRun = $env:FEATHERS_DRY_RUN -eq '1'
 	$headers = @{ 'User-Agent' = 'feathers-installer' }
 
+	# --- 1. find the release ---
 	if ($version) {
 		$release = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/$repo/releases/tags/$version"
 	} else {
@@ -51,6 +57,7 @@
 	if (-not $zipAsset) { throw "release $tag has no Windows build" }
 	if (-not $sumsAsset) { throw "release $tag has no SHA256SUMS.txt, so the download cannot be checked" }
 
+	# --- 2. download into a temporary folder ---
 	$work = Join-Path ([IO.Path]::GetTempPath()) ("feathers-install-" + [Guid]::NewGuid())
 	New-Item -ItemType Directory -Path $work | Out-Null
 	try {
@@ -59,6 +66,7 @@
 		Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $zipAsset.browser_download_url -OutFile $zip
 		$sums = (Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $sumsAsset.browser_download_url).Content
 		if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
+		# --- 3. check the download ---
 		$line = ($sums -split "`n") | Where-Object { $_ -match ("\s" + [regex]::Escape($zipAsset.name) + "\s*$") } | Select-Object -First 1
 		if (-not $line) { throw "SHA256SUMS.txt does not list $($zipAsset.name)" }
 		$want = ($line -split '\s+')[0].ToLowerInvariant()
@@ -69,6 +77,8 @@
 		$x = Join-Path $work 'x'
 		Expand-Archive -Path $zip -DestinationPath $x
 
+		# --- 4. copy the plugins into your plugin folders ---
+		# Each plugin replaces the copy of the same name, if there is one. Nothing else in those folders is touched.
 		if ($system) {
 			$clapDir = Join-Path $env:CommonProgramFiles 'CLAP'
 			$vst3Dir = Join-Path $env:CommonProgramFiles 'VST3'

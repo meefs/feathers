@@ -19,14 +19,17 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/owlet-labs/feathers/main/scripts/install.sh | bash
 #
-# It finds the newest release on GitHub, downloads the zip for this platform, checks it against the release's
-# SHA256SUMS.txt, and copies the synth and the Chain (CLAP and VST3) into YOUR plugin folders; no administrator
-# password is needed. A download made by curl is not quarantined by macOS (quarantine is added by browsers), so
-# nothing needs clearing; the script clears the flag anyway in case an older copy carried it.
+# WHAT THIS SCRIPT DOES, in order:
+#   1. Finds the newest Feathers release on GitHub.
+#   2. Downloads the zip for this computer into a temporary folder.
+#   3. Checks the download against the release's SHA256SUMS.txt, and stops if they differ.
+#   4. Copies the synth and the Chain (CLAP and VST3) into YOUR plugin folders.
+# It needs no administrator password, writes nothing outside your home folder, and deletes its temporary
+# folder when it ends. Close your DAW before running it.
 #
-# Options (after `bash -s --` when piped):  --version v0.1.0   install that release instead of the latest
+# Options (after "bash -s --" when piped):  --version v0.1.0   install that release instead of the latest
 #                                           --dry-run          download and check, but copy nothing
-# Windows: download the zip from the Releases page; see the README.
+# Windows has its own script: scripts/install.ps1.
 set -euo pipefail
 
 repo="owlet-labs/feathers"
@@ -36,24 +39,38 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--version) version="${2:?--version needs a tag, e.g. v0.1.0}"; shift 2 ;;
 		--dry-run) dry_run=1; shift ;;
-		-h|--help) sed -n '19,30p' "$0" 2>/dev/null || true; exit 0 ;;
+		-h|--help) sed -n '18,32p' "$0" 2>/dev/null || true; exit 0 ;;
 		*) echo "install.sh: unknown option $1" >&2; exit 2 ;;
 	esac
 done
 
-say() { printf '\033[1m%s\033[0m\n' "$*"; }
-die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
-need() { command -v "$1" >/dev/null 2>&1 || die "this needs '$1', which is not installed${2:+ ($2)}"; }
-
-need curl
+# --- small helpers -----------------------------------------------------------------------------------------
+say() {
+	printf '\033[1m%s\033[0m\n' "$*"
+}
+die() {
+	printf 'install.sh: %s\n' "$*" >&2
+	exit 1
+}
+need() {
+	command -v "$1" >/dev/null 2>&1 || die "this needs '$1', which is not installed${2:+ ($2)}"
+}
 # Unzip with whatever this machine has: unzip (every Mac), bsdtar, or Python's zipfile module.
 extract() {
-	if command -v unzip >/dev/null 2>&1; then unzip -q "$1" -d "$2"
-	elif command -v bsdtar >/dev/null 2>&1; then mkdir -p "$2" && bsdtar -xf "$1" -C "$2"
-	elif command -v python3 >/dev/null 2>&1; then python3 -I -m zipfile -e "$1" "$2"
-	else die "this needs 'unzip' to open the download (on Debian/Ubuntu: sudo apt install unzip)"; fi
+	if command -v unzip >/dev/null 2>&1; then
+		unzip -q "$1" -d "$2"
+	elif command -v bsdtar >/dev/null 2>&1; then
+		mkdir -p "$2" && bsdtar -xf "$1" -C "$2"
+	elif command -v python3 >/dev/null 2>&1; then
+		python3 -I -m zipfile -e "$1" "$2"
+	else
+		die "this needs 'unzip' to open the download (on Debian/Ubuntu: sudo apt install unzip)"
+	fi
 }
 
+need curl
+
+# --- which computer is this, and where do its plugins live? --------------------------------------------------
 os="$(uname -s)"
 case "$os" in
 	Darwin)
@@ -73,22 +90,31 @@ case "$os" in
 	*) die "no installer for $os; download the zip from https://github.com/$repo/releases" ;;
 esac
 
-if [ -n "$version" ]; then api="https://api.github.com/repos/$repo/releases/tags/$version"
-else api="https://api.github.com/repos/$repo/releases/latest"; fi
-# `releases/latest` skips pre-releases; while every release is a pre-release, take the newest of all instead.
+# --- 1. find the release -------------------------------------------------------------------------------------
+# GitHub describes a release as JSON: its tag, and a download address for each of its files.
+if [ -n "$version" ]; then
+	api="https://api.github.com/repos/$repo/releases/tags/$version"
+else
+	api="https://api.github.com/repos/$repo/releases/latest"
+fi
+# "releases/latest" skips pre-releases; while every release is a pre-release, take the newest of all instead.
 release_json="$(curl -fsSL "$api" 2>/dev/null || true)"
 if [ -z "$release_json" ] && [ -z "$version" ]; then
 	release_json="$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=1")" || die "cannot reach GitHub"
 fi
 [ -n "$release_json" ] || die "release ${version:-latest} not found"
 
+# Pick the tag, and the addresses of this computer's zip and of the checksum list, out of that JSON.
 tag="$(printf '%s' "$release_json" | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
-url_of() { printf '%s' "$release_json" | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' | grep -- "$1" | head -1; }
+url_of() {
+	printf '%s' "$release_json" | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' | grep -- "$1" | head -1
+}
 zip_url="$(url_of "-$suffix.zip")"
 sums_url="$(url_of "SHA256SUMS.txt")"
 [ -n "$tag" ] && [ -n "$zip_url" ] || die "release ${version:-latest} has no $suffix build"
 [ -n "$sums_url" ] || die "release $tag has no SHA256SUMS.txt, so the download cannot be checked"
 
+# --- 2. download into a temporary folder ---------------------------------------------------------------------
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 zip_name="${zip_url##*/}"
@@ -96,6 +122,7 @@ say "Feathers $tag for $suffix"
 curl -fL --progress-bar -o "$work/$zip_name" "$zip_url"
 curl -fsSL -o "$work/SHA256SUMS.txt" "$sums_url"
 
+# --- 3. check the download -----------------------------------------------------------------------------------
 want="$(grep -- " $zip_name\$" "$work/SHA256SUMS.txt" | head -1 | cut -d' ' -f1)"
 got="$(sha "$work/$zip_name")"
 [ -n "$want" ] || die "SHA256SUMS.txt does not list $zip_name"
@@ -114,19 +141,30 @@ if [ "$dry_run" -eq 1 ]; then
 	exit 0
 fi
 
+# --- 4. copy the plugins into your plugin folders --------------------------------------------------------------
+# Each plugin replaces the copy of the same name, if there is one. Nothing else in those folders is touched.
 mkdir -p "$clap_dir" "$vst3_dir"
 installed=()
 for p in feathers.clap feathers-chain.clap; do
 	[ -e "$src/$p" ] || continue
-	rm -rf "${clap_dir:?}/$p"; cp -R "$src/$p" "$clap_dir/"; installed+=("$clap_dir/$p")
+	rm -rf "${clap_dir:?}/$p"
+	cp -R "$src/$p" "$clap_dir/"
+	installed+=("$clap_dir/$p")
 done
 for p in feathers.vst3 feathers-chain.vst3; do
 	[ -e "$src/$p" ] || continue
-	rm -rf "${vst3_dir:?}/$p"; cp -R "$src/$p" "$vst3_dir/"; installed+=("$vst3_dir/$p")
+	rm -rf "${vst3_dir:?}/$p"
+	cp -R "$src/$p" "$vst3_dir/"
+	installed+=("$vst3_dir/$p")
 done
 [ "${#installed[@]}" -gt 0 ] || die "the zip held no plugins"
+
+# A download made by curl is not quarantined by macOS (browsers add that flag); clear it anyway in case an
+# older copy carried it.
 if [ "$os" = "Darwin" ]; then
-	for p in "${installed[@]}"; do xattr -dr com.apple.quarantine "$p" 2>/dev/null || true; done
+	for p in "${installed[@]}"; do
+		xattr -dr com.apple.quarantine "$p" 2>/dev/null || true
+	done
 fi
 
 say "Installed Feathers $tag:"
