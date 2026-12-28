@@ -2354,10 +2354,10 @@ TEST_CASE("a chain strip's key box shows Any or the note name, edits the chain's
 	strip.setBounds(0.0f, 0.0f, 40.0f, 160.0f);
 	CHECK(strip.columnLayoutForTest());
 	CHECK(strip.keyBox().isVisible());
-	// 61 is C#4 (a key plus one is the Choice's value).
+	// 61 is C#3, middle C being C3 as on the pads and the Drum's Note (a key plus one is the Choice's value).
 	key.setValue(62.0);
 	CHECK(r.rack().chainKey(0) == 61);
-	CHECK(key.text() == "C#4");
+	CHECK(key.text() == "C#3");
 	CHECK(key.value() == 62.0);
 	history.undo();
 	CHECK(r.rack().chainKey(0) == pr::kAnyKey);

@@ -19,6 +19,7 @@
 #include "plugin/ui/rack_list_view.h"
 
 #include "backplane/inner_routes.h"
+#include "fx/eq/eq_readout.h"
 #include "plugin/ui/theme.h"
 #include "plugin/ui/rack_mode_views.h"
 #include "rack/rack_bridge.h"
@@ -77,10 +78,10 @@ struct KeyNames {
 	std::array<std::array<char, 8>, 129> text {};
 	std::array<const char*, 129> names {};
 	KeyNames() {
-		static constexpr const char* kPitch[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 		std::snprintf(text[0].data(), text[0].size(), "Any");
 		for (int k = 0; k < 128; ++k) {
-			std::snprintf(text[static_cast<size_t>(k) + 1].data(), 8, "%s%d", kPitch[k % 12], k / 12 - 1);
+			// The pads' own namer, so a key reads the same on a pad, here and on a Drum's Note (middle C is C3).
+			std::snprintf(text[static_cast<size_t>(k) + 1].data(), 8, "%s", fx::eq::noteName(k).c_str());
 		}
 		for (size_t i = 0; i < names.size(); ++i) {
 			names[i] = text[i].data();
