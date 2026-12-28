@@ -728,6 +728,7 @@ int main(int argc, char** argv) {
 	bool rackChainsDevices = false;
 	/// `:nested` puts a Tabs rack as the FIRST device of chain 2 (three chains of Drums), and a Tabs rack of two chains in ITS first chain: three bars stacked.
 	bool rackChainsNested = false;
+	bool rackKit = false; // --rack-kit: a drum on each chain, keyed from C1 and named for its kind
 	/// `--rack-pane <chain>` with `--rack-chains`: the Rack window in Tabs with the first device's own window in a pane (`rack_front` = Window),
 	/// the chain at that index (0-based) in front.
 	int rackPane = -1;
@@ -1418,6 +1419,10 @@ int main(int argc, char** argv) {
 			rackChainsKeyed = spec.find(":keyed") != std::string::npos;
 			rackChainsDevices = spec.find(":devices") != std::string::npos;
 			rackChainsNested = spec.find(":nested") != std::string::npos;
+			continue;
+		}
+		if (arg == "--rack-kit") {
+			rackKit = true;
 			continue;
 		}
 		if (arg == "--rack-rename" && i + 1 < argc) {
@@ -2880,7 +2885,9 @@ int main(int argc, char** argv) {
 				break;
 			}
 		}
-		(void)rack.chainAt(0)->bridge()->addDevice(fx::filter::kTraits.tag);
+		if (!rackKit) {
+			(void)rack.chainAt(0)->bridge()->addDevice(fx::filter::kTraits.tag);
+		}
 		for (size_t c = 0; c < rack.chainCount(); ++c) {
 			if (rackChainsKeyed) {
 				rack.setChainKey(c, 36 + static_cast<int>(c));
@@ -2899,9 +2906,24 @@ int main(int argc, char** argv) {
 			buildNestedRacks(rack);
 		}
 		for (size_t c = 0; c < rack.chainCount(); ++c) {
+			if (rackKit) {
+				static constexpr struct { drum::Kind kind; const char* name; } kKit[] = {
+					{ drum::Kind::Kick, "Kick" },   { drum::Kind::Snare, "Snare" },  { drum::Kind::Clap, "Clap" },
+					{ drum::Kind::Metal, "Hat" },   { drum::Kind::Membrane, "Tom" }, { drum::Kind::String, "String" },
+					{ drum::Kind::Water, "Drop" },  { drum::Kind::Metal, "Ride" },
+				};
+				const auto& piece = kKit[c % std::size(kKit)];
+				feathers::rack::RackBridge& inner = *rack.chainAt(c)->bridge();
+				const DeviceInstanceId drumId = inner.addDevice(fx::drumdevice::kTraits.tag);
+				inner.setField(drumId, static_cast<size_t>(fx::drumdevice::Param::Kind), static_cast<float>(piece.kind));
+				inner.setField(drumId, static_cast<size_t>(fx::drumdevice::Param::Note), static_cast<float>(36 + c));
+				rack.setChainKey(c, 36 + static_cast<int>(c));
+				(void)rack.setChainName(c, piece.name);
+			}
 			rack.setOpen(c, rackChainsOpen); // open inline on the card (Tabs, Pads), as its rail is open in the window
 		}
 		const float levels[] = { 0.75f, 0.5f, 0.25f, 0.9f };
+		if (!rackKit) {
 		for (size_t c = 0; c < rack.chainCount(); ++c) {
 			rack.setLevel(c, levels[c % 4]);
 		}
@@ -2911,6 +2933,7 @@ int main(int argc, char** argv) {
 		if (rack.chainCount() > 1) {
 			rack.setSoloed(1, true);
 			rack.setSoloed(0, true);
+		}
 		}
 		}
 		std::vector<float> l(256);
@@ -2931,6 +2954,9 @@ int main(int argc, char** argv) {
 				BridgeDeviceHost viewHost(bridge);
 				viewHost.setField(bridge.fxDeviceAt(slot), static_cast<size_t>(pr::Param::View), static_cast<float>(rackViewKind));
 				viewHost.setField(bridge.fxDeviceAt(slot), static_cast<size_t>(pr::Param::ViewedChain), 0.0f);
+				if (rackKit) {
+					viewHost.setField(bridge.fxDeviceAt(slot), static_cast<size_t>(pr::Param::PadsPage), 2.0f); // keys 36 up
+				}
 				for (int i = 0; i < 3; ++i) {
 					(void)panel->updateContent();
 				}
