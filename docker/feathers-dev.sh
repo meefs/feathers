@@ -151,6 +151,9 @@ ensure_image() {
 ensure_container() {
   if docker container inspect "${NAME}" >/dev/null 2>&1; then
     if [ "$(docker container inspect -f '{{.State.Running}}' "${NAME}")" != "true" ]; then
+      # A reboot clears /tmp. If the bind-mount source is missing, docker creates it owned by root,
+      # and the host's Claude then refuses its own temp directory. Make it ours first.
+      mkdir -p "/tmp/claude-${ME_UID}"
       docker start "${NAME}" >/dev/null
       echo "${NAME}: restarted"
     fi
@@ -169,6 +172,7 @@ case "${cmd}" in
   up)
     ensure_image
     if docker container inspect "${NAME}" >/dev/null 2>&1; then
+      mkdir -p "/tmp/claude-${ME_UID}"   # see ensure_container: before docker can create it as root
       docker start "${NAME}" >/dev/null
       echo "${NAME}: running (existing container)"
       exit 0
