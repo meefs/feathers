@@ -171,6 +171,8 @@ inline constexpr const char* kSettingKey = "update_check";
 inline constexpr bool kSettingDefault = true;
 /// The text of the setting's tooltip: exactly what is sent. A Linux build without the helper says it cannot check.
 std::string settingTooltip();
+/// The same text from its two facts (tests): this build can ask at all, and a check found the system unable to.
+std::string settingTooltipText(bool canCheckHere, bool unavailable);
 /// Whether this build can ask at all (Linux without the embedded helper cannot).
 bool canCheck();
 /// A check ran and found this system unable to ask (Linux without libcurl); the setting's text then says so.

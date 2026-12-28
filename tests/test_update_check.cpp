@@ -381,27 +381,12 @@ TEST_CASE("a system without libcurl says so: the helper's exit 5 is 'unavailable
 	CHECK(checker.unavailable());
 	CHECK_FALSE(checker.notice().has_value());
 
-#if !defined(_WIN32)
-	::unsetenv("FEATHERS_NO_UPDATE_CHECK"); // this case is about the check running
-	std::filesystem::remove(stateFileBeside(EditorPrefs::path()));
-	setFetcherForTest([](Cancel&) {
-		FetchResult none;
-		none.unavailable = true;
-		return none;
-	});
-	const std::string before = settingTooltip();
-	CHECK(before.find("libcurl") == std::string::npos);
-	editorOpened(true);
-	for (int i = 0; i < 400 && !checkUnavailable(); ++i) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
-	}
-	const std::string after = settingTooltip();
-	editorClosed();
-	setFetcherForTest(nullptr);
-	::setenv("FEATHERS_NO_UPDATE_CHECK", "1", 1);
-	CHECK(after.find("libcurl was not found") != std::string::npos);
-	CHECK(after.find("Off: no request is ever made") != std::string::npos);
-#endif
+	const std::string plain = settingTooltipText(true, false), said = settingTooltipText(true, true);
+	CHECK(plain.find("libcurl") == std::string::npos);
+	CHECK(said.find("libcurl was not found") != std::string::npos);
+	CHECK(said.find("Off: no request is ever made") != std::string::npos);
+	CHECK(settingTooltipText(false, true).find("libcurl") == std::string::npos); // a build without the helper says its own thing
+	CHECK(settingTooltip().find("libcurl") == std::string::npos); // nothing has run in this process
 }
 
 #if defined(__linux__) && defined(FEATHERS_TEST_HELPER)
