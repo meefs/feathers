@@ -20,6 +20,7 @@
 // THE ANSWER GOES ON A DESCRIPTOR THE PLUGIN WAS NEVER GIVEN: the host starts the helper with the answer pipe on fd 3. The helper moves it to a high close-on-exec number, points 0, 1, 2 and 3 at /dev/null and only
 // then opens the plugin, so a plugin that prints to stdout cannot forge or corrupt the answer. Exit 0: listed. Exit 3: not a CLAP file. Anything else, and any signal, is for the host to judge.
 
+#include "hosting/fetch_child.h"
 #include "hosting/scan_core.h"
 #include "hosting/scan_protocol.h"
 
@@ -73,8 +74,16 @@ int main(int argc, char** argv) {
 	const rlimit none { 0, 0 };
 	(void)setrlimit(RLIMIT_CORE, &none);
 	(void)prctl(PR_SET_PDEATHSIG, SIGKILL);
+	if (argc == 3 && std::strcmp(argv[1], "--fetch") == 0) {
+		// THE UPDATE CHECK'S ONE REQUEST (fetch_child.h): the same descriptor road, no plugin involved.
+		if (::fcntl(3, F_GETFD) < 0) {
+			return 2;
+		}
+		const int channel = takeAnswerChannel();
+		return channel < 0 ? 2 : feathers::hosting::fetchVersionMain(argv[2], channel);
+	}
 	if (argc != 3 || std::strcmp(argv[1], "--") != 0) {
-		std::fputs("usage: feathers-plugin-scan -- <plugin file>\n", stderr);
+		std::fputs("usage: feathers-plugin-scan -- <plugin file> | --fetch <url>\n", stderr);
 		return 2;
 	}
 	const std::string file = argv[2];

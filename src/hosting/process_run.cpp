@@ -173,13 +173,18 @@ ProcessResult runProcess(const ProcessSpec& spec) {
 	char buffer[4096];
 	for (;;) {
 		const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+		if (spec.cancel != nullptr && spec.cancel->load()) {
+			r.cancelled = true;
+			killGroup();
+			break;
+		}
 		if (left.count() <= 0) {
 			r.timedOut = true;
 			killGroup();
 			break;
 		}
 		pollfd p { pipeFds[0], POLLIN, 0 };
-		const int ready = ::poll(&p, 1, static_cast<int>(std::min<long long>(left.count(), 1000)));
+		const int ready = ::poll(&p, 1, static_cast<int>(std::min<long long>(left.count(), spec.cancel != nullptr ? 20 : 1000)));
 		if (ready < 0) {
 			if (errno == EINTR) {
 				continue;
@@ -222,6 +227,10 @@ ProcessResult runProcess(const ProcessSpec& spec) {
 			if (::kill(pid, 0) != 0) {
 				break;
 			}
+		}
+		if (spec.cancel != nullptr && spec.cancel->load()) {
+			r.cancelled = true;
+			killGroup();
 		}
 		if (std::chrono::steady_clock::now() >= deadline) {
 			r.timedOut = true;
