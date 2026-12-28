@@ -72,6 +72,7 @@ class SoundSelection;
 class ExpandedCanvas;
 class HeaderBar;
 class SettingsScreen;
+class UpdateNotice;
 class ExpandedOverlay;
 class SurfaceLayers;
 class WindowedExpanded;
@@ -381,6 +382,8 @@ public:
 	/// THE PRESET TOAST ("Loaded: <name>") and a clock for it, so a case can walk its 100 ms hold and its
 	/// fade without waiting. Null outside an editor.
 	ui::NotifyTray* presetToastForTest() noexcept;
+	/// THE UPDATE NOTICE CARD (hidden until the checker has news). Null outside an editor.
+	ui::UpdateNotice* updateNoticeForTest() noexcept;
 	void setPresetToastClockForTest(std::function<int64_t()> clock);
 
 	/// The editor's one undo history, for a case that has just made an edit through a real widget and
