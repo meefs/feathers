@@ -56,7 +56,7 @@ sampler	Sampler: the earlier sampler device, one audio file played per voice at 
 smpeng	Sampler Engine: the sampler as a sound source at the root of the synth, where the Engine menu's Sampler seats it.
 pond	Pond: a modal resonator drawn as a pond, where the input lands as a stone, the ripples ring as tuned modes and two floats, one for each ear, pick up what you hear.
 marble	Marble Run: every hit drops a marble made of a slice of the input, which bounces in quickening repeats down a zigzag of ramps across the stereo field.
-candle	Wax: a spectral melt, where the sound's spectrum drips down in pitch as it fades: frozen on a hit, melting continuously, or braked like a tape stop.
+candle	Wax: a spectral melt, where the sound's spectrum drips down in pitch as it fades: frozen on a hit, melting continuously, or braked like a tape stop. Its record and dubplate sections make it a lo-fi vinyl effect too: crackle and hiss, a lacquer cut, wear and wow.
 pinwheel	Pinwheel: three rotors spun by the input's loudness, whose petals chop the sound through Repeat, Crush, Filter, Gate and Pan, free or on the song's grid, and whose turning is offered as modulation.
 engine:Morph	The original PhiMorph oscillator.
 engine:Stair	The original PhiStair oscillator.

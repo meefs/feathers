@@ -38,10 +38,10 @@ Then restart your DAW or rescan its plugins. Options, the manual download and pe
 
 ## New in 0.5
 
-Three new effects, each built around a picture of what it is doing, and a sampler inside the Oscillator.
+Three new effects.
 
 ![Wax window](docs/readme/windows/wax.png)
-*Wax: the sound's spectrum is a candle that melts, each drip falling in pitch as it fades, lit by a hit, melting as the sound arrives, or braked like a tape stop.*
+*Wax: the sound's spectrum is a candle that melts, each drip falling in pitch as it fades, lit by a hit, melting as the sound arrives, or braked like a tape stop. Its record and dubplate sections make it a lo-fi vinyl effect too: crackle and hiss, a lacquer cut, wear and wow.*
 
 ![Pinwheel window](docs/readme/windows/pinwheel.png)
 *Pinwheel: three rotors spun by the sound's loudness, whose petals chop it through Repeat, Crush, Filter, Gate and Pan, free or on the song's grid, with a Post-FX lane of its own.*
@@ -188,7 +188,7 @@ Racks nest inside racks and chains to any depth.
 #### Pitch
 
 - **Pitch**: Pitch shifter, with an option to lock to a scale.
-- **Wax** (window): A spectral melt, where the sound's spectrum drips down in pitch as it fades: frozen on a hit, melting continuously, or braked like a tape stop.
+- **Wax** (window): A spectral melt, where the sound's spectrum drips down in pitch as it fades: frozen on a hit, melting continuously, or braked like a tape stop. Its record and dubplate sections make it a lo-fi vinyl effect too: crackle and hiss, a lacquer cut, wear and wow.
 
 #### Rhythm & Glitch
 
