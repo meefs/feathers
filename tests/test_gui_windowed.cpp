@@ -7257,6 +7257,7 @@ TEST_CASE("the editor across a bounce and a silent re-embed: what an activate te
 }
 #endif // defined(__linux__)
 
+#if defined(__linux__) // the case opens an X11 container (XOpenDisplay) and uses unsetenv: Linux only, like the cases above
 // THE UPDATE CHECK THROUGH THE REAL EDITOR ROAD (update_check.h): an editor that is opened (Gui::setParent) counts itself into the process's one checker; the day's check starts once, writes
 // update.conf, and the editor's own tick shows the notice. The fetcher is the process seam (no network); everything else is the shipped code: the setting read from editor.conf, the state file
 // beside it, the editor count, the card in the real Gui. (This is the case that goes red when setParent stops counting the editor, or the setting stops being read.)
@@ -7385,3 +7386,4 @@ TEST_CASE("update check: an opened editor starts the day's check once, a second 
 		CHECK_FALSE(f.gui.updateNoticeForTest()->shown());
 	}
 }
+#endif // defined(__linux__)
