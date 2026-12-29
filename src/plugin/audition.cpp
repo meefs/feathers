@@ -1794,6 +1794,15 @@ FxChain defaultFxChain() {
 	fx::filter::State pinned {};
 	pinned.settings.enabled = false;
 	setFxFilterAt(&chain, 0, pinned);
+	// AND A LIMITER AFTER IT, ON: the Comp in Limit, at its declared ceiling, so a fresh instance cannot clip what follows.
+	// It looks ahead, so the default patch carries that latency.
+	fx::comp::Settings limit {};
+	limit.mode = static_cast<int>(fx::comp::Mode::Limit);
+	if (defaultLimiterSwitch()) {
+		growFxChainFor(&chain, 2);
+		chain.device[1].row = toDeviceRow(fx::comp::kTraits.tag, { kDefaultLimiterInstance }, fx::comp::rowOf(limit));
+		chain.count = 2;
+	}
 	chain.nextInstanceId = kFirstFreeInstance;
 	return chain;
 }

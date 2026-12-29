@@ -26,6 +26,13 @@ endif()
 add_library(feathers-test-event-log-off OBJECT event_log_off.cpp)
 link_libraries(feathers-test-event-log-off)
 
+# AND WITHOUT THE DEFAULT PATCH'S LIMITER (plugin/fx_chain.h), which most suites are not about. An object, like the above; a
+# case that is about the shipped default turns it back on for its own length.
+add_library(feathers-test-default-limiter-off OBJECT default_limiter_off.cpp)
+target_include_directories(feathers-test-default-limiter-off PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/libs/feathers-device-sdk/include
+	${CMAKE_SOURCE_DIR}/libs/clap/include ${CMAKE_SOURCE_DIR}/libs/clap-helpers/include)
+link_libraries(feathers-test-default-limiter-off)
+
 # AND EVERY TEST BINARY STARTS ON A SCRATCH DESK (backlog Q): XDG config/data/state pointed at a per-process temporary
 # directory before any case, and `EditorPrefs::path()` aborts if it still resolves to the real home's editor.conf.
 # Same posture as the event log above: an object, so a binary run by hand is covered as well as one run by ctest.

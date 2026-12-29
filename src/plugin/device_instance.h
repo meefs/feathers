@@ -98,13 +98,14 @@ namespace feathers {
 /// these are where its serial comes from. Change them together or not at all.
 inline constexpr DeviceInstanceId kDefaultRackInstance = kFirstInstance;
 inline constexpr DeviceInstanceId kDefaultFxInstance = kFirstInstance + 1;
+inline constexpr DeviceInstanceId kDefaultLimiterInstance = kFirstInstance + 2; ///< the default lane's second device
 /// The first serial NOT spoken for by a default, and where a fresh `ParamBridge` starts counting.
-inline constexpr DeviceInstanceId kFirstFreeInstance = kFirstInstance + 2;
+inline constexpr DeviceInstanceId kFirstFreeInstance = kFirstInstance + 3;
 
 static_assert(kDefaultRackInstance != kDefaultFxInstance,
               "the two default chains must not mint the same serial — Graph::restore refuses the "
               "second node under an id the first already holds");
-static_assert(kFirstFreeInstance > kDefaultRackInstance && kFirstFreeInstance > kDefaultFxInstance,
+static_assert(kFirstFreeInstance > kDefaultRackInstance && kFirstFreeInstance > kDefaultLimiterInstance,
               "a fresh counter must start past every serial the defaults occupy");
 
 } // namespace feathers

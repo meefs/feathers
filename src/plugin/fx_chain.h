@@ -22,6 +22,7 @@
 #pragma once
 
 #include "clap/stream.h"
+#include "fx/comp/comp_types.h"
 #include "fx/filter/filter_types.h"
 #include "fx/harm/harm_types.h"
 #include "plugin/device_instance.h"
@@ -304,7 +305,7 @@ size_t slotOfFxInstance(const FxChain& chain, DeviceInstanceId id);
 /// The way back — what a slot's device is called, or kNoInstance for a slot holding nothing.
 DeviceInstanceId instanceOfFxSlot(const FxChain& chain, size_t slot);
 
-/// The lane a fresh instance has: the filter, switched off by its own parameter.
+/// The lane a fresh instance has: the filter, switched off by its own parameter, then a limiter, on.
 ///
 /// THIS IS ALSO WHAT AN ABSENT BLOCK MEANS, and the reasoning is worth having in one place. The
 /// obvious reading of "absent" is an EMPTY chain, and for every patch that predates this block the
@@ -321,6 +322,13 @@ DeviceInstanceId instanceOfFxSlot(const FxChain& chain, size_t slot);
 /// `restoreChains`, through `rack/rack_state.h`. `saveFxChain`/`loadFxChain` and their device record
 /// are gone — one format, not two.)
 FxChain defaultFxChain();
+
+/// Whether `defaultFxChain` ends in its limiter: true in every product. Test binaries that are about something else turn it
+/// off (tests/default_limiter_off.cpp), so their baseline is a lane of one device with no latency.
+inline bool& defaultLimiterSwitch() noexcept {
+	static bool on = true;
+	return on;
+}
 
 /// Whether `tag` is in the chain — how anything downstream asks "is this device here".
 bool fxChainHas(const FxChain& chain, const char* tag);

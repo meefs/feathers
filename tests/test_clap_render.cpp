@@ -19041,3 +19041,84 @@ TEST_CASE("glide, Mono: a state load, a panic (all notes off, all sound off) and
 	}
 }
 #endif // __linux__
+
+namespace {
+
+/// THE SHIPPED DEFAULT, for one case: this binary's baseline has no limiter (tests/default_limiter_off.cpp).
+struct ShippedDefaultPatch {
+	ShippedDefaultPatch() { feathers::defaultLimiterSwitch() = true; }
+	~ShippedDefaultPatch() { feathers::defaultLimiterSwitch() = false; }
+};
+
+/// The loudest sample while eight notes are held for a second.
+float loudestOfAChord(HostedPlugin& host) {
+	constexpr uint32_t kFrames = 256;
+	EventList events;
+	for (int16_t key = 48; key < 56; ++key) {
+		events.pushNote(CLAP_EVENT_NOTE_ON, 0, key, 1, 1.0);
+	}
+	float loudest = 0.0f;
+	for (int b = 0; b < 48000 / static_cast<int>(kFrames); ++b) {
+		host.run(kFrames, events);
+		events.clear();
+		loudest = std::max(loudest, peakOf(host.left(), kFrames));
+	}
+	return loudest;
+}
+
+} // namespace
+
+TEST_CASE("the default patch ends in a limiter that is on: a loud chord stays under -1 dBFS, and its 1.5 ms is reported") {
+	float open = 0.0f;
+	{
+		HostedPlugin without;
+		open = loudestOfAChord(without);
+	}
+	const ShippedDefaultPatch shipped;
+	const feathers::FxChain chain = feathers::defaultFxChain();
+	REQUIRE(feathers::fxChainLength(chain) == 2);
+	const feathers::fx::comp::Settings limiter = feathers::fx::comp::stateOf(
+	    [&chain] {
+		    feathers::fx::comp::Row row {};
+		    (void)feathers::fromDeviceRow(feathers::fxDeviceAtPosition(chain, 1).row, row);
+		    return row;
+	    }(),
+	    std::tuple_size_v<feathers::fx::comp::Row>);
+	CHECK(limiter.enabled);
+	CHECK(limiter.mode == static_cast<int>(feathers::fx::comp::Mode::Limit));
+
+	RestartingHost rh;
+	HostedPlugin host(&rh.host);
+	const auto* latency = static_cast<const clap_plugin_latency*>(host.plugin()->get_extension(host.plugin(), CLAP_EXT_LATENCY));
+	REQUIRE(latency != nullptr);
+	// The engine adopts the lane at its first block and asks the host for one restart, as for any latent patch.
+	const EventList none;
+	(void)rh.block(host, none, 256);
+	(void)rh.block(host, none, 256);
+	CHECK(rh.restarts == 1);
+	CHECK(rh.honoured == 1);
+	CHECK(latency->get(host.plugin()) == 72); // 1.5 ms at 48 kHz
+	constexpr float kCeiling = 0.8912509f;    // -1 dBFS
+	REQUIRE(open > kCeiling);                 // or the chord proves nothing
+	CHECK(loudestOfAChord(host) <= kCeiling + 1e-6f);
+}
+
+TEST_CASE("the default patch's limiter lets the plugin sleep: silence follows SLEEP after a note") {
+	const ShippedDefaultPatch shipped;
+	HostedPlugin host;
+	constexpr uint32_t kFrames = 256;
+	EventList events;
+	events.pushNote(CLAP_EVENT_NOTE_ON, 0, 60, 1, 1.0);
+	host.run(kFrames, events);
+	events.clear();
+	events.pushNote(CLAP_EVENT_NOTE_OFF, 0, 60, 1, 0.0);
+	host.run(kFrames, events);
+	events.clear();
+	bool slept = false;
+	for (int b = 0; b < 10 * 48000 / static_cast<int>(kFrames) && !slept; ++b) {
+		slept = host.run(kFrames, events) == CLAP_PROCESS_SLEEP;
+	}
+	REQUIRE(slept);
+	host.run(kFrames, events);
+	CHECK(peakOf(host.left(), kFrames) == 0.0f);
+}
