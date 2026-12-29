@@ -21,6 +21,7 @@
 
 // PIECE 10 OF 18 of the devices suite: its cases in their original order, with the helpers only they use. See devices_common.h.
 
+#include "plugin/file_library.h"
 #include "devices/devices_common.h"
 #include "fx/fmsource/fm_source_types.h"
 #include "fx/plugin/plugin_body.h"
@@ -485,7 +486,7 @@ TEST_CASE("PHOTO: Featherverb's panel with the conv drawer open, an IR loaded an
 	editor.takeScreenshot().save(path);
 	editor.removeChild(rig.panel.get());
 }
-TEST_CASE("Featherverb's Load IR... and Choose folder... open the OS's dialogs, and the answer reaches the device") {
+TEST_CASE("Featherverb's Load IR... and Add folder... open the OS's dialogs, and the answer reaches the device") {
 	namespace fs = std::filesystem;
 	const fs::path home = fs::absolute(fs::path("irdialog_home"));
 	fs::remove_all(home);
@@ -495,6 +496,7 @@ TEST_CASE("Featherverb's Load IR... and Choose folder... open the OS's dialogs, 
 	fs::create_directories(irRoot);
 	ScopedEnv scopedHome("HOME", home.string().c_str());
 	ScopedEnv scopedRoot("FEATHERS_IR_ROOT", irRoot.string().c_str());
+	ScopedEnv scopedLibrary("FEATHERS_LIBRARY_DIR", (home / "lists").string().c_str()); // each case its own lists
 	std::vector<float> x(2400);
 	for (size_t i = 0; i < x.size(); ++i) {
 		x[i] = static_cast<float>(std::exp(-static_cast<double>(i) / 400.0));
@@ -524,7 +526,7 @@ TEST_CASE("Featherverb's Load IR... and Choose folder... open the OS's dialogs, 
 	dialogs.answer(*rig.panel, { Status::Chosen, lib / "Plate A.wav", {} });
 	CHECK(rig.verb().irPath() == (lib / "Plate A.wav").string());
 	(void)rig.panel->updateContent();
-	CHECK(rig.panel->irListForTest()[5] == "X  Plate A.wav"); // the browser now walks that file's folder
+	CHECK(rig.panel->irListForTest()[0] == "X  Plate A.wav"); // the loaded file is at the top of the list, ahead of Factory
 
 	// A FILE THAT WILL NOT LOAD changes nothing and says why; a CANCEL says nothing.
 	stepper.choose(ui::ItemStepper::kActionBase + ui::FeatherverbExpanded::kLoadIrAction);
@@ -536,19 +538,21 @@ TEST_CASE("Featherverb's Load IR... and Choose folder... open the OS's dialogs, 
 	dialogs.answer(*rig.panel, { Status::Cancelled, {}, {} });
 	CHECK(rig.verb().irPath() == (lib / "Plate A.wav").string());
 
-	// CHOOSE FOLDER...: an OPEN-FOLDER dialog, and the folder's first impulse that loads.
+	// ADD FOLDER...: an OPEN-FOLDER dialog; the folder joins the list and the sound stays as it was.
 	stepper.choose(ui::ItemStepper::kActionBase + ui::FeatherverbExpanded::kChooseFolderAction);
 	CHECK(dialogs.last.mode == ui::FileDialogOptions::Mode::OpenFolder);
 	CHECK(rig.panel->pendingFolderMenuForTest().empty()); // the OS's picker, not the menu
 	dialogs.answer(*rig.panel, { Status::Chosen, lib / "Halls", {} });
-	CHECK(rig.verb().irPath() == (lib / "Halls" / "Big.wav").string());
+	CHECK(rig.verb().irPath() == (lib / "Plate A.wav").string());
 	CHECK(dialogs.starts == 4);
+	const std::vector<std::string> listed = rig.panel->irListForTest();
+	CHECK(std::find(listed.begin(), listed.end(), "   Big.wav") != listed.end());
 
-	// NO DIALOG ON THIS DESKTOP: Choose folder... is the menu again, and Load IR... is greyed in the list.
+	// NO DIALOG ON THIS DESKTOP: Add folder... is the menu, and Load IR... is greyed in the list.
 	dialogs.canShow = false;
 	stepper.choose(ui::ItemStepper::kActionBase + ui::FeatherverbExpanded::kChooseFolderAction);
 	CHECK(dialogs.starts == 4);
-	CHECK(rig.panel->pendingFolderMenuForTest() == (lib / "Halls").string());
+	CHECK(rig.panel->pendingFolderMenuForTest() == lib.string());
 	bool loadGreyed = false;
 	for (const ui::ItemStepper::Row& row : stepper.listRows()) {
 		if (row.label == "Load IR...") {
@@ -642,6 +646,7 @@ TEST_CASE("Featherverb's drawer browses: the generated rooms, then the folder; s
 	ScopedEnv scopedHome("HOME", home.string().c_str());
 	const fs::path irRoot = home / "IRs";
 	ScopedEnv scopedRoot("FEATHERS_IR_ROOT", irRoot.string().c_str()); // the override presets-2 mirrors
+	ScopedEnv scopedLibrary("FEATHERS_LIBRARY_DIR", (home / "lists").string().c_str());
 	const fs::path dir = fs::path("irbrowse_drawer");
 	fs::remove_all(dir);
 	fs::create_directories(dir);
@@ -670,8 +675,9 @@ TEST_CASE("Featherverb's drawer browses: the generated rooms, then the folder; s
 	CHECK(rig.verb().irPath().empty());
 	CHECK(rig.verb().generatedRoom() == feathers::fx::conv::kGeneratedPlate);
 	CHECK(fs::exists(irRoot)); // the fixed folder (here the override), made for the files to go in
+	REQUIRE(rig.panel->useFolder(dir.string()));
 
-	// A FILE: ▶ SKIPS THE BROKEN B TO C, ▶ AGAIN WRAPS INTO THE ROOMS, ◀ COMES BACK TO C — the folder remembered.
+	// A FILE: ▶ SKIPS THE BROKEN B TO C, ▶ AGAIN WRAPS INTO THE ROOMS, ◀ COMES BACK TO C.
 	REQUIRE(rig.verb().loadIr((dir / "A.wav").string()));
 	(void)rig.panel->updateContent(); // the panel's tick: a new IR re-reads the browser's list
 	press(ui::FeatherverbExpanded::nextArrowXForTest());
@@ -682,15 +688,15 @@ TEST_CASE("Featherverb's drawer browses: the generated rooms, then the folder; s
 	press(ui::FeatherverbExpanded::prevArrowXForTest());
 	CHECK(fs::path(rig.verb().irPath()).filename() == "C.wav");
 
-	// THE LIST: the rooms, then the folder, the current one marked.
+	// THE LIST: the rooms, the folder's files, the current one marked, then the verbs and the folder's removal.
 	const std::vector<std::string> rows = rig.panel->irListForTest();
 	CHECK(rows == std::vector<std::string> { "   Generated · Room", "   Generated · Plate", "   Generated · Hall",
 	                                          "   Generated · Ambience", "   A.wav", "   B.wav", "X  C.wav",
-	                                          "   Load IR...", "   Choose folder..." });
+	                                          "   Load IR...", "   Add folder...", "   irbrowse_drawer" });
 	fs::remove_all(dir);
 	fs::remove_all(home);
 }
-TEST_CASE("Featherverb's browser chooses a folder: the list's verb opens a menu that walks the disk, and Use loads the folder's first impulse") {
+TEST_CASE("Featherverb's browser adds a folder: the list's verb opens a menu that walks the disk, and Add files the folder in the list") {
 	namespace fs = std::filesystem;
 	namespace conv = feathers::fx::conv;
 	using Kind = conv::FolderRow::Kind;
@@ -705,6 +711,7 @@ TEST_CASE("Featherverb's browser chooses a folder: the list's verb opens a menu 
 	fs::create_directories(irRoot);
 	ScopedEnv scopedHome("HOME", home.string().c_str());
 	ScopedEnv scopedRoot("FEATHERS_IR_ROOT", irRoot.string().c_str());
+	ScopedEnv scopedLibrary("FEATHERS_LIBRARY_DIR", (home / "lists").string().c_str()); // each case its own lists
 	std::vector<float> x(2400);
 	for (size_t i = 0; i < x.size(); ++i) {
 		x[i] = static_cast<float>(std::exp(-static_cast<double>(i) / 400.0));
@@ -724,7 +731,7 @@ TEST_CASE("Featherverb's browser chooses a folder: the list's verb opens a menu 
 	const std::vector<conv::FolderRow> rows = conv::folderRows(base.string(), irRoot.string(), home.string());
 	const std::vector<conv::FolderRow> expected {
 		{ Kind::Header, "~/Library", {}, false },
-		{ Kind::Use, "Use this folder (1 impulse)", base.string(), true },
+		{ Kind::Use, "Add this folder (1 impulse)", base.string(), true },
 		{ Kind::Break, {}, {}, false },
 		{ Kind::Enter, "Up: irfolder_home", home.string(), true },
 		{ Kind::Enter, "Empty/", (base / "Empty").string(), true },
@@ -738,7 +745,7 @@ TEST_CASE("Featherverb's browser chooses a folder: the list's verb opens a menu 
 	// AN EMPTY FOLDER CANNOT BE USED; AT HOME, "Home" IS NOT OFFERED AGAIN.
 	const auto empty = conv::folderRows((base / "Empty").string(), irRoot.string(), home.string());
 	REQUIRE(empty.size() > 1);
-	CHECK(empty[1].label == "Use this folder (no impulses)");
+	CHECK(empty[1].label == "Add this folder (no impulses)");
 	CHECK_FALSE(empty[1].enabled);
 	const auto atHome = conv::folderRows(home.string(), irRoot.string(), home.string());
 	CHECK(std::none_of(atHome.begin(), atHome.end(), [](const conv::FolderRow& r) { return r.label == "Home"; }));
@@ -753,18 +760,78 @@ TEST_CASE("Featherverb's browser chooses a folder: the list's verb opens a menu 
 	(void)rig.panel->updateContent(); // the next tick opens it
 	CHECK(rig.panel->pendingFolderMenuForTest().empty());
 
-	// USE: the folder's first impulse THAT LOADS (A is broken), and the arrows then walk that folder.
+	// ADD: the folder is listed and nothing loads by itself.
 	CHECK(rig.panel->useFolder((base / "Halls 2").string()));
-	CHECK(fs::path(rig.verb().irPath()).filename() == "B.wav");
-	(void)rig.panel->updateContent();
-	CHECK(rig.panel->irListForTest() == std::vector<std::string> { "   Generated · Room", "   Generated · Plate",
+	CHECK(rig.verb().irPath().empty());
+	CHECK(rig.panel->irListForTest() == std::vector<std::string> { "X  Generated · Room", "   Generated · Plate",
 	                                                                 "   Generated · Hall", "   Generated · Ambience",
-	                                                                 "   A.wav", "X  B.wav", "   C.wav",
-	                                                                 "   Load IR...", "   Choose folder..." });
-	// A FOLDER WHERE NOTHING LOADS changes nothing, and says so.
+	                                                                 "   A.wav", "   B.wav", "   C.wav",
+	                                                                 "   Load IR...", "   Add folder...", "   Halls 2" });
+	// A FOLDER WITH NOTHING IN IT is not added, and says so.
 	CHECK_FALSE(rig.panel->useFolder((base / "Empty").string()));
-	CHECK(fs::path(rig.verb().irPath()).filename() == "B.wav");
-	CHECK(rig.panel->stripTextForTest().find("nothing in Empty loads") != std::string::npos);
+	CHECK(rig.panel->stripTextForTest().find("no impulses in Empty") != std::string::npos);
+	fs::remove_all(home);
+}
+TEST_CASE("Featherverb's arrows drill through added folders in menu order, a loaded file stays listed, and one that stops parsing leaves") {
+	namespace fs = std::filesystem;
+	namespace lists = feathers::library;
+	const fs::path home = fs::absolute(fs::path("irtree_home"));
+	fs::remove_all(home);
+	const fs::path irRoot = home / "IRs", tree = home / "Tree", loose = home / "Loose.wav";
+	fs::create_directories(irRoot);
+	fs::create_directories(tree / "b" / "deep");
+	fs::create_directories(tree / "a");
+	ScopedEnv scopedHome("HOME", home.string().c_str());
+	ScopedEnv scopedRoot("FEATHERS_IR_ROOT", irRoot.string().c_str());
+	ScopedEnv scopedLibrary("FEATHERS_LIBRARY_DIR", (home / "lists").string().c_str());
+	std::vector<float> x(2400);
+	for (size_t i = 0; i < x.size(); ++i) {
+		x[i] = static_cast<float>(std::exp(-static_cast<double>(i) / 400.0));
+	}
+	// The names are picked so that the menu's order (a folder's files, then its subfolders) is not the names' own.
+	writeMonoWav((tree / "z-top.wav").string(), x);
+	writeMonoWav((tree / "a" / "y-in-a.wav").string(), x);
+	writeMonoWav((tree / "b" / "x-in-b.wav").string(), x);
+	writeMonoWav((tree / "b" / "deep" / "w-deep.wav").string(), x);
+	writeMonoWav(loose.string(), x);
+
+	FakeIrDialogs dialogs;
+	ui::ScopedFileDialogBackend useFake(dialogs);
+	{
+		VerbRig rig;
+		ui::ItemStepper& stepper = rig.panel->stepperForTest();
+		stepper.choose(ui::ItemStepper::kActionBase + ui::FeatherverbExpanded::kLoadIrAction);
+		dialogs.answer(*rig.panel, { ui::FileDialogResult::Status::Chosen, loose, {} });
+		REQUIRE(rig.panel->useFolder(tree.string()));
+		std::vector<std::string> walked;
+		for (int i = 0; i < 8; ++i) {
+			stepper.step(1);
+			walked.push_back(rig.verb().irPath().empty() ? "room " + std::to_string(rig.verb().generatedRoom()) : fs::path(rig.verb().irPath()).filename().string());
+		}
+		// From the loaded file at the top: Factory's four rooms, then the folder, down its subfolders.
+		CHECK(walked == std::vector<std::string> { "room 0", "room 1", "room 2", "room 3", "z-top.wav", "y-in-a.wav", "x-in-b.wav", "w-deep.wav" });
+		stepper.step(-1);
+		CHECK(fs::path(rig.verb().irPath()).filename() == "x-in-b.wav");
+	}
+	// ANOTHER INSTANCE has the loaded file and the folder.
+	VerbRig rig;
+	std::vector<std::string> rows = rig.panel->irListForTest();
+	CHECK(std::find(rows.begin(), rows.end(), "   Loose.wav") != rows.end());
+	CHECK(std::find(rows.begin(), rows.end(), "   w-deep.wav") != rows.end());
+	// IT STOPS PARSING: picking it fails and it leaves the list. A MISSING one stays.
+	{
+		FILE* bad = std::fopen(loose.string().c_str(), "wb");
+		REQUIRE(bad != nullptr);
+		std::fputs("not audio", bad);
+		std::fclose(bad);
+	}
+	rig.panel->stepperForTest().choose(0); // the loaded file, at the top
+	CHECK(lists::saved(lists::Kind::Impulses).files.empty());
+	lists::addFile(lists::Kind::Impulses, (home / "Gone.wav").string());
+	rows = rig.panel->irListForTest();
+	CHECK(std::find(rows.begin(), rows.end(), "   Gone.wav") != rows.end());
+	rig.panel->stepperForTest().choose(0);
+	CHECK(lists::saved(lists::Kind::Impulses).files == std::vector<std::string> { (home / "Gone.wav").string() });
 	fs::remove_all(home);
 }
 

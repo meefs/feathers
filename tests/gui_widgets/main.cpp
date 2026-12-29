@@ -117,6 +117,7 @@ int main(int argc, char** argv) {
 	// AND THE IMPULSE FOLDER (backlog JD): Featherverb's panel makes ~/Documents/Owlet/Feathers/IRs when its browser
 	// first reads it, and a case that opens the panel without its own override made one in a real home (2026-09-24).
 	::setenv("FEATHERS_IR_ROOT", (library / "irs").c_str(), 1);
+	::setenv("FEATHERS_LIBRARY_DIR", (library / "library").c_str(), 1);
 	// AND NO SHIPPED FACTORY PRESETS: presets/factory changes whenever a preset is tagged `factory`, and a
 	// case counting a bank's entries must not change with it. The factory cases pass their own set.
 	feathers::factoryPresetSource = [] { return std::span<const feathers::FactoryPresetFile> {}; };

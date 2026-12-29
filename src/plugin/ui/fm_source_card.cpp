@@ -23,6 +23,9 @@
 #include "device/utf8_path.h"
 #include "fx/sampler/sample_file.h"
 #include "fx/wavetable/wavetable_user.h"
+#include "fx/conv/ir_browse.h"
+#include "plugin/file_library.h"
+#include "plugin/ui/menu_anchor.h"
 #include "plugin/ui/document_portal.h"
 #include "plugin/ui/sampler_card.h"
 #include "plugin/ui/fm_joined_cell.h"
@@ -33,6 +36,10 @@
 
 namespace feathers::ui {
 
+namespace {
+constexpr float kArrowWidth = 11.0f; ///< the arrows beside the Table box
+} // namespace
+
 namespace fsrc = fx::fmsource;
 
 namespace {
@@ -42,6 +49,161 @@ constexpr std::array<const char*, 4> kPitchLabels { "Oct", "Semi", "Coarse", "Fi
 constexpr int kSampleKind = static_cast<int>(fsrc::Kind::Sample);
 
 } // namespace
+
+/// THE TABLE LIST: the built-in tables, the loaded files, the added folders, in the order the arrows walk. A table the patch holds that
+/// is not in the lists is listed by its own name. Read when a list opens or a table changes, never on a paint.
+class FmSourceCard::TableSource final : public ItemSource {
+public:
+	explicit TableSource(FmSourceCard& card) : card_(card) {}
+
+	void reread() const {
+		items_.clear();
+		const std::vector<library::Entry> files = library::entries(library::Kind::Wavetables);
+		void* storage = card_.tableStorage();
+		if (storage != nullptr && wt::hasImported(storage)
+		    && std::none_of(files.begin(), files.end(), [&](const library::Entry& e) { return holds(e.path, wt::importedName(storage)); })) {
+			items_.push_back({ fsrc::kImportedTable, {} });
+		}
+		// IN THE MENU'S ORDER: the loaded files (top level), Factory, then the folders.
+		size_t next = 0;
+		for (; next < files.size() && files[next].section.empty(); ++next) {
+			items_.push_back({ -1, files[next] });
+		}
+		for (int t = 0; t < fsrc::kImportedTable; ++t) {
+			items_.push_back({ t, { fsrc::kTableNames[t], { library::kFactory } } });
+		}
+		for (; next < files.size(); ++next) {
+			items_.push_back({ -1, files[next] });
+		}
+	}
+
+	[[nodiscard]] size_t itemCount() const override { return items_.size(); }
+	[[nodiscard]] std::string itemLabel(size_t index) const override {
+		const Item& item = items_[index];
+		if (item.table == fsrc::kImportedTable) {
+			void* storage = card_.tableStorage();
+			return storage != nullptr ? wt::importedName(storage) : "";
+		}
+		return item.table >= 0 ? item.file.path : feathers::utf8Of(feathers::pathFromUtf8(item.file.path).filename());
+	}
+	[[nodiscard]] int currentItem() const override {
+		const int table = static_cast<int>(std::lround(card_.controlAt(card_.tableAt_).value()));
+		void* storage = card_.tableStorage();
+		const std::string name = storage != nullptr && wt::hasImported(storage) ? wt::importedName(storage) : "";
+		int first = -1;
+		for (size_t i = 0; i < items_.size(); ++i) {
+			const Item& item = items_[i];
+			if (table != fsrc::kImportedTable) {
+				if (item.table == table) {
+					return static_cast<int>(i);
+				}
+			}
+			else if (item.table == fsrc::kImportedTable) {
+				return static_cast<int>(i);
+			}
+			else if (item.table < 0 && !name.empty() && holds(item.file.path, name)) {
+				if (item.file.path == card_.tablePath_) {
+					return static_cast<int>(i);
+				}
+				first = first < 0 ? static_cast<int>(i) : first;
+			}
+		}
+		return first;
+	}
+	bool selectItem(size_t index) override {
+		if (index >= items_.size()) {
+			return false;
+		}
+		const Item item = items_[index]; // a copy: an import reads the list again
+		if (item.table < 0) {
+			return card_.importTable(item.file.path, false);
+		}
+		DeviceControl& table = card_.controlAt(card_.tableAt_);
+		table.beginGesture();
+		table.setValue(static_cast<double>(item.table));
+		table.endGesture();
+		(void)card_.updateContent();
+		card_.redraw();
+		return true;
+	}
+	[[nodiscard]] bool itemsWrap() const override { return true; }
+	[[nodiscard]] std::vector<std::vector<std::string>> itemSectionPaths(size_t index) const override {
+		if (items_[index].file.section.empty()) {
+			return {};
+		}
+		return { items_[index].file.section };
+	}
+	[[nodiscard]] double sectionOrder(const std::vector<std::string>& path) const override {
+		for (size_t i = 0; i < items_.size(); ++i) {
+			const std::vector<std::string>& s = items_[i].file.section;
+			if (s.size() >= path.size() && std::equal(path.begin(), path.end(), s.begin())) {
+				return static_cast<double>(i);
+			}
+		}
+		return 0.0;
+	}
+	void itemsWillList() const override { reread(); }
+	[[nodiscard]] std::vector<ItemAction> itemActions() const override {
+		std::vector<ItemAction> out { { kImportTableAction, "Import...", FileDialog::available() },
+			                          { kAddTableFolderAction, "Add folder...", FileDialog::available() } };
+		const std::vector<std::string> folders = library::saved(library::Kind::Wavetables).folders;
+		for (size_t i = 0; i < folders.size(); ++i) {
+			out.push_back({ kRemoveTableFolderAction + static_cast<int>(i), feathers::utf8Of(feathers::pathFromUtf8(folders[i]).filename()), true, "Remove folder" });
+		}
+		return out;
+	}
+	void itemAct(int id) override {
+		if (id == kImportTableAction) {
+			card_.chooseTable();
+		}
+		else if (id == kAddTableFolderAction) {
+			card_.chooseTableFolder();
+		}
+		else if (id >= kRemoveTableFolderAction) {
+			const std::vector<std::string> folders = library::saved(library::Kind::Wavetables).folders;
+			if (const auto i = static_cast<size_t>(id - kRemoveTableFolderAction); i < folders.size()) {
+				library::removeFolder(library::Kind::Wavetables, folders[i]);
+				reread();
+				card_.tableSteps_->forgetFailures();
+			}
+		}
+	}
+
+private:
+	/// A table's name is its file's name, cut to what a patch holds.
+	static bool holds(const std::string& path, const std::string& name) {
+		return feathers::utf8Of(feathers::pathFromUtf8(path).filename()).substr(0, wt::kUserNameBytes - 1) == name;
+	}
+	struct Item {
+		int table = -1;      ///< a built-in, the patch's own unlisted table (kImportedTable), or -1: a file
+		library::Entry file; ///< a built-in's `path` is its name
+	};
+	FmSourceCard& card_;
+	mutable std::vector<Item> items_;
+};
+
+/// THE ARROW BESIDE THE TABLE BOX, one each way.
+class FmSourceCard::StepArrow final : public visage::Frame, public TooltipSource {
+public:
+	StepArrow(ItemStepper& steps, int direction) : steps_(steps), direction_(direction) {
+		onMouseDown() = [this](const visage::MouseEvent&) {
+			steps_.step(direction_);
+			redraw();
+		};
+	}
+	const char* tooltipAt(visage::Point) const override { return direction_ < 0 ? "The previous table in the list" : "The next table in the list"; }
+	void offeredControls(std::vector<Offered>&) const override {} // the box beside it offers the table
+	void draw(visage::Canvas& canvas) override {
+		canvas.setColor(kMuted);
+		canvas.text(direction_ < 0 ? "\xe2\x97\x80" : "\xe2\x96\xb6", font(kControlSize), visage::Font::kCenter, 0.0f, 0.0f, width(), height());
+	}
+
+private:
+	ItemStepper& steps_;
+	int direction_;
+};
+
+FmSourceCard::~FmSourceCard() = default;
 
 FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier)
     : host_(host), device_(id), notifier_(notifier) {
@@ -150,6 +312,25 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 	addChild(tablePicture_.get());
 	import_ = std::make_unique<FmImportChip>([this] { chooseTable(); });
 	addChild(import_.get());
+	tables_ = std::make_unique<TableSource>(*this);
+	tableSteps_ = std::make_unique<ItemStepper>(*tables_, ItemStepper::Style { kKindHeight, 0.0f, kArrowWidth });
+	prevTable_ = std::make_unique<StepArrow>(*tableSteps_, -1);
+	nextTable_ = std::make_unique<StepArrow>(*tableSteps_, 1);
+	addChild(prevTable_.get());
+	addChild(nextTable_.get());
+	table_->onPicker([this] {
+		visage::PopupMenu menu = tableSteps_->buildList();
+		menu.onSelection() = [this](int id) { tableSteps_->choose(id); };
+		showMenuAt(std::move(menu), *table_, { 0.0f, 0.0f, table_->width(), table_->height() });
+	});
+	table_->setReadoutFormatter([this](double value) {
+		const int table = static_cast<int>(std::lround(value));
+		if (table != fsrc::kImportedTable) {
+			return std::string(fsrc::kTableNames[std::clamp(table, 0, fsrc::kImportedTable)]);
+		}
+		void* storage = tableStorage();
+		return std::string(storage != nullptr && wt::hasImported(storage) ? wt::importedName(storage) : fsrc::kTableNames[table]);
+	});
 	remove_ = std::make_unique<SwitchChip>(controlAt(removeAt_), "No fund."); // the full name is the tooltip's
 	addChild(remove_.get());
 	normAt_ = indexOfKey("fmsrc_frame_norm");
@@ -483,13 +664,16 @@ void FmSourceCard::layOut() {
 	// UNDER A HEAD ONLY WHERE THERE IS ONE: in a row of cards the head is down the side, and the content starts at the top.
 	float y = bodyTopEdge() + kTopPad;
 	// `setBounds` unconditionally (CLAUDE.md's DPI rule).
-	// THE TOP ROW: Kind, or in the Wavetable kind Kind, its Table box and Import.
-	const float chip = table ? FmImportChip::kWidth + kBoxGap : 0.0f;
+	// THE TOP ROW: Kind, or in the Wavetable kind Kind and its Table box between the two arrows.
 	if (table) {
-		const float room = std::max(0.0f, width - chip - kBoxGap);
+		const float room = std::max(0.0f, width - kBoxGap);
 		const float kindWidth = std::min(std::floor(room * 0.45f), 64.0f); // "Wavetable" and its caret; the table's names are the longer
 		kind_->setBounds(left, y, kindWidth, kKindHeight);
-		table_->setBounds(left + kindWidth + kBoxGap, y, std::max(0.0f, room - kindWidth), kKindHeight);
+		const float tableLeft = left + kindWidth + kBoxGap;
+		const float tableWidth = std::max(0.0f, room - kindWidth - 2.0f * kArrowWidth);
+		prevTable_->setBounds(tableLeft, y, kArrowWidth, kKindHeight);
+		table_->setBounds(tableLeft + kArrowWidth, y, tableWidth, kKindHeight);
+		nextTable_->setBounds(tableLeft + kArrowWidth + tableWidth, y, kArrowWidth, kKindHeight);
 	}
 	else if (sample) {
 		// THE SAMPLE'S KIND ROW: [Kind | Keyed Fixed Raw]. The play style is a mode of this kind, so it stands beside the Kind box that made it the Sample kind; the file's name and Load are
@@ -507,7 +691,10 @@ void FmSourceCard::layOut() {
 	}
 	kind_->setVisible(open);
 	table_->setVisible(open && table);
-	import_->setBounds(left + width - FmImportChip::kWidth, y, FmImportChip::kWidth, kKindHeight);
+	prevTable_->setVisible(open && table);
+	nextTable_->setVisible(open && table);
+	// IMPORT SITS ON THE PICTURE'S TOP RIGHT, as the Sample kind's Load does: the top row is the table's name and its arrows.
+	import_->setBounds(left + width - FmImportChip::kWidth - 2.0f, y + kKindHeight + kRowGap + 2.0f, FmImportChip::kWidth, kKindHeight);
 	import_->setVisible(open && table);
 	y += kKindHeight + kRowGap;
 	picture_->setBounds(left, y, width, pictureHeight());
@@ -770,6 +957,7 @@ FmSourceCard::DrawnSample FmSourceCard::drawnSampleNow() const {
 }
 
 void FmSourceCard::tellTable() {
+	tables_->reread();
 	const int table = static_cast<int>(std::lround(controlAt(tableAt_).value()));
 	void* storage = tableStorage();
 	std::string empty, why;
@@ -788,18 +976,28 @@ void FmSourceCard::tellTable() {
 	import_->setAvailable(storage != nullptr && FileDialog::available());
 }
 
-bool FmSourceCard::importTable(const std::string& path) {
+bool FmSourceCard::importTable(const std::string& path, bool remember) {
 	void* storage = tableStorage();
 	if (storage == nullptr) {
 		return false;
 	}
 	const wt::ImportResult result = wt::importFile(storage, path.c_str());
 	if (!result.ok) {
+		// A FILE THAT IS THERE AND WILL NOT PARSE leaves the list; a missing one (a drive unplugged) stays.
+		std::error_code ec;
+		if (std::filesystem::is_regular_file(feathers::pathFromUtf8(path), ec)) {
+			library::removeFile(library::Kind::Wavetables, path);
+		}
 		if (notifier_ != nullptr) {
 			notifier_->say(result.message);
 		}
 		return false;
 	}
+	if (remember) {
+		library::addFile(library::Kind::Wavetables, path);
+	}
+	tablePath_ = path;
+	tables_->reread();
 	host_.bodyEdited(device_);
 	DeviceControl& table = controlAt(tableAt_);
 	table.beginGesture();
@@ -812,6 +1010,45 @@ bool FmSourceCard::importTable(const std::string& path) {
 	(void)updateContent();
 	redraw();
 	return true;
+}
+
+bool FmSourceCard::addTableFolder(const std::string& folder) {
+	const auto holdsOne = [](const std::string& dir, const auto& self, int depth) -> bool {
+		std::error_code ec;
+		for (std::filesystem::directory_iterator it(feathers::pathFromUtf8(dir), ec), end; !ec && it != end; it.increment(ec)) {
+			if (library::reads(library::Kind::Wavetables, feathers::utf8Of(it->path()))) {
+				return true;
+			}
+		}
+		const std::vector<std::string> subs = fx::conv::subfoldersIn(dir);
+		return depth < 6 && std::any_of(subs.begin(), subs.end(), [&](const std::string& s) { return self(s, self, depth + 1); });
+	};
+	if (!holdsOne(folder, holdsOne, 0)) {
+		if (notifier_ != nullptr) {
+			notifier_->say("No wavetables in " + feathers::utf8Of(feathers::pathFromUtf8(folder).filename()));
+		}
+		return false;
+	}
+	library::addFolder(library::Kind::Wavetables, folder);
+	tables_->reread();
+	tableSteps_->forgetFailures();
+	redraw();
+	return true;
+}
+
+void FmSourceCard::chooseTableFolder() {
+	FileDialogOptions o;
+	o.mode = FileDialogOptions::Mode::OpenFolder;
+	o.title = "Add wavetable folder";
+	o.parent = nativeWindowOf(this);
+	(void)dialog_.open(o, [this](const FileDialogResult& r) {
+		if (r.chosen()) {
+			(void)addTableFolder(feathers::utf8Of(r.path));
+		}
+		else if (r.status == FileDialogResult::Status::Failed && notifier_ != nullptr) {
+			notifier_->say(r.error);
+		}
+	});
 }
 
 void FmSourceCard::chooseTable() {
