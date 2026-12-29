@@ -31,6 +31,12 @@ something that bends its neighbours.
 6. Route another source into a control (an envelope into Level, a neighbour into a warp's Amount) to
    make it move.
 
+## The table list
+
+The Table box's list, and the arrows beside it, hold the loaded files, then **Factory** (the built-in tables), then one
+submenu per added folder, its subfolders nested. The arrows walk it in that order, into and out of submenus. A file
+loaded by hand stays in the list for every patch until it no longer parses; stepping through a folder adds nothing.
+
 ## What to ask before changing it
 
 - A control only appears for the kind that uses it; one a mode makes idle is greyed with its reason,

@@ -625,6 +625,7 @@ add_library(feathers-ui STATIC
 	src/plugin/update_fetch_linux.cpp
 	src/plugin/update_fetch_win.cpp
 	src/plugin/preset_store.cpp
+	src/plugin/file_library.cpp
 	src/plugin/device_preset.cpp
 	src/plugin/chain_preset.cpp
 	src/plugin/preset_tags.cpp

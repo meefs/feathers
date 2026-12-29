@@ -19,6 +19,7 @@
 
 #include "backplane/device_host.h"
 #include "fx/fmsource/fm_source_types.h"
+#include "plugin/ui/item_stepper.h"
 #include "plugin/ui/controls.h"
 #include "plugin/ui/device_control.h"
 #include "plugin/ui/file_dialog.h"
@@ -170,6 +171,7 @@ private:
 
 class FmSourceCard final : public FxCard {
 public:
+	~FmSourceCard() override; // out of line: the list and arrows are complete in the .cpp
 	FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier = nullptr);
 	/// **A LANE OR A SLOT IS NOT AN ID** — see `GenericCard`.
 	FmSourceCard(backplane::DeviceHost&, WidgetRegistry&, size_t, Notifier* = nullptr) = delete;
@@ -233,7 +235,11 @@ public:
 	/// A WAVETABLE'S PICTURE (null on an Oscillator's card, where the wave picture is null instead).
 	[[nodiscard]] FmTablePicture* tablePictureForTest() const { return tablePicture_.get(); }
 	/// **IMPORT THE WAV AT `path`** into this wavetable (what the dialog's answer does): on success the table is Imported and the patch is dirty; either way the notice says what happened. Whether it took.
-	bool importTable(const std::string& path);
+	/// `remember`: a file brought in by hand joins the list; one picked from the list is there already.
+	bool importTable(const std::string& path, bool remember = true);
+	/// The Table box's list and its arrows: built-ins, loaded files, added folders.
+	[[nodiscard]] ItemStepper& tableStepperForTest() const { return *tableSteps_; }
+	bool addTableFolder(const std::string& folder);
 	[[nodiscard]] FmImportChip* importChipForTest() const { return import_.get(); }
 	[[nodiscard]] SwitchChip* polyChipForTest() const { return poly_.get(); }
 	[[nodiscard]] SwitchChip* removeFundChipForTest() const { return remove_.get(); }
@@ -295,6 +301,16 @@ private:
 	std::unique_ptr<FmWavePicture> picture_;
 	std::unique_ptr<FmTablePicture> tablePicture_;
 	std::unique_ptr<FmImportChip> import_;
+	class TableSource;
+	class StepArrow;
+	static constexpr int kImportTableAction = 0;
+	static constexpr int kAddTableFolderAction = 1;
+	static constexpr int kRemoveTableFolderAction = 100; ///< + the folder's place in the saved list
+	void chooseTableFolder();
+	std::unique_ptr<TableSource> tables_;
+	std::unique_ptr<ItemStepper> tableSteps_; ///< never shown: the list, the walk and the failures; the box and the two arrows are its face
+	std::unique_ptr<StepArrow> prevTable_, nextTable_;
+	std::string tablePath_; ///< the file last imported from here, to tell two of one name apart
 
 	FileDialog dialog_; ///< the card's own: gone with it, so an answer never reaches a card that has gone
 	/// Why Position does nothing ("" when it does), its tooltip while greyed.

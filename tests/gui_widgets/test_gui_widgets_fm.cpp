@@ -2362,6 +2362,7 @@ TEST_CASE("wavetable card: the picture draws what the voice outputs: with Remove
 }
 
 #include "fx/wavetable/wavetable_user.h"
+#include "plugin/file_library.h"
 
 namespace {
 
@@ -2449,6 +2450,60 @@ TEST_CASE("wavetable import: a WAV of two frames becomes the card's table and it
 	std::filesystem::remove(two);
 	std::filesystem::remove(one);
 	std::filesystem::remove(odd);
+}
+
+TEST_CASE("wavetable card: the Table arrows walk the built-ins, the loaded files and an added folder's tree, and a file that does not parse is passed over") {
+	namespace wt = feathers::fx::fmsource;
+	namespace disk = std::filesystem;
+	const disk::path home = disk::temp_directory_path() / "fm_table_lists";
+	disk::remove_all(home);
+	disk::create_directories(home / "Set" / "sub");
+	const char* was = std::getenv("FEATHERS_LIBRARY_DIR");
+	const std::string before = was != nullptr ? was : "";
+	::setenv("FEATHERS_LIBRARY_DIR", (home / "lists").string().c_str(), 1);
+	std::vector<float> frame(2048);
+	for (size_t i = 0; i < frame.size(); ++i) {
+		frame[i] = static_cast<float>(0.5 * std::sin(2.0 * kPi * static_cast<double>(i) / 2048.0));
+	}
+	writeWav((home / "loose.wav").string(), frame);
+	writeWav((home / "Set" / "mid.wav").string(), frame);
+	writeWav((home / "Set" / "sub" / "deep.wav").string(), frame);
+	writeWav((home / "Set" / "broken.wav").string(), std::vector<float>(3000)); // not a whole number of frames
+
+	TableRig rig;
+	rig.set(wt::Param::Table, 0.0);
+	REQUIRE(rig.card()->importTable((home / "loose.wav").string()));
+	REQUIRE(rig.card()->addTableFolder((home / "Set").string()));
+	const auto step = [&](int direction) {
+		rig.card()->tableStepperForTest().step(direction);
+		rig.f.head.lane(0)->drain();
+		feathers::ui::ItemStepper& steps = rig.card()->tableStepperForTest();
+		for (const auto& row : steps.listRows()) {
+			if (row.current) {
+				return row.label;
+			}
+		}
+		return std::string("-");
+	};
+	// MENU ORDER: the loaded file, Factory, the folder's files, then sub's. broken.wav is passed over, and the ends join.
+	const int factory = static_cast<int>(wt::kImportedTable);
+	CHECK(step(1) == wt::kTableNames[0]);
+	CHECK(rig.field(wt::Param::Table) == 0.0f);
+	for (int i = 1; i < factory; ++i) {
+		CHECK(step(1) == wt::kTableNames[i]);
+	}
+	CHECK(step(1) == "mid.wav");
+	CHECK(rig.field(wt::Param::Table) == static_cast<float>(wt::kImportedTable));
+	CHECK(step(1) == "deep.wav");
+	CHECK(step(1) == "loose.wav");
+	CHECK(step(-1) == "deep.wav");
+	CHECK(step(-1) == "mid.wav");
+	CHECK(step(-1) == wt::kTableNames[factory - 1]);
+	// Stepping does not make a folder's file a loaded one.
+	CHECK(feathers::library::saved(feathers::library::Kind::Wavetables).files == std::vector<std::string> { (home / "loose.wav").string() });
+
+	::setenv("FEATHERS_LIBRARY_DIR", before.c_str(), 1);
+	disk::remove_all(home);
 }
 
 TEST_CASE("wavetable card: the picture is a surface of the table: sections back to front, one cycle each, the current one at Position and a bounded count of points") {
@@ -2642,10 +2697,14 @@ TEST_CASE("fm card: the Oscillator's Wavetable kind shows its Table box beside K
 		CAPTURE(fs::kParamDescs[static_cast<size_t>(p)].key);
 		CHECK(shown(p));
 	}
-	// NO CONTROL STANDS OVER ANOTHER: the Table box, Kind and Import share one row without overlapping.
+	// Kind and the Table box share the top row; Import is drawn over the picture's top, inside it.
 	const visage::Bounds kind = card->widgetForTest(fs::Param::Kind)->bounds(), table = card->widgetForTest(fs::Param::Table)->bounds(), imp = card->importChipForTest()->bounds();
 	CHECK(kind.right() <= table.x());
-	CHECK(table.right() <= imp.x());
+	const visage::Bounds picture = card->tablePictureForTest()->bounds();
+	CHECK(imp.x() >= picture.x());
+	CHECK(imp.right() <= picture.right());
+	CHECK(imp.y() >= picture.y());
+	CHECK(imp.bottom() <= picture.bottom());
 	CHECK(table.width() > 20.0f);
 	// A KIND THAT IS NOT A TABLE HIDES THEM ALL, the picture back to the wave.
 	for (const int k : { 1, 2, 3 }) {
@@ -2776,6 +2835,12 @@ TEST_CASE("fm card: in the rack the Oscillator's card holds the unit's 336 at it
 					CHECK(inner.right() <= outer.right() + 0.01f);
 					CHECK(inner.y() >= outer.y() - 0.01f);
 					CHECK(inner.bottom() <= outer.bottom() + 0.01f);
+					continue;
+				}
+				// IMPORT IS DRAWN OVER THE TABLE'S PICTURE, the same way.
+				const visage::Frame* surface = card->tablePictureForTest();
+				const visage::Frame* chip = card->importChipForTest();
+				if ((frames[i] == surface && frames[j] == chip) || (frames[i] == chip && frames[j] == surface)) {
 					continue;
 				}
 				CHECK(apart);

@@ -40,6 +40,9 @@ namespace feathers::fx::conv {
 /// would sort.
 [[nodiscard]] std::string steppedIr(const std::string& path, int step);
 
+/// The browsers' order: by name, case-insensitively, runs of digits compared as numbers.
+[[nodiscard]] bool naturalLess(const std::string& a, const std::string& b);
+
 /// Whether a name is one the loader reads.
 [[nodiscard]] bool isIrFileName(const std::string& name);
 

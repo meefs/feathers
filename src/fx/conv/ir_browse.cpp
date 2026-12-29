@@ -41,6 +41,8 @@ std::string lower(std::string s) {
 	return s;
 }
 
+} // namespace
+
 /// "Hall 2" before "Hall 10": runs of digits compare as numbers, everything else case-insensitively.
 bool naturalLess(const std::string& a, const std::string& b) {
 	size_t i = 0;
@@ -90,8 +92,6 @@ bool naturalLess(const std::string& a, const std::string& b) {
 	}
 	return a < b; // a tie in every other sense: a stable, total order
 }
-
-} // namespace
 
 bool isIrFileName(const std::string& name) {
 	const std::string ext = lower(feathers::utf8Of(feathers::pathFromUtf8(name).extension()));
@@ -277,8 +277,8 @@ std::vector<FolderRow> folderRows(const std::string& folder, const std::string& 
 	rows.push_back({ Kind::Header, shown, {}, false });
 	const size_t count = irFilesIn(folder).size();
 	rows.push_back({ Kind::Use,
-	                 count == 0 ? std::string("Use this folder (no impulses)")
-	                            : "Use this folder (" + std::to_string(count) + (count == 1 ? " impulse)" : " impulses)"),
+	                 count == 0 ? std::string("Add this folder (no impulses)")
+	                            : "Add this folder (" + std::to_string(count) + (count == 1 ? " impulse)" : " impulses)"),
 	                 feathers::utf8Of(here), count > 0 });
 	rows.push_back({ Kind::Break, {}, {}, false });
 	// A trailing separator has an empty filename; the normalised path does not end in one except at the root.

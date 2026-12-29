@@ -97,6 +97,7 @@ public:
 	/// audio file, "Choose folder..." a folder (`ui::FileDialog`, async; the answer arrives on the message thread). Where
 	/// no dialog can be shown (`FileDialog::available`), Load IR... is greyed and Choose folder... falls back to the menu.
 	static constexpr int kLoadIrAction = 1;
+	static constexpr int kRemoveFolderAction = 100; ///< + the folder's place in the saved list
 	void loadIrFromDialog();
 	void chooseFolderFromDialog();
 	[[nodiscard]] FileDialog& fileDialogForTest() { return irDialog_; }
@@ -164,7 +165,6 @@ private:
 	/// carries; so the host is told (`DeviceHost::bodyEdited`, backlog JV). After an edit the device took.
 	void bodyEdited() { ownHost().bodyEdited(deviceId()); }
 	/// What the browser walks now, where it is in it, and a step onto one entry (false if it would not load).
-	[[nodiscard]] std::vector<fx::conv::IrChoice> choices() const;
 	[[nodiscard]] fx::conv::IrChoice currentChoice() const;
 	bool apply(const fx::conv::IrChoice& choice);
 	[[nodiscard]] std::string stripText() const;

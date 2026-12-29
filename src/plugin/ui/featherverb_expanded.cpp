@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "fx/conv/ir_browse.h"
+#include "plugin/file_library.h"
 
 namespace feathers::ui {
 
@@ -188,14 +189,30 @@ class FeatherverbExpanded::IrSource final : public ItemSource {
 public:
 	explicit IrSource(FeatherverbExpanded& panel) : panel_(panel) {}
 	void refresh() {
-		choices_ = panel_.choices();
-		current_ = indexOf(panel_.currentChoice());
+		reread();
 	}
 	[[nodiscard]] size_t itemCount() const override { return choices_.size(); }
 	[[nodiscard]] std::string itemLabel(size_t index) const override {
 		return index < choices_.size() ? labelOf(choices_[index]) : std::string();
 	}
 	[[nodiscard]] int currentItem() const override { return current_; }
+	[[nodiscard]] std::vector<std::vector<std::string>> itemSectionPaths(size_t index) const override {
+		if (index >= sections_.size() || sections_[index].empty()) {
+			return {};
+		}
+		return { sections_[index] };
+	}
+	/// The submenus in the order the library lists them, which is the order the arrows walk.
+	[[nodiscard]] double sectionOrder(const std::vector<std::string>& path) const override {
+		for (size_t i = 0; i < sections_.size(); ++i) {
+			if (sections_[i].size() >= path.size() && std::equal(path.begin(), path.end(), sections_[i].begin())) {
+				return static_cast<double>(i);
+			}
+		}
+		return 0.0;
+	}
+	/// A list about to open is read afresh: another instance may have added to it.
+	void itemsWillList() const override { reread(); }
 	bool selectItem(size_t index) override {
 		if (index >= choices_.size() || !panel_.apply(choices_[index])) {
 			return false;
@@ -204,9 +221,14 @@ public:
 		return true;
 	}
 	[[nodiscard]] bool itemsWrap() const override { return true; }
-	/// THE LIST'S VERBS: a file through the OS's dialog, and the folder it walks (the OS's picker, or the menu).
+	/// THE LIST'S VERBS: a file through the OS's dialog, a folder to add (the OS's picker, or the menu), and each added folder's removal.
 	[[nodiscard]] std::vector<ItemAction> itemActions() const override {
-		return { { kLoadIrAction, "Load IR...", FileDialog::available() }, { kChooseFolderAction, "Choose folder...", true } };
+		std::vector<ItemAction> out { { kLoadIrAction, "Load IR...", FileDialog::available() }, { kChooseFolderAction, "Add folder...", true } };
+		const std::vector<std::string> folders = library::saved(library::Kind::Impulses).folders;
+		for (size_t i = 0; i < folders.size(); ++i) {
+			out.push_back({ kRemoveFolderAction + static_cast<int>(i), feathers::utf8Of(feathers::pathFromUtf8(folders[i]).filename()), true, "Remove folder" });
+		}
+		return out;
 	}
 	void itemAct(int id) override {
 		if (id == kLoadIrAction) {
@@ -214,6 +236,14 @@ public:
 		}
 		else if (id == kChooseFolderAction) {
 			panel_.chooseFolderFromDialog();
+		}
+		else if (id >= kRemoveFolderAction) {
+			const std::vector<std::string> folders = library::saved(library::Kind::Impulses).folders;
+			if (const auto i = static_cast<size_t>(id - kRemoveFolderAction); i < folders.size()) {
+				library::removeFolder(library::Kind::Impulses, folders[i]);
+				refresh();
+				panel_.stepper_->forgetFailures();
+			}
 		}
 	}
 	/// A LOADED IR THE LIST CANNOT SHOW — moved or deleted since it loaded; it still sounds, so it is still named.
@@ -223,35 +253,53 @@ public:
 	}
 
 private:
-	[[nodiscard]] int indexOf(const fx::conv::IrChoice& here) const {
+	void reread() const {
+		choices_.clear();
+		sections_.clear();
+		if (panel_.verb() == nullptr) {
+			current_ = -1;
+			return;
+		}
+		const std::vector<library::Entry> files = library::entries(library::Kind::Impulses, fx::conv::defaultIrFolder(true));
+		const fx::conv::IrChoice here = panel_.currentChoice();
+		const bool listed = here.generated >= 0 || here.path.empty()
+		                    || std::any_of(files.begin(), files.end(), [&](const library::Entry& e) { return e.path == here.path; });
+		// A PATCH'S IMPULSE NOBODY LOADED BY HAND is still in the list while it runs.
+		if (!listed) {
+			choices_.push_back({ -1, here.path });
+			sections_.emplace_back();
+		}
+		// IN THE MENU'S ORDER: the loaded files (top level), Factory, then the folders.
+		size_t next = 0;
+		for (; next < files.size() && files[next].section.empty(); ++next) {
+			choices_.push_back({ -1, files[next].path });
+			sections_.emplace_back();
+		}
+		for (int g = 0; g < fx::conv::kGeneratedRooms; ++g) {
+			choices_.push_back({ g, {} });
+			sections_.push_back({ library::kFactory });
+		}
+		for (; next < files.size(); ++next) {
+			choices_.push_back({ -1, files[next].path });
+			sections_.push_back(files[next].section);
+		}
+		current_ = -1;
 		for (size_t i = 0; i < choices_.size(); ++i) {
-			const fx::conv::IrChoice& c = choices_[i];
-			const bool same = here.generated >= 0 ? c.generated == here.generated
-			                                      : c.generated < 0
-			                                            && feathers::pathFromUtf8(c.path).filename()
-			                                                   == feathers::pathFromUtf8(here.path).filename();
-			if (same) {
-				return static_cast<int>(i);
+			if (choices_[i] == here) {
+				current_ = static_cast<int>(i);
+				break;
 			}
 		}
-		return -1;
 	}
 
 	FeatherverbExpanded& panel_;
-	std::vector<fx::conv::IrChoice> choices_;
-	int current_ = -1;
+	mutable std::vector<fx::conv::IrChoice> choices_;
+	mutable std::vector<std::vector<std::string>> sections_;
+	mutable int current_ = -1;
 };
 
 bool FeatherverbExpanded::canBrowse() const {
 	return verb() != nullptr; // the generated rooms are always there to walk
-}
-
-std::vector<fx::conv::IrChoice> FeatherverbExpanded::choices() const {
-	const fv::Featherverb* v = verb();
-	if (v == nullptr) {
-		return {};
-	}
-	return fx::conv::irChoices(fx::conv::kGeneratedRooms, browseFolder());
 }
 
 std::string FeatherverbExpanded::browseFolder() const {
@@ -264,26 +312,23 @@ std::string FeatherverbExpanded::browseFolder() const {
 }
 
 bool FeatherverbExpanded::useFolder(const std::string& folder) {
-	fv::Featherverb* v = verb();
-	if (v == nullptr) {
+	if (verb() == nullptr) {
 		return false;
 	}
-	// ITS FIRST IMPULSE THAT LOADS, in the order the arrows walk: loading it is what points the browser there.
-	for (const std::string& file : fx::conv::irFilesIn(folder)) {
-		if (v->loadIr(file)) {
-			bodyEdited();
-			lastFolder_ = folder;
-			view_->clearError();
-			source_->refresh();
-			stepper_->forgetFailures();
-			stepper_->redraw();
-			redraw();
-			return true;
-		}
+	// ADDED TO THE LIST, the sound left as it is.
+	if (fx::conv::irFilesIn(folder).empty() && fx::conv::subfoldersIn(folder).empty()) {
+		view_->setError("no impulses in " + feathers::utf8Of(feathers::pathFromUtf8(folder).filename()));
+		redraw();
+		return false;
 	}
-	view_->setError("nothing in " + feathers::utf8Of(feathers::pathFromUtf8(folder).filename()) + " loads");
+	library::addFolder(library::Kind::Impulses, folder);
+	lastFolder_ = folder;
+	view_->clearError();
+	source_->refresh();
+	stepper_->forgetFailures();
+	stepper_->redraw();
 	redraw();
-	return false;
+	return true;
 }
 
 void FeatherverbExpanded::loadIrFromDialog() {
@@ -300,6 +345,7 @@ void FeatherverbExpanded::loadIrFromDialog() {
 		}
 		if (r.chosen()) {
 			if (v->loadIr(feathers::utf8Of(r.path))) {
+				library::addFile(library::Kind::Impulses, feathers::utf8Of(r.path));
 				bodyEdited();
 				view_->clearError();
 				source_->refresh();
@@ -325,7 +371,7 @@ void FeatherverbExpanded::chooseFolderFromDialog() {
 	}
 	FileDialogOptions o;
 	o.mode = FileDialogOptions::Mode::OpenFolder;
-	o.title = "Choose impulse folder";
+	o.title = "Add impulse folder";
 	o.startDir = browseFolder();
 	o.parent = nativeWindowOf(this);
 	(void)irDialog_.open(o, [this](const FileDialogResult& r) {
@@ -394,8 +440,14 @@ bool FeatherverbExpanded::apply(const fx::conv::IrChoice& choice) {
 		v->useGeneratedIr(choice.generated);
 	}
 	else if (!v->loadIr(choice.path)) {
+		// A FILE THAT IS THERE AND WILL NOT READ leaves the list; a missing one (a drive unplugged) stays.
+		std::error_code ec;
+		if (std::filesystem::is_regular_file(feathers::pathFromUtf8(choice.path), ec)) {
+			library::removeFile(library::Kind::Impulses, choice.path);
+		}
 		return false;
 	}
+
 	bodyEdited();
 	view_->clearError();
 	redraw();

@@ -2541,6 +2541,7 @@ function(feathers_every_test_env)
 		set_property(TEST ${_feathers_t} APPEND PROPERTY ENVIRONMENT
 			"FEATHERS_PRESET_ROOT=${CMAKE_BINARY_DIR}/test-preset-root"
 			"FEATHERS_IR_ROOT=${CMAKE_BINARY_DIR}/test-ir-root"
+			"FEATHERS_LIBRARY_DIR=${CMAKE_BINARY_DIR}/test-library"
 			"FEATHERS_EVENT_LOG=off"
 			"FEATHERS_LIKES_LOG_DIR=off")
 		set_property(TEST ${_feathers_t} APPEND PROPERTY FIXTURES_REQUIRED editor-conf-watch)
