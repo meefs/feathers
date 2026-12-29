@@ -223,28 +223,21 @@ TEST_CASE("RESONATE's panel: DRONE FX and WET FX rails over its two lanes, and D
 	(void)drone.setCollapsed(false);
 	CHECK(chip.isVisible());
 }
-TEST_CASE("Featherverb's card draws IN, WET and GR beside Input, at the dB positions its readings name") {
+TEST_CASE("Featherverb's card draws IN, WET and GR beside the cloud, at the dB positions its readings name") {
 	namespace fvc = feathers::fx::featherverb;
 	DynCardFixture<ui::FeatherverbCard> d(fvc::kTraits.tag);
 	ui::FeatherverbCard* card = d.card;
 
-	// INPUT IS ON THE FACE, AND THE METER IS IN ITS ROW, RIGHT OF IT.
-	const auto& params = card->paramIndicesForTest();
-	const auto& rows = card->rowsForTest();
-	visage::Frame* input = nullptr;
-	for (size_t i = 0; i < params.size(); ++i) {
-		if (params[i] == static_cast<size_t>(fvc::Param::InputGain)) {
-			input = rows[i];
-		}
-	}
-	REQUIRE(input != nullptr);
-	REQUIRE(input->isVisible());
+	// THE CLOUD AND THE METER SHARE A ROW, the meter on its right and inside the card.
+	ui::FeatherverbCloud* cloud = card->cloudForTest();
+	REQUIRE(cloud != nullptr);
+	REQUIRE(cloud->isVisible());
 	const visage::Bounds meter = card->meterBoundsForTest();
 	CHECK(meter.width() > 0.0f);
-	CHECK(meter.x() >= input->bounds().right());
+	CHECK(meter.x() >= cloud->bounds().right());
 	CHECK(meter.right() <= static_cast<float>(card->width()));
-	CHECK(meter.y() == doctest::Approx(input->bounds().y()));
-	CHECK(meter.height() == doctest::Approx(input->bounds().height()));
+	CHECK(meter.y() == doctest::Approx(cloud->bounds().y()));
+	CHECK(meter.height() == doctest::Approx(cloud->bounds().height()));
 
 	// NOTHING PUBLISHED IS NOT SILENCE: "no signal", no fractions.
 	CHECK_FALSE(card->meterForTest().has);
@@ -2564,3 +2557,46 @@ TEST_CASE("STEPSEQ card: a drag on the grid draws the lane shown, a lock survive
 	CHECK(grid.pattern().step[2].value == 0.0f);
 }
 
+TEST_CASE("Featherverb's card: every control sits inside it and clear of the others, Sub Thru greys, and Mix's name is Dub") {
+	namespace fvc = feathers::fx::featherverb;
+	DynCardFixture<ui::FeatherverbCard> d(fvc::kTraits.tag);
+	ui::FeatherverbCard* card = d.card;
+	(void)card->updateContent();
+
+	std::vector<visage::Frame*> seated { card->engineForTest(), card->cloudForTest(), card->subThruForTest() };
+	for (const fvc::Param p : { fvc::Param::Size, fvc::Param::Room, fvc::Param::Decay, fvc::Param::Damping, fvc::Param::InputGain,
+	                            fvc::Param::Matrix, fvc::Param::HpWet, fvc::Param::Mix }) {
+		REQUIRE(card->knobForTest(p) != nullptr);
+		seated.push_back(card->knobForTest(p));
+	}
+	for (size_t i = 0; i < seated.size(); ++i) {
+		CAPTURE(i);
+		const visage::Bounds a = seated[i]->bounds();
+		CHECK(seated[i]->isVisible());
+		CHECK(a.x() >= 0.0f);
+		CHECK(a.right() <= static_cast<float>(card->width()));
+		CHECK(a.bottom() <= ui::FeatherverbCard::openHeight());
+		for (size_t j = i + 1; j < seated.size(); ++j) {
+			CAPTURE(j);
+			const visage::Bounds b = seated[j]->bounds();
+			CHECK_FALSE((a.x() < b.right() - 0.01f && b.x() < a.right() - 0.01f && a.y() < b.bottom() - 0.01f && b.y() < a.bottom() - 0.01f));
+		}
+	}
+	// IT FITS ONE CARD, without scrolling.
+	CHECK(ui::FeatherverbCard::openHeight() <= 336.0f);
+	// THE CHIP IS ON THE MIX KNOB'S NAME LINE.
+	CHECK(card->dubForTest()->parent() == card->knobForTest(fvc::Param::Mix));
+
+	// SUB THRU: dead with no filter, live with one, dead again under Dub.
+	CHECK_FALSE(card->subThruForTest()->enabled());
+	d.set(static_cast<size_t>(fvc::Param::HpWet), 8.0f);
+	(void)card->updateContent();
+	CHECK(card->subThruForTest()->enabled());
+	d.set(static_cast<size_t>(fvc::Param::Dub), 1.0f);
+	(void)card->updateContent();
+	CHECK_FALSE(card->subThruForTest()->enabled());
+	CHECK(card->dubForTest()->label() == "Dub");
+	d.set(static_cast<size_t>(fvc::Param::Dub), 0.0f);
+	(void)card->updateContent();
+	CHECK(card->dubForTest()->label() == "Mix");
+}

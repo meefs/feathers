@@ -14,10 +14,14 @@ The impulse list, and the arrows beside it, hold the loaded files, then **Factor
 submenu per folder (the fixed impulse folder and each added one), subfolders nested. The arrows walk it in that order.
 A file loaded by hand stays in the list for every patch until it no longer parses. Adding a folder loads nothing.
 
+## The card
+The usual road on one face: **Engine**, the wet cloud with High pass and Low pass dragged on it and the meter beside it,
+then Size, Room, Decay and Damping, then Input, Matrix, HP Wet (Sub Thru under it) and Mix. Mix's name is the Dub switch.
+
 ## The window
 The **wet cloud** is the hero: what comes back, placed left to right by its balance and width, low to high by
 frequency, brighter when louder. Its brightness follows the sound quickly and its place slowly, so a dense tail does
-not jump from side to side. While nothing plays it shows what one click would give at these settings. High pass
+not jump from side to side. While nothing plays it is blank. High pass
 and Low pass are lines on it.
 
 **Balance** keeps the reverb centred over time without narrowing it: what has leaned to one side is paid back on the

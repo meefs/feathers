@@ -396,7 +396,7 @@ private:
 };
 
 /// **WHAT THE WET SOUNDS LIKE AFTER ONE CLICK AT THESE SETTINGS**, band by band (each band's level, balance and
-/// width over the whole response) — the picture's answer while nothing plays. A private device at 48 kHz, run here: it
+/// width over the whole response) — what the cases hold the picture's measure to. A private device at 48 kHz, run here: it
 /// allocates, so MESSAGE THREAD only. Mix, Dub and Oversample do not change it; a loaded impulse is not read (the
 /// generated room stands in).
 [[nodiscard]] std::array<CloudBand, kCloudBands> clickResponse(Settings settings);

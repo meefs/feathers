@@ -31,7 +31,7 @@
 
 namespace feathers::ui::cards {
 
-// FEATHERVERB — the generic grid, and the meter beside Input (backlog LA, `featherverb_card.h`).
+// FEATHERVERB — the wet cloud and the usual road's controls (`featherverb_card.h`).
 inline constexpr CardReg kFeatherverbCard {
 	fx::featherverb::kTraits.tag,
 	  [](backplane::DeviceHost& h, WidgetRegistry&, DeviceInstanceId s, Notifier* n, ModState*,
