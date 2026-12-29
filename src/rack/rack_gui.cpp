@@ -43,6 +43,7 @@
 #include "plugin/ui/chrome_hue_prefs.h"
 #include "plugin/ui/window_controls_side_prefs.h"
 #include "plugin/ui/emitters_front_prefs.h"
+#include "plugin/ui/wheel_knobs_prefs.h"
 #include "plugin/ui/settings_screen.h"
 
 #include "plugin/ui/os_clipboard.h"
@@ -109,6 +110,10 @@ bool RackGui::create(const char* api, bool isFloating) noexcept {
 		windowControlsSideWatch_ = ui::keepWindowControlsSideIn(prefs_);
 	}
 	// ARPS SENT TO FRONT OF CHAIN, likewise.
+	ui::restoreWheelTurnsKnobs(prefs_);
+	if (wheelKnobsWatch_ == nullptr) {
+		wheelKnobsWatch_ = ui::keepWheelTurnsKnobsIn(prefs_);
+	}
 	ui::restoreEmittersToFront(prefs_);
 	if (emittersFrontWatch_ == nullptr) {
 		emittersFrontWatch_ = ui::keepEmittersToFrontIn(prefs_);

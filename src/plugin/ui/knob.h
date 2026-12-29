@@ -543,6 +543,8 @@ public:
 	/// What the fine modifier multiplies that travel by. Shift is the modifier every DAW's own
 	/// controls use for this, so it is the one a hand already knows.
 	static constexpr float kFineFactor = kFineAdjust;
+	/// The share of the travel one wheel notch turns.
+	static constexpr float kWheelTravel = 0.02f;
 
 	/// The mock's knob face, `canvas width=52 height=52`, and the arc inside it. The Engine rail's are
 	/// smaller — `.insp-krow .knob canvas` is 38px — so the face is a per-knob size with the footer's
@@ -715,6 +717,10 @@ private:
 	/// worse but that `Knob` has no subclasses at all** — measured across `src/`, `tools/` and
 	/// `tests/`, nothing derives from it, so there is nobody the seam could serve.
 	void dragTo(const visage::MouseEvent& e);
+	/// Move `travel` along the face from the anchor. False where the control took it in its own units or curve.
+	bool applyTravel(float travel);
+	/// The wheel over the knob (`wheel_knobs.h`); false when the knob leaves it alone.
+	bool turnByWheel(const visage::MouseEvent& e);
 	/// Where the displacement mark sits — `normalizedModulated`, through the control's own face if it
 	/// has one (`OwnedControl::faceAt`).
 	[[nodiscard]] float modulatedFace() const;
@@ -806,6 +812,7 @@ private:
 	float anchorValue_ = 0.0f;
 	double anchorRaw_ = 0.0; ///< the value at the grab, for a `dragSpan` control
 	bool anchorFine_ = false;
+	float wheelSteps_ = 0.0f; ///< a stepped knob's part of a wheel notch
 	bool dragging_ = false;
 
 	/// Whether a gesture has been opened for the drag in progress. It opens on the first value that

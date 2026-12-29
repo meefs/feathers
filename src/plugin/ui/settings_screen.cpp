@@ -35,6 +35,7 @@
 #include "plugin/ui/tooltip.h"
 #include "plugin/ui/window_controls_side.h"
 #include "plugin/ui/window_kind.h"
+#include "plugin/ui/wheel_knobs.h"
 #include "plugin/update_check.h"
 
 #include <feathers/credits.h>
@@ -65,6 +66,7 @@ constexpr float kRowGap = 14.0f;
 constexpr const char* kPlugText = "soundcloud.com/greatowlmusic";
 constexpr float kStripHeight = 18.0f;
 constexpr const char* kCopyText = "Copy GPU info";
+constexpr float kWheelKnobsOffset = 180.0f; ///< from the column's left edge
 constexpr float kSettingsShare = 0.58f; ///< the settings column's share of the panel's width
 constexpr float kTooltipSegmentWidth = 64.0f;
 constexpr float kNewWindowsOffset = 288.0f; ///< the plugin page's second switch, right of the first
@@ -103,7 +105,7 @@ SettingsScreen::SettingsScreen() {
 size_t SettingsScreen::prefWatchCount() {
 	return chromeHueWatchCount() + accentHueWatchCount() + tooltipDetailWatchCount()
 	       + window_controls_detail::watches().size() + emitters_front_detail::watches().size()
-	       + full_redraw_detail::watches().size();
+	       + full_redraw_detail::watches().size() + wheel_knobs_detail::watches().size();
 }
 
 std::string SettingsScreen::sessionLine() {
@@ -198,6 +200,12 @@ visage::Bounds SettingsScreen::tooltipSegmentBounds(int index) const {
 	const visage::Bounds column = settingsColumn();
 	const float top = column.y() + 2.0f * (kCaptionHeight) + kRowHeight + kRowGap;
 	return { column.x() + kTooltipSegmentWidth * static_cast<float>(index), top, kTooltipSegmentWidth, kRowHeight };
+}
+
+visage::Bounds SettingsScreen::wheelKnobsSegmentBounds(int index) const {
+	// Beside the tooltip row, in the right part of the column.
+	visage::Bounds row = tooltipSegmentBounds(index);
+	return { row.x() + kWheelKnobsOffset, row.y(), row.width(), row.height() };
 }
 
 visage::Bounds SettingsScreen::windowSideSegmentBounds(int index) const {
@@ -446,6 +454,13 @@ void SettingsScreen::mouseDown(const visage::MouseEvent& e) {
 		}
 	}
 	for (int i = 0; i < 2; ++i) {
+		if (wheelKnobsSegmentBounds(i).contains(p)) {
+			setWheelTurnsKnobs(i == 0);
+			redraw();
+			return;
+		}
+	}
+	for (int i = 0; i < 2; ++i) {
 		if (windowSideSegmentBounds(i).contains(p)) {
 			(void)setWindowControlsSide(i == 0 ? WindowControlsSide::Left : WindowControlsSide::Right);
 			redraw();
@@ -573,6 +588,14 @@ void SettingsScreen::drawSettings(visage::Canvas& canvas, visage::Bounds column)
 	const std::array<std::string, 2> details { "BRIEF", "FULL" };
 	drawSegments(canvas, details, tooltipDetail() == TooltipDetail::Brief ? 0 : 1,
 	             [this](size_t i) { return tooltipSegmentBounds(static_cast<int>(i)); });
+
+	// WHEEL TURNS KNOBS — On | Off.
+	const visage::Bounds wheelOn = wheelKnobsSegmentBounds(0);
+	canvas.setColor(kMuted);
+	drawTracked(canvas, "WHEEL TURNS KNOBS", font(kBylineSize), kBylineTracking, wheelOn.x(), wheelOn.y() - kCaptionHeight, kCaptionHeight);
+	const std::array<std::string, 2> wheel { "ON", "OFF" };
+	drawSegments(canvas, wheel, wheelTurnsKnobs() ? 0 : 1,
+	             [this](size_t i) { return wheelKnobsSegmentBounds(static_cast<int>(i)); });
 
 	// WINDOW CONTROLS — Left | Right: which end of a window's header holds the close, fold and enable.
 	const visage::Bounds leftSide = windowSideSegmentBounds(0);

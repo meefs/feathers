@@ -26,6 +26,7 @@
 #include "plugin/ui/edit_history.h"
 #include "plugin/ui/drum_device_expanded.h"
 #include "plugin/ui/emitters_front.h"
+#include "plugin/ui/wheel_knobs.h"
 #include "plugin/ui/full_redraw.h"
 #include "plugin/ui/libra_door.h"
 #include "plugin/ui/escape_grab.h"
@@ -260,6 +261,7 @@ private:
 	std::unique_ptr<ui::AccentHueWatch> accentHueWatch_;
 	/// Keeps the window-controls side in `prefs_` (`window_controls_side_prefs.h`, backlog OD).
 	std::unique_ptr<ui::WindowControlsSideWatch> windowControlsSideWatch_;
+	std::unique_ptr<ui::WheelKnobsWatch> wheelKnobsWatch_;     ///< the wheel turns knobs
 	std::unique_ptr<ui::EmittersFrontWatch> emittersFrontWatch_; ///< arps sent to front of chain
 	std::unique_ptr<ui::FullRedrawWatch> fullRedrawWatch_; ///< repaint partial or every frame (`full_redraw.h`)
 	/// THE SETTINGS SCREEN, built with the editor and hidden until the door opens it. Hidden rather than

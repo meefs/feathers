@@ -28,6 +28,7 @@
 #include "plugin/ui/mod_route_menu.h"
 
 #include "plugin/ui/value_box.h"
+#include "plugin/ui/wheel_knobs.h"
 
 #include "plugin/ui/theme.h"
 
@@ -202,6 +203,7 @@ void Knob::buildMouse() {
 			gestureOpen_ = false;
 		}
 	};
+	onMouseWheel() = [this](const visage::MouseEvent& e) { return turnByWheel(e); };
 	// LAST, after every `=` above — see `installTooltipHover`.
 	installTooltipHover(*this, *this);
 }
@@ -305,28 +307,68 @@ void Knob::dragTo(const visage::MouseEvent& e) {
 
 	const float scale = anchorFine_ ? kFineFactor : 1.0f;
 	const float travel = (anchorY_ - e.position.y) / kDragRange * scale;
-	if (owned_ != nullptr) {
-		// A CURVED FACE IS DRAGGED ALONG THE FACE — see `OwnedControl::valueAtFace`.
-		if (const std::optional<double> curved =
-		        owned_->valueAtFace(std::clamp(anchorValue_ + travel, 0.0f, 1.0f))) {
-			commit(*curved);
-			return;
-		}
-		if (const std::optional<double> span = owned_->dragSpan()) {
-			// GEARED IN THE VALUE'S OWN UNITS AND NOT CLAMPED HERE — the control knows what is really
-			// a limit. Absolute from the grab, like the ordinary road, so no rounding compounds.
-			commit(anchorRaw_ + static_cast<double>(travel) * *span);
-			return;
-		}
+	if (!applyTravel(travel)) {
+		return;
 	}
-	const float t = std::clamp(anchorValue_ + travel, 0.0f, 1.0f);
-	const device::ParamDesc& desc = control_->desc();
-	commit(desc.min + static_cast<double>(t) * (desc.max - desc.min));
 	// **A RECORDED TURN THAT HIT THE END OF THE RANGE PINS THE DRAG THERE** (scenes): the base is clamped and the selected sound sits at its limit, so the hand is
 	// re-anchored at the limit under the pointer. Reversing then moves the value at once, instead of first undoing the overshoot.
 	if (const auto* device = dynamic_cast<const DeviceControl*>(control_); device != nullptr && device->pinnedLimit().has_value()) {
 		anchor(e);
 	}
+}
+
+bool Knob::turnByWheel(const visage::MouseEvent& e) {
+	// False leaves the wheel to whatever is under the knob, which scrolls.
+	if (!wheelTurnsKnobs() || control_ == nullptr || !usable() || dragging_ || routeDragging_ || mappable(e.isAltDown())) {
+		return false;
+	}
+	const float notches = e.precise_wheel_delta_y != 0.0f ? e.precise_wheel_delta_y : e.wheel_delta_y;
+	if (notches == 0.0f) {
+		return false;
+	}
+	(void)typeIn_.closeIfOpen();
+	const device::ParamDesc& desc = control_->desc();
+	if (desc.stepped) {
+		// A choice moves one step a notch; a touchpad's fractions add up to one.
+		wheelSteps_ += notches;
+		const float whole = std::trunc(wheelSteps_);
+		wheelSteps_ -= whole;
+		if (whole != 0.0f) {
+			commit(std::clamp(control_->value() + static_cast<double>(whole), desc.min, desc.max));
+		}
+	}
+	else {
+		anchorValue_ = normalized();
+		anchorRaw_ = control_->value();
+		(void)applyTravel(notches * kWheelTravel * (e.isShiftDown() ? kFineFactor : 1.0f));
+	}
+	// Each turn is a gesture of its own: there is no release to end it on.
+	if (gestureOpen_) {
+		control_->endGesture();
+		gestureOpen_ = false;
+	}
+	return true;
+}
+
+bool Knob::applyTravel(float travel) {
+	if (owned_ != nullptr) {
+		// A CURVED FACE IS DRAGGED ALONG THE FACE — see `OwnedControl::valueAtFace`.
+		if (const std::optional<double> curved =
+		        owned_->valueAtFace(std::clamp(anchorValue_ + travel, 0.0f, 1.0f))) {
+			commit(*curved);
+			return false;
+		}
+		if (const std::optional<double> span = owned_->dragSpan()) {
+			// GEARED IN THE VALUE'S OWN UNITS AND NOT CLAMPED HERE — the control knows what is really
+			// a limit. Absolute from the grab, like the ordinary road, so no rounding compounds.
+			commit(anchorRaw_ + static_cast<double>(travel) * *span);
+			return false;
+		}
+	}
+	const float t = std::clamp(anchorValue_ + travel, 0.0f, 1.0f);
+	const device::ParamDesc& desc = control_->desc();
+	commit(desc.min + static_cast<double>(t) * (desc.max - desc.min));
+	return true;
 }
 
 void Knob::resetToDefault() {

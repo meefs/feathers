@@ -184,6 +184,8 @@ public:
 	visage::Bounds scaleSegmentBounds(size_t rung) const;
 	/// Brief (0) and Full (1).
 	visage::Bounds tooltipSegmentBounds(int index) const;
+	/// On (0) and Off (1): the mouse wheel turns knobs (`wheel_knobs.h`).
+	visage::Bounds wheelKnobsSegmentBounds(int index) const;
 	/// Left (0) and Right (1): which end of a window's header holds its controls (backlog OD).
 	visage::Bounds windowSideSegmentBounds(int index) const;
 	/// On (0) and Off (1): arps sent to front of chain (`emitters_front.h`).
