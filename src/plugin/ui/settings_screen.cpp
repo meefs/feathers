@@ -38,6 +38,8 @@
 #include "plugin/update_check.h"
 
 #include <feathers/credits.h>
+#include <visage_graphics/renderer.h>
+#include <visage_windowing/windowing.h>
 
 #include <algorithm>
 #include <array>
@@ -62,6 +64,7 @@ constexpr float kRowHeight = 22.0f;
 constexpr float kRowGap = 14.0f;
 constexpr const char* kPlugText = "soundcloud.com/greatowlmusic";
 constexpr float kStripHeight = 18.0f;
+constexpr const char* kCopyText = "Copy GPU info";
 constexpr float kSettingsShare = 0.58f; ///< the settings column's share of the panel's width
 constexpr float kTooltipSegmentWidth = 64.0f;
 constexpr float kNewWindowsOffset = 288.0f; ///< the plugin page's second switch, right of the first
@@ -229,6 +232,21 @@ visage::Bounds SettingsScreen::pluginLocationsButtonBounds() const {
 	return { column.x(), column.y() + kCaptionHeight + 2.0f + 4.0f * 15.0f + 16.0f, std::min(column.width(), 170.0f), kRowHeight };
 }
 
+std::string SettingsScreen::defaultGraphicsReport() {
+	const visage::Renderer& renderer = visage::Renderer::instance();
+	if (renderer.deviceReport().empty()) {
+		return {};
+	}
+	return versionLine() + "\n" + buildLine() + "\n" + renderer.deviceReport();
+}
+
+visage::Bounds SettingsScreen::graphicsCopyBounds() const {
+	// At the right end of the "Owlet Records" line, the third of the About part's lines (see drawAbout).
+	const visage::Bounds column = aboutColumn();
+	const float width = std::min(column.width() * 0.5f, trackedWidth(font(kReadoutSize), kCopyText, 0.0f) + 2.0f);
+	return { column.right() - width, column.y() + kCaptionHeight + 2.0f + 30.0f, width, 15.0f };
+}
+
 float SettingsScreen::debugOptionsTop() const {
 	// Under the About part's four lines (version, build, label, the plug link: 15 px each, after a caption) and a gap:
 	// see drawAbout.
@@ -319,6 +337,7 @@ void SettingsScreen::mouseDown(const visage::MouseEvent& e) {
 	const visage::Point p = e.position;
 	if (closeBounds().contains(p) || !panelBounds().contains(p)) {
 		page_ = Page::Main; // it opens on the main page next time
+		graphicsCopied_ = false;
 		if (onClose) {
 			onClose();
 		}
@@ -389,6 +408,19 @@ void SettingsScreen::mouseDown(const visage::MouseEvent& e) {
 	if (pluginLocationsButtonBounds().contains(p)) {
 		showLocations(true);
 		return;
+	}
+	if (graphicsCopyBounds().contains(p)) {
+		if (const std::string report = graphicsReport(); !report.empty()) {
+			if (onCopyText) {
+				onCopyText(report);
+			}
+			else {
+				visage::setClipboardText(report);
+			}
+			graphicsCopied_ = true;
+			redraw();
+			return;
+		}
 	}
 	if (plugLinkBounds().contains(p)) {
 		if (onOpenLink) {
@@ -652,6 +684,12 @@ void SettingsScreen::drawAbout(visage::Canvas& canvas, visage::Bounds column) {
 	canvas.text(buildLine(), body, visage::Font::kLeft, column.x(), y, column.width(), 15.0f);
 	y += 15.0f;
 	canvas.text("Owlet Records", body, visage::Font::kLeft, column.x(), y, column.width(), 15.0f);
+	if (!graphicsReport().empty()) {
+		const visage::Bounds copy = graphicsCopyBounds();
+		canvas.setColor(kAccent);
+		canvas.text(graphicsCopied_ ? "Copied" : kCopyText, body, visage::Font::kRight, copy.x(), copy.y(), copy.width(), copy.height());
+		canvas.setColor(kMuted);
+	}
 	y += 15.0f;
 	// THE PLUG: accent, underlined and lit on hover; a click opens the one fixed URL (mouseDown).
 	const visage::Bounds link = plugLinkBounds();

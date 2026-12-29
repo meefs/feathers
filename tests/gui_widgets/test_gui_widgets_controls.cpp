@@ -10741,3 +10741,29 @@ TEST_CASE("fm: the Engine rail does not draw Phase, Phase Width or Osc Mode ther
 		CHECK(EngineRail::engineDisplayName(static_cast<int>(engine)) == (fm ? "FM" : "PhiForge"));
 	}
 }
+
+TEST_CASE("settings: Copy GPU info hands the clipboard the graphics report, and takes no click when there is none") {
+	ui::SettingsScreen screen;
+	screen.setBounds(0.0f, 0.0f, 900.0f, 600.0f);
+	std::vector<std::string> copied;
+	screen.onCopyText = [&copied](const std::string& text) { copied.push_back(text); };
+	std::string report;
+	screen.graphicsReport = [&report] { return report; };
+	const auto click = [&screen](visage::Point at) {
+		visage::MouseEvent e;
+		e.position = at;
+		screen.mouseDown(e);
+	};
+	const visage::Bounds button = screen.graphicsCopyBounds();
+	const visage::Point middle { button.x() + button.width() * 0.5f, button.y() + button.height() * 0.5f };
+	REQUIRE(button.width() > 0.0f);
+	CHECK(screen.panelBounds().contains(middle));
+	CHECK_FALSE(screen.plugLinkBounds().contains(middle));
+	CHECK_FALSE(screen.pluginLocationsButtonBounds().contains(middle));
+	click(middle);
+	CHECK(copied.empty());
+	report = "GPU 0: a test card\nUsing GPU 0\n";
+	click(middle);
+	REQUIRE(copied.size() == 1);
+	CHECK(copied.front() == report);
+}
