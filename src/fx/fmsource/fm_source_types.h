@@ -121,11 +121,12 @@ enum class Param : int {
 enum class Kind : int { Basic, Noise, Sub, Wavetable, Sample, kCount };
 inline constexpr const char* kKindNames[] = { "Basic Shapes", "Noise", "Sub", "Wavetable", "Sample" };
 static_assert(std::size(kKindNames) == static_cast<size_t>(Kind::kCount));
-/// THE TABLE CHOICE: the sixteen built-ins, then the table the user imported (stored by label, so the built-ins keep their places and a patch names its table).
+/// THE TABLE CHOICE: the built-ins, then the table the user imported (stored by label, so the built-ins keep their places and a patch names its table).
 inline constexpr int kImportedTable = ::feathers::wavetable::kBuiltinCount;
 inline constexpr const char* kTableNames[kImportedTable + 1] = {
 	"Shapes", "Harmonic Build-up", "Spectral Tilt", "Odd-Even", "Pulse Width", "Sync Sweep", "FM Index", "FM Ratio",
-	"Formant Sweep", "Vowels", "Comb", "Fold", "Clip", "Partial Pairs", "Random Spectra", "Sub to Air", "Imported",
+	"Formant Sweep", "Vowels", "Comb", "Fold", "Clip", "Partial Pairs", "Random Spectra", "Sub to Air",
+	"Drawbars", "Resonant Sweep", "Phase Distortion", "Bell", "Bit Steps", "Ring", "Wrap", "Octave Stack", "Imported",
 };
 inline constexpr const char* kOctaveNames[] = { "Unison", "-1 oct", "-2 oct" };
 inline constexpr const char* kOffOnNames[] = { "Off", "On" };
@@ -345,7 +346,7 @@ inline constexpr device::ParamDesc kParamDescs[] = {
      .tooltip = "How wide the stacked copies are spread across the stereo field."},
     {.key = "fmsrc_table", .name = "Oscillator Table", .min = 0.0, .max = kImportedTable, .def = 0.0, .stepped = true,
      .unit = device::Unit::Choice, .names = kTableNames,
-     .tooltip = "Which table the wavetable reads: sixteen built in, each of 64 frames, or the table imported from a WAV file (silent until one is imported). Changing it under a held note jumps to the new table.",
+     .tooltip = "Which table the wavetable reads: twenty-four built in, each of 64 frames, or the table imported from a WAV file (silent until one is imported). Changing it under a held note jumps to the new table.",
      .gateControl = kKindControl, .gateMask = kWavetableOnly},
     {.key = "fmsrc_position", .name = "Oscillator Position", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false,
      .unit = device::Unit::Percent, .names = {}, .modulatable = true,

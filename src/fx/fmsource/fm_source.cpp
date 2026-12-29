@@ -324,7 +324,7 @@ const device::AudioOps kAudioOps {
 	        OpsFmSource& ops = asOps(storage);
 	        warmShapeTables(); // built once here on the message thread, never lazily on the audio thread
 	        sampler::warmSincBank(); // the sample read's kernels, likewise
-	        ::feathers::wavetable::ensureBuiltins(); // the sixteen built-in tables: once per process, here, so the Wavetable kind finds them built
+	        ::feathers::wavetable::ensureBuiltins(); // the built-in tables: once per process, here, so the Wavetable kind finds them built
 	        ops.sampleRate = std::max(sampleRate, 1.0);
 	        ops.startPending = true;
         },

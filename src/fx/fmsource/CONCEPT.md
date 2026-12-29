@@ -33,7 +33,7 @@ something that bends its neighbours.
 
 ## The table list
 
-The Table box's list, and the arrows beside it, hold the loaded files, then **Factory** (the built-in tables), then one
+The Table box's list, and the arrows beside it, hold the loaded files, then **Factory** (the twenty-four built-in tables), then one
 submenu per added folder, its subfolders nested. The arrows walk it in that order, into and out of submenus. A file
 loaded by hand stays in the list for every patch until it no longer parses; stepping through a folder adds nothing.
 

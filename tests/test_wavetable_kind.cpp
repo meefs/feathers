@@ -70,7 +70,7 @@ constexpr double kRate = 48000.0;
 /// ONE CONFIGURATION, in the Wavetable device's own terms; the Oscillator's row is made from the same values.
 struct Cfg {
 	std::string name;
-	int table = 0; // an index into the sixteen, or fs::kImportedTable
+	int table = 0; // an index into the built-ins, or fs::kImportedTable
 	float position = 0.3f;
 	bool ramp = false; // Position moves from 0.1 to 0.9 over the render, a step at every block
 	bool removeFund = false;
@@ -436,7 +436,7 @@ TEST_CASE("wavetable kind: the Oscillator's new keys are appended after the stac
 	CHECK(std::string(fs::kTableNames[0]) == "Shapes");
 	CHECK(std::string(fs::kTableNames[15]) == "Sub to Air");
 	CHECK(std::string(fs::kTableNames[fs::kImportedTable]) == "Imported");
-	CHECK(fs::kImportedTable == 16);
+	CHECK(fs::kImportedTable == 24);
 	for (const fs::Param p : { fs::Param::Table, fs::Param::Position, fs::Param::RemoveFund, fs::Param::FrameNorm }) {
 		CHECK(std::string(fs::kParamDescs[static_cast<size_t>(p)].tooltip).size() > 40);
 	}

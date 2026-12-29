@@ -188,7 +188,7 @@ void operator delete(void* p, std::size_t, std::align_val_t) noexcept { released
 void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { released(p); }
 #include "nothrow_new_forwarding.h"
 
-TEST_CASE("wavetable threads: (1) the sixteen tables are built by the message thread when the lanes' Oscillators are prepared, before any block; a Wavetable added to a lane while blocks run builds nothing, and the audio road builds nothing") {
+TEST_CASE("wavetable threads: (1) the built-in tables are built by the message thread when the lanes' Oscillators are prepared, before any block; a Wavetable added to a lane while blocks run builds nothing, and the audio road builds nothing") {
 	const bool fresh = wavetable::builtinSet(0) == nullptr; // the tables are built once per process: the case that sees the build needs them unbuilt
 	wavetable::setBuildObserverForTest(&observe);
 	reset();
@@ -309,7 +309,7 @@ TEST_CASE("wavetable threads: (5) an imported table posted while blocks run is a
 	wavetable::setBuildObserverForTest(nullptr);
 }
 
-TEST_CASE("wavetable threads: THE INSTRUMENT sees a build on the audio road: calling ensureBuiltins inside it is counted, as 16 tables of about 51 MB") {
+TEST_CASE("wavetable threads: THE INSTRUMENT sees a build on the audio road: calling ensureBuiltins inside it is counted, as 24 tables of about 76 MB") {
 	if (wavetable::builtinSet(0) != nullptr) {
 		MESSAGE("the tables were built earlier in this process (a whole-binary run): the control needs a process of its own (run-cases.sh --each)");
 		return;
@@ -325,12 +325,12 @@ TEST_CASE("wavetable threads: THE INSTRUMENT sees a build on the audio road: cal
 	CHECK(wavetable::builtinSet(0) != nullptr);
 }
 
-TEST_CASE("wavetable threads: THE STANDING COST: the sixteen built-in tables hold the heap their layout says, build once, and the build's own scratch is gone after it") {
+TEST_CASE("wavetable threads: THE STANDING COST: the built-in tables hold the heap their layout says, build once, and the build's own scratch is gone after it") {
 	if (wavetable::builtinSet(0) != nullptr) {
 		MESSAGE("the tables were built earlier in this process (a whole-binary run): the figure needs a process of its own (run-cases.sh --each)");
 		return;
 	}
-	// WHAT THE LAYOUT SAYS: 16 tables x 64 frames x kFrameStride floats, one contiguous allocation each (a vector of exactly that size).
+	// WHAT THE LAYOUT SAYS: 24 tables x 64 frames x kFrameStride floats, one contiguous allocation each (a vector of exactly that size).
 	const long tableBytes = static_cast<long>(TableSet::kFrameStride) * wavetable::kBuiltinFrames * static_cast<long>(sizeof(float));
 	const long layout = tableBytes * wavetable::kBuiltinCount;
 	gAskedTotal = 0;
@@ -347,7 +347,7 @@ TEST_CASE("wavetable threads: THE STANDING COST: the sixteen built-in tables hol
 	// THE BUILD'S SCRATCH (source frames, spectra, transform buffers) is allocated and freed along the way: bounded, so a growth in the build is seen. The bound is the measured figure with room.
 	// MEASURED: peak 51.97 MB (about 1 MB above what is held: the scratch of one table at a time), and 67.72 MB asked for in all, so 16.8 MB (about 1.05 MB a table) is allocated and freed on the way.
 	CHECK(peak <= layout + 2L * 1024 * 1024);
-	CHECK(total <= layout + 18L * 1024 * 1024);
+	CHECK(total <= layout + 27L * 1024 * 1024);
 }
 
 TEST_CASE("wavetable threads: (6) an Oscillator of kind Wavetable: the tables are built when the Oscillator is prepared on the message thread, and switching the kind, the table and an import under held notes allocates and builds nothing on the audio road") {
