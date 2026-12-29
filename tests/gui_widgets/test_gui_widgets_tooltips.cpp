@@ -4360,7 +4360,7 @@ TEST_CASE("a card inside a card: the wheel is taken when the parent card OR the 
 
 // TV audit, Featherverb and Phaser (backlog TV): each per-mode tooltip reads the mode the control stands in, through the
 // hover seam `tooltipOf`, after a tick on the card. The expected strings are restated here, not read from the tables.
-TEST_CASE("TV-C: Featherverb's Character, Predelay, Matrix and Conv Blend say what they do in the size and conv mode they are on") {
+TEST_CASE("TV-C: Featherverb's Matrix says what it does in the size it is on") {
 	namespace fv = feathers::fx::featherverb;
 	ModFixture f;
 	const device::Descriptor& desc = descriptorByTag(fv::kTraits.tag);
@@ -4373,23 +4373,10 @@ TEST_CASE("TV-C: Featherverb's Character, Predelay, Matrix and Conv Blend say wh
 	f.deviceHost.setField(placed.device, static_cast<size_t>(fv::Param::SizeMode), 6.0f); // Aurora
 	(void)card->update();
 	CHECK(tip(fv::Param::Matrix) == "In Aurora, how fast the tail climbs at Character 0; above it, how far the shift wanders either way");
-	CHECK(tip(fv::Param::Predelay) == "Up to 50 ms before the reverb starts");
 
 	f.deviceHost.setField(placed.device, static_cast<size_t>(fv::Param::SizeMode), 8.0f); // Owl
 	(void)card->update();
-	CHECK(tip(fv::Param::Predelay) == "Up to 50 ms before the reverb starts. In Owl it also sets how fast the tail swells");
 	CHECK(tip(fv::Param::Matrix) == declaredMatrix); // not Aurora: the declared text stands
-
-	f.deviceHost.setField(placed.device, static_cast<size_t>(fv::Param::SizeMode), 4.0f); // Feather
-	(void)card->update();
-	CHECK(tip(fv::Param::Character) == "In Feather, its stereo field. It keeps turning, and the mark beside it shows which lap");
-
-	f.deviceHost.setField(placed.device, static_cast<size_t>(fv::Param::ConvMode), 2.0f); // Series
-	(void)card->update();
-	CHECK(tip(fv::Param::ConvBlend) == "How much of the wet is the convolution: the reverb against the convolved reverb");
-	f.deviceHost.setField(placed.device, static_cast<size_t>(fv::Param::ConvMode), 0.0f); // Off: hidden, declared text
-	(void)card->update();
-	CHECK(tip(fv::Param::ConvBlend) == declaredText(fv::kDescriptor.params[static_cast<size_t>(fv::Param::ConvBlend)]));
 }
 
 TEST_CASE("TV-C: Phaser's Center, Delay and Mix say what they do with Key Track and in the mode they are on") {

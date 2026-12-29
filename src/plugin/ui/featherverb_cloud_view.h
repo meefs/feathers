@@ -39,8 +39,8 @@
 // balance, scattered by the measured width). Up: frequency, log, 20 Hz to 20 kHz. Brightness and size: level, and the
 // colour follows the brightness. A point NEVER MOVES: it is born where its band is then, fades in and out where it
 // is over about a second, and a louder band bears more and brighter ones, so a band that shifts is seen to shift by
-// where new points appear. While nothing plays it shows, faintly and still, what one click would give back at the current
-// settings. Under reduced motion there are no births and fades: one still arrangement follows the readings. The HIGH PASS (into the reverb) and LOW PASS (out of it) are lines on it, on the same frequency axis,
+// where new points appear. While nothing plays it is blank. Under reduced motion there are no births and fades: one still
+// arrangement follows the readings. The HIGH PASS (into the reverb) and LOW PASS (out of it) are lines on it, on the same frequency axis,
 // each a `ModHandle`: dragged, armed and right-clicked as a knob is.
 
 namespace feathers::ui {
@@ -49,7 +49,7 @@ class FeatherverbCloud final : public visage::Frame, public TooltipSource {
 public:
 	using Bands = std::array<fx::featherverb::CloudBand, fx::featherverb::kCloudBands>;
 	enum Handle : int { HighPass, LowPass, kHandles };
-	/// A wet band under this is silence to the eye: the cloud turns to the click's answer.
+	/// A wet band under this is silence to the eye: nothing is born of it.
 	static constexpr float kQuiet = 1.0e-3f;
 	/// A band's level in dB at the dark end of the colours, and at the white end: a reverb's wet, split into bands,
 	/// sits well under full scale.
@@ -92,7 +92,7 @@ public:
 
 	//-- what the picture draws: the test seam ----------------------------------------------------------//
 	[[nodiscard]] bool idleForTest() const noexcept { return idle_; }
-	[[nodiscard]] const Bands& shownForTest() const noexcept { return idle_ ? click_ : live_; }
+	[[nodiscard]] const Bands& shownForTest() const noexcept { return live_; }
 	[[nodiscard]] std::vector<DotView> dotsForTest() const;
 	[[nodiscard]] ModHandlePlan modPlanOf(int handle) const { return mods_[static_cast<size_t>(handle)].plan(); }
 
@@ -100,8 +100,6 @@ private:
 	[[nodiscard]] device::Modulatable& controlOf(int which) const { return *controls_[static_cast<size_t>(which)]; }
 	[[nodiscard]] double valueAtY(float y) const;
 	[[nodiscard]] visage::Point handleCentre(int which) const;
-	[[nodiscard]] fx::featherverb::Settings settings() const;
-	bool updateClick();
 
 	backplane::DeviceHost& host_;
 	DeviceInstanceId device_;
@@ -125,11 +123,7 @@ private:
 	uint32_t born_ = 0;
 	bool still_ = false; // reduced motion
 	Bands live_ {};
-	Bands click_ {};
 	bool idle_ = true;
-	fx::featherverb::Settings clickOf_ {};
-	fx::featherverb::Settings pending_ {};
-	bool clicked_ = false;
 	std::array<double, kHandles> shownValues_ {};
 	int dragging_ = -1;
 	bool gestureOpen_ = false;

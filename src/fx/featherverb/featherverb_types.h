@@ -278,7 +278,6 @@ inline constexpr uint8_t kFaceOrder[] = {
 	static_cast<uint8_t>(Param::Decay),    static_cast<uint8_t>(Param::Mix),
 	static_cast<uint8_t>(Param::HpWet),    static_cast<uint8_t>(Param::SubThru),
 	static_cast<uint8_t>(Param::Dub),
-	// INPUT ALONE ON THE LAST ROW, and the meter beside it in the room the row leaves (`ui::FeatherverbCard`).
 	static_cast<uint8_t>(Param::InputGain),
 };
 

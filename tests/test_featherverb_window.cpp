@@ -132,17 +132,11 @@ TEST_CASE("featherverb window: dragging a cloud handle sets the corner its heigh
 	}
 }
 
-TEST_CASE("featherverb window: the cloud shows a click's answer while nothing plays, and the live wet while something does") {
+TEST_CASE("featherverb window: the cloud is blank while nothing plays, and shows the live wet while something does") {
 	Window u;
 	ui::FeatherverbCloud& cloud = u.win->cloudForTest();
 	CHECK(cloud.idleForTest());
-	const fv::CloudBand idleLow = cloud.shownForTest()[2];
-	CHECK(idleLow.level > 0.0f);
-	// A higher high pass, and the click is heard again: the low bands fall.
-	u.set(P::Hpf, std::log2(4000.0));
-	u.frame();
-	CHECK(cloud.shownForTest()[2].level < 0.25f * idleLow.level);
-	u.set(P::Hpf, fv::kHpfDefaultLog2);
+	CHECK(cloud.dotsForTest().empty()); // blank before anything has played
 	u.set(P::Mix, 1.0);
 	for (int block = 0; block < 400; ++block) {
 		for (size_t i = 0; i < u.rig.l.size(); ++i) {
@@ -305,6 +299,25 @@ TEST_CASE("featherverb window: a band's points spread in height as a bell, into 
 	CHECK(below > off.size() / 8);
 	// A BELL, not a flat strip: of those inside two sigma, 72% lie inside one (flat would put half there).
 	CHECK(static_cast<float>(within) / n == doctest::Approx(0.715f).epsilon(0.08));
+}
+
+TEST_CASE("featherverb window: Predelay, Character and Conv Blend say what they do in the size and conv mode they are on") {
+	Window u;
+	const auto tip = [&](P p) {
+		auto* source = dynamic_cast<ui::TooltipSource*>(u.at(p));
+		REQUIRE(source != nullptr);
+		return std::string(source->tooltipAt({ 2.0f, 2.0f }));
+	};
+	u.set(P::SizeMode, 8.0); // Owl
+	u.frame();
+	CHECK(tip(P::Predelay) == "Up to 50 ms before the reverb starts. In Owl it also sets how fast the tail swells");
+	u.set(P::SizeMode, 4.0); // Feather
+	u.frame();
+	CHECK(tip(P::Predelay) == "Up to 50 ms before the reverb starts");
+	CHECK(tip(P::Character) == "In Feather, its stereo field. It keeps turning, and the mark beside it shows which lap");
+	u.set(P::ConvMode, fv::kConvSeries);
+	u.frame();
+	CHECK(tip(P::ConvBlend) == "How much of the wet is the convolution: the reverb against the convolved reverb");
 }
 
 TEST_CASE("featherverb window: under reduced motion the cloud bears no points") {

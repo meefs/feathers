@@ -177,36 +177,6 @@ int FeatherverbCloud::handleAt(visage::Point p) const {
 	return best;
 }
 
-fv::Settings FeatherverbCloud::settings() const {
-	fv::Row row {};
-	for (size_t i = 0; i < row.size(); ++i) {
-		row[i] = host_.fieldAt(device_, i);
-	}
-	fv::Settings s = fv::stateOf(row, row.size()).settings;
-	// What the click does not hear: a change of these must not run it again.
-	s.mix = 1.0f;
-	s.dub = false;
-	s.subThru = false;
-	s.oversample = false;
-	s.enabled = true;
-	s.inputGainDb = 0.0f;
-	return s;
-}
-
-bool FeatherverbCloud::updateClick() {
-	const fv::Settings now = settings();
-	// AFTER THE HAND HAS STOPPED (the same settings two ticks running), since a click is a render.
-	const bool settled = now == pending_;
-	pending_ = now;
-	if (clicked_ && (now == clickOf_ || !settled)) {
-		return false;
-	}
-	click_ = fv::clickResponse(now);
-	clickOf_ = now;
-	clicked_ = true;
-	return true;
-}
-
 float FeatherverbCloud::levelOf(float amplitude) {
 	const float db = 20.0f * std::log10(std::max(amplitude, 1.0e-9f));
 	return std::clamp((db - kFloorDb) / (kFullDb - kFloorDb), 0.0f, 1.0f);
@@ -294,9 +264,6 @@ bool FeatherverbCloud::refresh() {
 	// NOTHING IS BORN OF SILENCE; what is alive lives out its life.
 	moved = tick(idle ? Bands {} : live) || moved || idle != idle_;
 	idle_ = idle;
-	if (idle_) {
-		moved = updateClick() || moved;
-	}
 	for (int h = 0; h < kHandles; ++h) {
 		const double v = controlOf(h).value();
 		moved = moved || v != shownValues_[static_cast<size_t>(h)];
@@ -354,8 +321,10 @@ void FeatherverbCloud::draw(visage::Canvas& canvas) {
 		canvas.text(mark.name, font(kKnobLabelSize), visage::Font::kLeft, 6.0f, y - 13.0f, 60.0f, 12.0f);
 	}
 	canvas.setColor(kInk);
-	canvas.text("L", font(kControlSize), visage::Font::kLeft, 6.0f, 4.0f, 14.0f, 14.0f);
-	canvas.text("R", font(kControlSize), visage::Font::kRight, w - 20.0f, 4.0f, 14.0f, 14.0f);
+	// THE SIDES' LETTERS go to the foot of a cloud so short that at the top they would sit on the top mark's name.
+	const float sides = yOfHz(10000.0) - 13.0f < 18.0f ? h - 17.0f : 4.0f;
+	canvas.text("L", font(kControlSize), visage::Font::kLeft, 6.0f, sides, 14.0f, 14.0f);
+	canvas.text("R", font(kControlSize), visage::Font::kRight, w - 20.0f, sides, 14.0f, 14.0f);
 
 	const auto point = [&](float x, float y, float own, float strength, bool glow) {
 		const float d = 2.5f + 4.5f * own;
@@ -372,21 +341,14 @@ void FeatherverbCloud::draw(visage::Canvas& canvas) {
 			point(v.x, v.y, v.heat, v.alpha, true);
 		}
 	}
-	else if (idle_ || still_) {
-		// THE STILL ARRANGEMENT: the click's answer, or under reduced motion the bands as they read.
-		const Bands& bands = idle_ ? click_ : live_;
-		// The click is heard as a shape, not a level: its loudest band is drawn as a middling one.
-		float top = 0.0f;
-		for (const fv::CloudBand& b : bands) {
-			top = std::max(top, b.level);
-		}
-		const float gain = idle_ && top > 0.0f ? 0.06f / top : 1.0f;
-		const float faint = idle_ ? 0.3f : 1.0f;
+	else if (still_ && !idle_) {
+		// UNDER REDUCED MOTION, ONE STILL ARRANGEMENT of the bands as they read.
+		const Bands& bands = live_;
 		const float spacing = std::fabs(yOfHz(fv::cloudBandHz(1)) - yOfHz(fv::cloudBandHz(0)));
 		const float half = w * 0.5f - 8.0f;
 		for (uint32_t b = 0; b < fv::kCloudBands; ++b) {
 			const fv::CloudBand& band = bands[b];
-			const float level = levelOf(band.level * gain);
+			const float level = levelOf(band.level);
 			if (level <= 0.0f) {
 				continue;
 			}
@@ -399,7 +361,7 @@ void FeatherverbCloud::draw(visage::Canvas& canvas) {
 				const float own = std::clamp(level * (0.75f + 0.25f * jitter(b, i, 4)), 0.0f, 1.0f);
 				const float x = std::clamp(centre + u * (spread + 10.0f), 4.0f, w - 4.0f);
 				const float y = std::clamp(y0 + heightOff(b, i) * spacing, 4.0f, h - 4.0f);
-				point(x, y, own, faint, !idle_);
+				point(x, y, own, 1.0f, true);
 			}
 		}
 	}
@@ -417,7 +379,10 @@ void FeatherverbCloud::draw(visage::Canvas& canvas) {
 		const std::string label = std::string(k == HighPass ? "High pass " : "Low pass ") + controlOf(k).text();
 		canvas.setColor(kInk);
 		const float ty = at.y > 20.0f ? at.y - 15.0f : at.y + 3.0f;
-		canvas.text(label.c_str(), font(kKnobLabelSize), visage::Font::kLeft, at.x + 10.0f, ty, 140.0f, 12.0f);
+		// RIGHT OF ITS HANDLE, or left of it where the right has no room for the words.
+		const float wide = font(kKnobLabelSize).stringWidth(std::u32string(label.begin(), label.end()));
+		const float tx = at.x + 10.0f + wide <= w - 2.0f ? at.x + 10.0f : std::max(2.0f, at.x - 10.0f - wide);
+		canvas.text(label.c_str(), font(kKnobLabelSize), visage::Font::kLeft, tx, ty, wide + 4.0f, 12.0f);
 	}
 }
 
