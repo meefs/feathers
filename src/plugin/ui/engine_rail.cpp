@@ -22,6 +22,11 @@
 #include "plugin/ui/widget_registry.h"
 #include "plugin/ui/param_knob.h"
 #include "plugin/ui/engine_rail.h"
+#include "fx/fmrack/fm_rack_types.h"
+#include "fx/fmsource/fm_source_types.h"
+#include "plugin/ui/device_control.h"
+#include "plugin/ui/menu_anchor.h"
+#include "rack/rack_bridge.h"
 
 #include "plugin/ui/param_edit.h"
 #include "plugin/ui/theme.h"
@@ -111,6 +116,16 @@ EngineRail::EngineRail(ParamBridge& bridge, WidgetRegistry& registry, Notifier* 
 	}
 	engineControl_ = std::make_unique<ParamControl>(bridge, &descOf(ParamId::OscType));
 	engineBox_ = std::make_unique<ValueBox>(*engineControl_, "");
+	// THE BOX'S OWN LIST, with a pick going through `selectEngine` rather than a bare write (the Sampler row is not one).
+	engineBox_->onPicker([this] {
+		visage::PopupMenu menu = engineBox_->choiceMenu();
+		menu.onSelection() = [this](int id) {
+			if (id >= 0) {
+				selectEngine(id);
+			}
+		};
+		showMenuAt(menu, *engineBox_, { 0.0f, 0.0f, engineBox_->width(), engineBox_->height() });
+	});
 	stackIndexWatches_.push_back(registry.watchToken(static_cast<clap_id>(ParamId::OscType), engineBox_.get()));
 	phaseWidthControl_ = std::make_unique<ParamControl>(bridge, &descOf(ParamId::OscPhaseWidth));
 	phaseWidth_ = std::make_unique<ValueBox>(*phaseWidthControl_, "P.Width");
@@ -343,11 +358,80 @@ void EngineRail::selectEngine(int index) {
 		return;
 	}
 	// A pick is a complete edit, bracketed on its own so the host and the editor's history each record one step.
+	sampleWanted_ = false;
+	if (index == static_cast<int>(OscType::Sampler)) {
+		pickSampler();
+		return;
+	}
 	(void)writeParamAsEdit(bridge_, static_cast<clap_id>(ParamId::OscType), static_cast<double>(index), "Engine");
 	if (notifier_ != nullptr) {
 		notifier_->say(std::string("Engine ") + engineDisplayName(index));
 	}
 	redraw();
+}
+
+void EngineRail::pickSampler() {
+	const auto oscType = static_cast<clap_id>(ParamId::OscType);
+	// A patch already on the root Sampler engine keeps it: picking the row it stands on changes nothing.
+	if (oscTypeFromValue(bridge_.value(oscType)) == OscType::Sampler) {
+		return;
+	}
+	const uint64_t before = editHistory_ != nullptr ? editHistory_->lastSerial() : 0;
+	(void)writeParamAsEdit(bridge_, oscType, static_cast<double>(OscType::Fm), "Engine");
+	const uint64_t after = editHistory_ != nullptr ? editHistory_->lastSerial() : 0;
+	sampleStep_ = after != before ? after : 0; // FM already: the oscillator's edit is a step of its own
+	sampleWanted_ = true;
+	(void)bridge_.provisionRootFor(OscType::Fm);
+	seatSample();
+	if (notifier_ != nullptr) {
+		notifier_->say("Engine FM, sample in oscillator A");
+	}
+	redraw();
+}
+
+void EngineRail::seatSample() {
+	if (!sampleWanted_) {
+		return;
+	}
+	if (oscTypeFromValue(bridge_.value(static_cast<clap_id>(ParamId::OscType))) != OscType::Fm) {
+		sampleWanted_ = false; // the engine moved on before the rack was built
+		return;
+	}
+	const DeviceInstanceId head = bridge_.rootDevice();
+	void* surface = head != kNoInstance && device::sameTag(bridge_.chainRecord().rowOf(head).tag.data(), fx::fmrack::kTraits.tag)
+	                    ? bridge_.fxBodies().surfaceOf(head)
+	                    : nullptr;
+	rack::InnerChain* lane = surface != nullptr ? fx::fmrack::laneOf(surface, 0) : nullptr;
+	rack::RackBridge* host = lane != nullptr ? lane->bridge() : nullptr;
+	if (host == nullptr) {
+		return; // not built yet: the next tick asks again
+	}
+	sampleWanted_ = false;
+	for (size_t position = 0; position < host->chainLength(); ++position) {
+		const DeviceInstanceId id = host->deviceAtPosition(position);
+		const device::Descriptor* d = id != kNoInstance ? host->descriptorOf(id) : nullptr;
+		if (d == nullptr || !device::sameTag(d->traits.tag, fx::fmsource::kTraits.tag)) {
+			continue;
+		}
+		EditHistory* into = nullptr;
+		if (editHistory_ != nullptr) {
+			laneHistory_.forwardTo(editHistory_, host->fragmentLife());
+			into = &laneHistory_;
+			into->beginGroup("Engine", sampleStep_);
+		}
+		const auto write = [&](size_t control, double value) {
+			DeviceControl c(*host, id, *d, control, nullptr, into);
+			c.beginGesture();
+			c.setValue(value);
+			c.endGesture();
+		};
+		write(static_cast<size_t>(fx::fmsource::Param::Kind), static_cast<double>(fx::fmsource::Kind::Sample));
+		write(static_cast<size_t>(d->traits.enableControl), 1.0);
+		if (into != nullptr) {
+			into->endGroup();
+		}
+		return;
+	}
 }
 
 void EngineRail::applyEngineVisibility() {
@@ -670,6 +754,7 @@ void EngineRail::resized() {
 }
 
 bool EngineRail::updateLayout() {
+	seatSample(); // the tick's road: a Sampler pick waiting on the rack it asked for
 	// THE HEIGHT IS THE TRIGGER, NOT THE TICK: the editor ticks every frame, and a route whose amount moved has
 	// changed nothing here. Every road that changes the rows — a knob's drag, the ×, undo, a load, an arm — ends
 	// in a different height on the next tick, so none of them has to remember to call this.
@@ -683,6 +768,7 @@ bool EngineRail::updateLayout() {
 }
 
 void EngineRail::setModulation(ModState* state, EditHistory* history) {
+	editHistory_ = history;
 	glide_->setModulation(state, history);
 	coarse_->setModulation(state, history);
 	fine_->setModulation(state, history);

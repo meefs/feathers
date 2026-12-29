@@ -249,6 +249,15 @@ private:
 	/// Phase Width (Q10): it mirrors Phase's MODULATION, so it greys while no route reaches Phase — and on Resonate.
 	std::unique_ptr<ParamControl> engineControl_;
 	std::unique_ptr<ValueBox> engineBox_;
+	/// **"SAMPLER" IN THE ENGINE LIST IS THE FM ENGINE WITH A SAMPLE IN OSCILLATOR A** (`selectEngine`). The root's surface is
+	/// built on a later main-thread visit than the pick, so the oscillator is set from the tick that first finds it.
+	void pickSampler();
+	void seatSample();
+	bool sampleWanted_ = false;
+	uint64_t sampleStep_ = 0; ///< the engine pick's undo step, which the oscillator's edits fold into
+	EditHistory* editHistory_ = nullptr;
+	/// Records over an FM lane's bridge go through here, so they die with the lane (`EditHistory::forwardTo`).
+	EditHistory laneHistory_;
 	std::unique_ptr<ParamControl> phaseWidthControl_;
 	std::unique_ptr<ValueBox> phaseWidth_;
 	bool phaseRouted() const;

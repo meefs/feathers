@@ -251,7 +251,7 @@ Racks nest inside racks and chains to any depth.
 - **Harm** (window): Strips the fundamental with a note-tracking notch and puts a clean sine sub-harmonic back.
 - **Oscillator**: One sound-maker with a kind (Basic Shapes, Noise, Sub, Wavetable or Sample), where the Sample kind is the sampler: drop or load a file, play it Keyed, Fixed or Raw, and set its region and loop with handles on the waveform.
 - **Sampler** (window): The earlier sampler device, one audio file played per voice at the note's pitch; it is no longer offered in the add menus (the Oscillator's Sample kind replaces it) and is kept so that old patches load.
-- **Sampler Engine**: The sampler as a sound source at the root of the synth, where the Engine menu's Sampler seats it.
+- **Sampler Engine**: The earlier sampler as a sound source at the root of the synth, kept so that old patches load. The Engine menu's Sampler now selects FM with the Sample kind in oscillator A.
 
 #### Containers
 

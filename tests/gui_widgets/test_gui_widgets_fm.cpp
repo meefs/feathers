@@ -30,6 +30,7 @@
 #include "plugin/ui/fm_source_card.h"
 #include "plugin/ui/sampler_card.h"
 #include "plugin/ui/fm_stage.h"
+#include "plugin/ui/param_edit.h"
 #include "rack/inner_chain.h"
 #include "rack/rack_bridge.h"
 
@@ -832,6 +833,43 @@ TEST_CASE("fm root: the bridge seats it in the root chain with the default body,
 	CHECK(bridge.provisionRoot(true));
 	CHECK(host.fieldAt(head, enabled) == 1.0f);
 	CHECK(bridge.rootDevice() == head);
+}
+
+TEST_CASE("fm root: Sampler in the engine list is the FM engine with a sample in oscillator A, one undo step, set once the rack is built") {
+	ParamBridge bridge;
+	feathers::ui::WidgetRegistry registry;
+	ModState mod;
+	EditHistory history;
+	bridge.setEditHistory(&history);
+	feathers::ui::EngineRail rail(bridge, registry);
+	rail.setModulation(&mod, &history);
+	rail.setBounds(0.0f, 0.0f, feathers::ui::EngineRail::kWidth, 700.0f);
+	const auto engineId = static_cast<clap_id>(ParamId::OscType);
+	const auto engine = [&] { return feathers::oscTypeFromValue(bridge.value(engineId)); };
+	const feathers::OscType was = engine();
+	const size_t kindControl = static_cast<size_t>(fs::Param::Kind);
+
+	rail.selectEngine(static_cast<int>(feathers::OscType::Sampler));
+	CHECK(engine() == feathers::OscType::Fm);
+	REQUIRE(bridge.rootDevice() != kNoInstance);
+
+	// The rack is built on a later visit than the pick: the next tick sets the oscillator.
+	Head head(bridge, false);
+	(void)rail.updateLayout();
+	head.lane(0)->drain();
+	const auto kind = [&] { return head.lane(0)->fieldAt(head.source(0), kindControl); };
+	CHECK(kind() == static_cast<float>(fs::Kind::Sample));
+	CHECK(history.length() == 1);
+
+	history.undo();
+	head.lane(0)->drain();
+	CHECK(engine() == was);
+	CHECK(kind() != static_cast<float>(fs::Kind::Sample));
+
+	// A patch on the earlier Sampler engine keeps it when its own row is picked.
+	(void)feathers::ui::writeParamAsEdit(bridge, engineId, static_cast<double>(feathers::OscType::Sampler), "Engine");
+	rail.selectEngine(static_cast<int>(feathers::OscType::Sampler));
+	CHECK(engine() == feathers::OscType::Sampler);
 }
 
 TEST_CASE("fm root: it is in the root chain, not the lane: no lane verb reaches it, the lane takes no FM Rack, and the host answers its controls by id") {
