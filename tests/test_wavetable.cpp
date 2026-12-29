@@ -525,7 +525,7 @@ void checkPinned(int table, Spec (*spec)(int), const char* name) {
 
 } // namespace
 
-TEST_CASE("built-in tables: sixteen, 64 frames each, band-limited to 1023 partials, DC-free, the whole table at one peak") {
+TEST_CASE("built-in tables: twenty-four, 64 frames each, band-limited to 1023 partials, DC-free, the whole table at one peak") {
 	const Trig t4096(4096);
 	for (int tb = 0; tb < wt::kBuiltinCount; ++tb) {
 		INFO("table ", tb, " ", wt::kBuiltinNames[tb]);
@@ -575,6 +575,33 @@ TEST_CASE("built-in tables: sixteen, 64 frames each, band-limited to 1023 partia
 	}
 }
 
+TEST_CASE("built-in tables: the organ, bell, octave and step tables hold the partials their names give") {
+	const auto at = [](int table, int frame) {
+		wt::Harmonics h;
+		wt::builtinHarmonics(table, frame, h);
+		return h;
+	};
+	const auto live = [](const wt::Harmonics& h) {
+		std::vector<int> k;
+		for (int i = 1; i <= wt::kBuiltinMaxHarmonic; ++i) {
+			if (std::fabs(h.sine[static_cast<size_t>(i)]) + std::fabs(h.cosine[static_cast<size_t>(i)]) > 1e-4) {
+				k.push_back(i);
+			}
+		}
+		return k;
+	};
+	CHECK(std::string(wt::kBuiltinNames[16]) == "Drawbars");
+	CHECK(live(at(16, 0)) == std::vector<int> { 1, 2 });
+	CHECK(live(at(16, 63)) == std::vector<int> { 1, 8, 12, 16 });
+	CHECK(std::string(wt::kBuiltinNames[19]) == "Bell");
+	CHECK(live(at(19, 63)) == std::vector<int> { 1, 3, 7, 12, 19, 27, 37 });
+	CHECK(std::string(wt::kBuiltinNames[23]) == "Octave Stack");
+	CHECK(at(23, 0).sine[3] == doctest::Approx(2.0 / (3.0 * 3.14159265358979323846))); // a plain saw
+	CHECK(std::string(wt::kBuiltinNames[20]) == "Bit Steps");
+	CHECK(std::string(wt::kBuiltinNames[18]) == "Phase Distortion");
+	CHECK(live(at(18, 0)) == std::vector<int> { 1 }); // unbent, a plain cosine
+}
+
 TEST_CASE("built-in tables: two builds are equal, bit for bit") {
 	for (int tb = 0; tb < wt::kBuiltinCount; ++tb) {
 		const std::vector<float> a = wt::builtinSource(tb), b = wt::builtinSource(tb);
@@ -598,7 +625,7 @@ TEST_CASE("built-in tables: Shapes, Harmonic Build-up, Pulse Width and Odd-Even 
 	checkPinned(3, specOddEven, "Odd-Even");
 }
 
-TEST_CASE("built-in tables: the registry builds the sixteen once and hands out the same immutable sets") {
+TEST_CASE("built-in tables: the registry builds them all once and hands out the same immutable sets") {
 	wt::ensureBuiltins();
 	for (int tb = 0; tb < wt::kBuiltinCount; ++tb) {
 		const feathers::TableSet* a = wt::builtinSet(tb);
@@ -693,13 +720,14 @@ TEST_CASE("built-in tables: Sub to Air crosses from a sub to an air band of part
 }
 
 #if FEATHERS_PINNED_PLATFORM
-TEST_CASE("built-in tables: the sixteen tables' bits are pinned on the platform that pins bits") {
+TEST_CASE("built-in tables: the tables' bits are pinned on the platform that pins bits") {
 	// FNV-1a over the bit patterns of every source frame (the generators' output) and of mips 0 and 5 of every frame (the builder's): a change to either moves it.
 	// ALL SIXTEEN MOVED when the whole-table scale went from 0.9 to full scale (the rows' peak is 1.0, the sources' too). The values beside them (the peak, and the restated rows) are in the cases above.
 	// (Earlier: SIX OF THE SIXTEEN PINS MOVED when the whole-table scale began to use the peak of the rows as played (mip 0) and not the peak of the source frames: the old pins held tables a hair off 0.9 (Sub to Air as much
 	// as 8% over). The ten whose rows already peaked at 0.9 to the bit are unchanged.
-	constexpr uint64_t kPin[16] = { 15745711644866198843ull, 441269585420096985ull, 11848606041666384445ull, 5768945943028323961ull, 7696619752530205242ull, 16747188384430750559ull, 8906936696456121994ull, 13176385799081260973ull,
-	                              15005625555619628726ull, 12098230432783150183ull, 11099093182478995773ull, 283357374191555375ull, 7274913308502039094ull, 3038879168070541876ull, 2937648191917432081ull, 10826605336371279168ull };
+	constexpr uint64_t kPin[24] = { 15745711644866198843ull, 441269585420096985ull, 11848606041666384445ull, 5768945943028323961ull, 7696619752530205242ull, 16747188384430750559ull, 8906936696456121994ull, 13176385799081260973ull,
+	                              15005625555619628726ull, 12098230432783150183ull, 11099093182478995773ull, 283357374191555375ull, 7274913308502039094ull, 3038879168070541876ull, 2937648191917432081ull, 10826605336371279168ull,
+	                              6650443826772908287ull, 12284484093384083512ull, 18279397140585967626ull, 12465629604197554190ull, 14272056692954979611ull, 4552456883627599799ull, 3736171530744123637ull, 7845680640936474345ull };
 	for (int tb = 0; tb < wt::kBuiltinCount; ++tb) {
 		uint64_t h = 1469598103934665603ull;
 		const auto mix = [&h](float v) {

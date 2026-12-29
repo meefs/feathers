@@ -691,7 +691,8 @@ TEST_CASE("Featherverb's drawer browses: the generated rooms, then the folder; s
 	// THE LIST: the rooms, the folder's files, the current one marked, then the verbs and the folder's removal.
 	const std::vector<std::string> rows = rig.panel->irListForTest();
 	CHECK(rows == std::vector<std::string> { "   Generated · Room", "   Generated · Plate", "   Generated · Hall",
-	                                          "   Generated · Ambience", "   A.wav", "   B.wav", "X  C.wav",
+	                                          "   Generated · Ambience", "   Generated · Chamber", "   Generated · Cathedral", "   Generated · Booth",
+	                                          "   Generated · Spring", "   Generated · Gated", "   Generated · Reverse", "   A.wav", "   B.wav", "X  C.wav",
 	                                          "   Load IR...", "   Add folder...", "   irbrowse_drawer" });
 	fs::remove_all(dir);
 	fs::remove_all(home);
@@ -764,7 +765,8 @@ TEST_CASE("Featherverb's browser adds a folder: the list's verb opens a menu tha
 	CHECK(rig.panel->useFolder((base / "Halls 2").string()));
 	CHECK(rig.verb().irPath().empty());
 	CHECK(rig.panel->irListForTest() == std::vector<std::string> { "X  Generated · Room", "   Generated · Plate",
-	                                                                 "   Generated · Hall", "   Generated · Ambience",
+	                                                                 "   Generated · Hall", "   Generated · Ambience", "   Generated · Chamber", "   Generated · Cathedral", "   Generated · Booth",
+	                                          "   Generated · Spring", "   Generated · Gated", "   Generated · Reverse",
 	                                                                 "   A.wav", "   B.wav", "   C.wav",
 	                                                                 "   Load IR...", "   Add folder...", "   Halls 2" });
 	// A FOLDER WITH NOTHING IN IT is not added, and says so.
@@ -804,12 +806,12 @@ TEST_CASE("Featherverb's arrows drill through added folders in menu order, a loa
 		dialogs.answer(*rig.panel, { ui::FileDialogResult::Status::Chosen, loose, {} });
 		REQUIRE(rig.panel->useFolder(tree.string()));
 		std::vector<std::string> walked;
-		for (int i = 0; i < 8; ++i) {
+		for (int i = 0; i < 14; ++i) {
 			stepper.step(1);
 			walked.push_back(rig.verb().irPath().empty() ? "room " + std::to_string(rig.verb().generatedRoom()) : fs::path(rig.verb().irPath()).filename().string());
 		}
-		// From the loaded file at the top: Factory's four rooms, then the folder, down its subfolders.
-		CHECK(walked == std::vector<std::string> { "room 0", "room 1", "room 2", "room 3", "z-top.wav", "y-in-a.wav", "x-in-b.wav", "w-deep.wav" });
+		// From the loaded file at the top: Factory's ten rooms, then the folder, down its subfolders.
+		CHECK(walked == std::vector<std::string> { "room 0", "room 1", "room 2", "room 3", "room 4", "room 5", "room 6", "room 7", "room 8", "room 9", "z-top.wav", "y-in-a.wav", "x-in-b.wav", "w-deep.wav" });
 		stepper.step(-1);
 		CHECK(fs::path(rig.verb().irPath()).filename() == "x-in-b.wav");
 	}

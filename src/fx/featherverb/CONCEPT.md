@@ -10,7 +10,7 @@ second space, a recorded or generated impulse, beside, after or inside the rever
 ## Main usage story
 Pick an engine, set its length, darken or brighten it, set Mix.
 
-The impulse list, and the arrows beside it, hold the loaded files, then **Factory** (the generated rooms), then one
+The impulse list, and the arrows beside it, hold the loaded files, then **Factory** (the ten generated rooms, from a booth to a spring and a reverse swell), then one
 submenu per folder (the fixed impulse folder and each added one), subfolders nested. The arrows walk it in that order.
 A file loaded by hand stays in the list for every patch until it no longer parses. Adding a folder loads nothing.
 

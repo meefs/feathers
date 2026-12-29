@@ -83,14 +83,14 @@ struct IrRef {
 	Kind kind = Kind::Generated;
 	std::string path;
 	IrShape shape;
-	/// Which generated room, for kind 0 (`conv::generateRoom`: 0 Room, 1 Plate, 2 Hall, 3 Ambience); 0 for a file.
+	/// Which generated room, for kind 0 (`conv::generateRoom`: 0 Room, then `conv::generatedRoomName`'s order); 0 for a file.
 	uint8_t generated = 0;
 };
 
 inline constexpr uint8_t kIrRefVersion = 1;
 inline constexpr size_t kIrRefHeaderBytes = 12;
 /// How many generated rooms a body may name (`conv::kGeneratedRooms`, asserted equal where both are seen).
-inline constexpr uint32_t kIrGeneratedRooms = 4;
+inline constexpr uint32_t kIrGeneratedRooms = 10;
 inline constexpr size_t kIrShapeBytes = 5 * 4 + kIrEnvSegments * 3 * 4 + 4;
 /// A path longer than this is not a path: the bound a reader of a file on somebody's disk needs.
 inline constexpr size_t kIrRefMaxPathBytes = 4096;

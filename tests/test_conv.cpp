@@ -171,6 +171,67 @@ TEST_CASE("the generated rooms: Room is the first IR to the bit; Plate, Hall and
 	CHECK(std::string(generatedRoomName(kGeneratedAmbience)) == "Ambience");
 }
 
+TEST_CASE("the later generated rooms: Chamber, Cathedral and Booth decay as described; Gated is cut, Reverse swells, Spring repeats") {
+	const double sr = 48000.0;
+	const char* const names[] = { "Chamber", "Cathedral", "Booth", "Spring", "Gated", "Reverse" };
+	for (int which = kGeneratedChamber; which < kGeneratedRooms; ++which) {
+		const RoomSpec& spec = roomSpec(which);
+		const GeneratedIr ir = generateRoom(which, sr);
+		CAPTURE(generatedRoomName(which));
+		CHECK(std::string(generatedRoomName(which)) == names[which - kGeneratedChamber]);
+		REQUIRE(ir.left.size() == static_cast<size_t>(spec.seconds * sr));
+		CHECK(spec.seconds <= 6.0); // the convolver's capacity: nothing of a room is cut off
+		for (const std::vector<float>* ch : { &ir.left, &ir.right }) {
+			double e = 0.0;
+			for (const float v : *ch) {
+				e += static_cast<double>(v) * v;
+			}
+			CHECK(e == doctest::Approx(1.0).epsilon(1.0e-4));
+		}
+		const auto pre = static_cast<size_t>(spec.predelay * sr);
+		CHECK(std::all_of(ir.left.begin(), ir.left.begin() + static_cast<long>(pre), [](float v) { return v == 0.0f; }));
+		CHECK(ir.left != ir.right);
+		CHECK(ir.left == generateRoom(which, sr).left);
+	}
+	const auto power = [sr](const std::vector<float>& x, double from, double to) {
+		double e = 0.0;
+		const auto a = static_cast<size_t>(from * sr), b = std::min(x.size(), static_cast<size_t>(to * sr));
+		for (size_t i = a; i < b; ++i) {
+			e += static_cast<double>(x[i]) * x[i];
+		}
+		return e / static_cast<double>(b - a);
+	};
+	struct Want {
+		int which;
+		double lowFrom, lowTo, highFrom, highTo;
+	};
+	for (const Want w : { Want { kGeneratedChamber, 0.1, 1.2, 0.1, 0.8 }, Want { kGeneratedCathedral, 0.5, 3.5, 0.4, 1.6 },
+	                      Want { kGeneratedBooth, 0.02, 0.18, 0.02, 0.13 } }) {
+		const RoomSpec& spec = roomSpec(w.which);
+		const GeneratedIr ir = generateRoom(w.which, sr);
+		CAPTURE(generatedRoomName(w.which));
+		const double low = rt60(band(ir.left, sr, 400.0, false), sr, w.lowFrom, w.lowTo);
+		const double high = rt60(band(ir.left, sr, 8000.0, true), sr, w.highFrom, w.highTo);
+		MESSAGE(std::string(generatedRoomName(w.which)) << ": low " << low << " s, high " << high << " s");
+		CHECK(std::fabs(low - spec.rt60Low) < 0.15 * spec.rt60Low);
+		CHECK(std::fabs(high - spec.rt60High) < 0.2 * spec.rt60High);
+	}
+	// GATED holds nearly level, then is exactly silent once the gate has closed.
+	const GeneratedIr gated = generateRoom(kGeneratedGated, sr);
+	CHECK(power(gated.left, 0.2, 0.29) > 0.3 * power(gated.left, 0.02, 0.11));
+	for (size_t i = static_cast<size_t>((kGateHoldSeconds + kGateCloseSeconds) * sr) + 1; i < gated.left.size(); ++i) {
+		REQUIRE(gated.left[i] == 0.0f);
+	}
+	// REVERSE grows: each third is several times the one before.
+	const GeneratedIr reverse = generateRoom(kGeneratedReverse, sr);
+	CHECK(power(reverse.left, 0.4, 0.8) > 4.0 * power(reverse.left, 0.0, 0.4));
+	CHECK(power(reverse.left, 0.8, 1.19) > 4.0 * power(reverse.left, 0.4, 0.8));
+	// SPRING: the first passes of its chirp stand well above the gaps between them, and it dies away.
+	const GeneratedIr spring = generateRoom(kGeneratedSpring, sr);
+	CHECK(power(spring.left, 0.005, 0.015) > 5.0 * power(spring.left, 0.022, 0.034));
+	CHECK(power(spring.left, 0.0, 0.5) > 8.0 * power(spring.left, 1.5, 2.0));
+}
+
 //--------------------------------------------------------------------------------------------------//
 //--------------------------------------------------------------------------------------------------//
 // THE CONVOLVER.                                                                                     //

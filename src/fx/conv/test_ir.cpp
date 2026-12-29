@@ -42,6 +42,63 @@ struct Noise {
 /// -60 dB over `rt60` seconds, as an amplitude at `t` seconds.
 double decay(double t, double rt60) { return std::pow(10.0, -3.0 * t / rt60); }
 
+/// A SPRING: a pulse going back and forth along a coil. Each pass is a chirp falling from 4 kHz to 250 Hz, longer (more smeared) and quieter than the last, with a thin noise under it.
+void spring(std::vector<float>& out, double sr, uint32_t seed, const RoomSpec& spec) {
+	Noise n {seed != 0 ? seed : 1u};
+	const size_t frames = out.size();
+	const double period = 0.037 + 0.002 * (n.next() + 1.0); // each channel its own coil
+	for (int pass = 0;; ++pass) {
+		const double start = spec.predelay + pass * period * (1.0 + 0.01 * n.next());
+		const auto at = static_cast<size_t>(start * sr);
+		if (at >= frames) {
+			break;
+		}
+		const double length = 0.012 * (1.0 + 0.18 * std::min(pass, 20));
+		const auto span = static_cast<size_t>(length * sr);
+		const double gain = decay(start, spec.rt60Low) / std::sqrt(length);
+		double phase = 3.14159265358979323846 * n.next();
+		for (size_t i = 0; i < span && at + i < frames; ++i) {
+			const double u = static_cast<double>(i) / static_cast<double>(span);
+			phase += 2.0 * 3.14159265358979323846 * (4000.0 * std::pow(250.0 / 4000.0, u)) / sr;
+			const double window = std::sin(3.14159265358979323846 * u);
+			out[at + i] += static_cast<float>(gain * window * std::sin(phase));
+		}
+	}
+	const auto from = static_cast<size_t>(spec.tailStart * sr);
+	for (size_t i = from; i < frames; ++i) {
+		out[i] += static_cast<float>(0.4 * n.next() * decay(static_cast<double>(i) / sr, spec.rt60High));
+	}
+}
+
+/// The gate or the swell laid over a decaying room.
+void reshape(std::vector<float>& out, double sr, const RoomSpec& spec) {
+	const double length = static_cast<double>(out.size()) / sr;
+	for (size_t i = 0; i < out.size(); ++i) {
+		const double t = static_cast<double>(i) / sr;
+		double g = 1.0;
+		if (spec.shape == kShapeGated) {
+			g = std::clamp(1.0 - (t - kGateHoldSeconds) / kGateCloseSeconds, 0.0, 1.0);
+		} else if (spec.shape == kShapeReverse) {
+			// The room's own decay is taken back out, and the swell put in: -60 dB `rt60` before the end, per the low band's time.
+			g = decay(length - t, spec.rt60High) / decay(t, spec.rt60Low) * std::min(1.0, (length - t) / 0.005);
+		}
+		out[i] = static_cast<float>(static_cast<double>(out[i]) * g);
+	}
+}
+
+void normalize(std::vector<float>& out) {
+	double energy = 0.0;
+	for (const float v : out) {
+		energy += static_cast<double>(v) * static_cast<double>(v);
+	}
+	if (energy > 0.0) {
+		const double g = 1.0 / std::sqrt(energy);
+		for (float& v : out) {
+			v = static_cast<float>(static_cast<double>(v) * g);
+		}
+	}
+}
+
 void fill(std::vector<float>& out, double sr, uint32_t seed, const RoomSpec& spec) {
 	Noise n {seed != 0 ? seed : 1u};
 	const size_t frames = out.size();
@@ -88,17 +145,10 @@ void fill(std::vector<float>& out, double sr, uint32_t seed, const RoomSpec& spe
 	const auto pre = std::min(frames, static_cast<size_t>(spec.predelay * sr));
 	std::fill(out.begin(), out.begin() + static_cast<long>(pre), 0.0f);
 
-	// UNIT ENERGY.
-	double energy = 0.0;
-	for (const float v : out) {
-		energy += static_cast<double>(v) * static_cast<double>(v);
+	if (spec.shape != kShapeNatural) {
+		reshape(out, sr, spec);
 	}
-	if (energy > 0.0) {
-		const double g = 1.0 / std::sqrt(energy);
-		for (float& v : out) {
-			v = static_cast<float>(static_cast<double>(v) * g);
-		}
-	}
+	normalize(out); // UNIT ENERGY.
 }
 
 
@@ -109,8 +159,16 @@ GeneratedIr generate(double sampleRate, double seconds, uint32_t seed, const Roo
 	ir.left.assign(frames, 0.0f);
 	ir.right.assign(frames, 0.0f);
 	// DECORRELATED: the two channels are two different rooms of the same shape.
-	fill(ir.left, ir.sampleRate, seed, spec);
-	fill(ir.right, ir.sampleRate, seed * 2654435761u + 0x9e3779b9u, spec);
+	const uint32_t other = seed * 2654435761u + 0x9e3779b9u;
+	if (spec.shape == kShapeSpring) {
+		spring(ir.left, ir.sampleRate, seed, spec);
+		spring(ir.right, ir.sampleRate, other, spec);
+		normalize(ir.left);
+		normalize(ir.right);
+	} else {
+		fill(ir.left, ir.sampleRate, seed, spec);
+		fill(ir.right, ir.sampleRate, other, spec);
+	}
 	return ir;
 }
 
@@ -121,6 +179,12 @@ const RoomSpec& roomSpec(int which) noexcept {
 	case kGeneratedPlate: return kPlateSpec;
 	case kGeneratedHall: return kHallSpec;
 	case kGeneratedAmbience: return kAmbienceSpec;
+	case kGeneratedChamber: return kChamberSpec;
+	case kGeneratedCathedral: return kCathedralSpec;
+	case kGeneratedBooth: return kBoothSpec;
+	case kGeneratedSpring: return kSpringSpec;
+	case kGeneratedGated: return kGatedSpec;
+	case kGeneratedReverse: return kReverseSpec;
 	default: return kRoomSpec;
 	}
 }
@@ -130,6 +194,12 @@ const char* generatedRoomName(int which) noexcept {
 	case kGeneratedPlate: return "Plate";
 	case kGeneratedHall: return "Hall";
 	case kGeneratedAmbience: return "Ambience";
+	case kGeneratedChamber: return "Chamber";
+	case kGeneratedCathedral: return "Cathedral";
+	case kGeneratedBooth: return "Booth";
+	case kGeneratedSpring: return "Spring";
+	case kGeneratedGated: return "Gated";
+	case kGeneratedReverse: return "Reverse";
 	default: return "Room";
 	}
 }

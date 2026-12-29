@@ -84,7 +84,7 @@ double fold(double v) {
 }
 
 //--------------------------------------------------------------------------------------------------//
-// THE SIXTEEN. Each writes frame `frame`'s harmonics (the arrays start zero).
+// THE TABLES. Each writes frame `frame`'s harmonics (the arrays start zero).
 
 void shapes(int frame, Harmonics& h) {
 	// sine -> triangle -> saw -> square, a linear morph of the spectra between neighbours.
@@ -269,9 +269,101 @@ void subToAir(int frame, Harmonics& h) {
 	}
 }
 
+void drawbars(int frame, Harmonics& h) {
+	// An organ's drawbars (partials 1, 2, 3, 4, 6, 8, 10, 12, 16) through five registrations, a morph between neighbours: flute, mellow, jazz, full, whistle.
+	static constexpr int kBar[9] = { 1, 2, 3, 4, 6, 8, 10, 12, 16 };
+	static constexpr double kReg[5][9] = {
+		{ 1.0, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 },
+		{ 1.0, 0.8, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 },
+		{ 1.0, 0.9, 1.0, 0.7, 0.0, 0.0, 0.0, 0.0, 0.15 },
+		{ 1.0, 0.9, 0.9, 0.8, 0.7, 0.7, 0.5, 0.5, 0.6 },
+		{ 0.6, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.5, 1.0 },
+	};
+	const double p = along(frame) * 4.0;
+	const int a = std::min(static_cast<int>(p), 3);
+	const double t = p - a;
+	for (int i = 0; i < 9; ++i) {
+		h.sine[static_cast<size_t>(kBar[i])] = mixd(kReg[a][i], kReg[a + 1][i], t);
+	}
+}
+
+void resonantSweep(int frame, Harmonics& h) {
+	// A saw through a resonant two-pole lowpass (Q 6) whose corner climbs from partial 2 to 128, magnitude and phase.
+	constexpr double kQ = 6.0;
+	const double corner = 2.0 * std::pow(64.0, along(frame));
+	for (int k = 1; k <= 512; ++k) {
+		const double r = k / corner;
+		const double re = 1.0 - r * r, im = r / kQ;
+		const double gain = sawAmp(k) / std::sqrt(re * re + im * im);
+		const double phase = -std::atan2(im, re);
+		h.sine[static_cast<size_t>(k)] = gain * std::cos(phase);
+		h.cosine[static_cast<size_t>(k)] = gain * std::sin(phase);
+	}
+}
+
+void phaseDistortion(int frame, Harmonics& h) {
+	// A cosine read with a bent phase: the first half of the cycle is squeezed into a share running from 1/2 (a plain cosine) to 1/50 (close to a saw).
+	const double d = mixd(0.5, 0.02, along(frame));
+	harmonicsOfWave([&](double u) {
+		const double phi = u < d ? 0.5 * u / d : 0.5 + 0.5 * (u - d) / (1.0 - d);
+		return -std::cos(2.0 * kPi * phi);
+	}, h);
+}
+
+void bell(int frame, Harmonics& h) {
+	// Seven widely spaced partials, the upper ones coming up across the table: from a soft chime to a clang.
+	static constexpr int kPartial[7] = { 1, 3, 7, 12, 19, 27, 37 };
+	const double slope = mixd(3.5, 0.2, along(frame));
+	for (int i = 0; i < 7; ++i) {
+		h.sine[static_cast<size_t>(kPartial[i])] = std::pow(i + 1.0, -slope);
+	}
+}
+
+void bitSteps(int frame, Harmonics& h) {
+	// A sine held to fewer and fewer levels: 64 at the start of the table, 2 (a square) at its end.
+	const int half = std::max(1, static_cast<int>(std::lround(32.0 * std::pow(1.0 / 32.0, along(frame)))));
+	harmonicsOfWave([&](double u) {
+		const double step = std::clamp(std::floor(std::sin(2.0 * kPi * u) * half), -static_cast<double>(half), half - 1.0);
+		return (step + 0.5) / half;
+	}, h);
+}
+
+void ringTable(int frame, Harmonics& h) {
+	// A sine ring-modulated by a whole multiple of itself, the multiple climbing from 2 to 9 (neighbours blended), with a little of the plain sine under it.
+	const double r = mixd(2.0, 9.0, along(frame));
+	const int a = static_cast<int>(r);
+	const double t = r - a;
+	harmonicsOfWave([&](double u) {
+		const double x = 2.0 * kPi * u;
+		return std::sin(x) * mixd(std::sin(a * x), std::sin((a + 1) * x), t) + 0.35 * std::sin(x);
+	}, h);
+}
+
+void wrapTable(int frame, Harmonics& h) {
+	// A sine driven past full scale that comes back in at the other wall instead of clipping or folding.
+	const double drive = mixd(1.0, 6.0, along(frame));
+	harmonicsOfWave([&](double u) {
+		const double v = drive * std::sin(2.0 * kPi * u);
+		return v - 2.0 * std::floor(0.5 * (v + 1.0));
+	}, h);
+}
+
+void octaveStack(int frame, Harmonics& h) {
+	// A saw, then saws one, two, three and four octaves up fading in one after another.
+	const double p = along(frame) * 4.0;
+	for (int i = 0; i < 5; ++i) {
+		const double weight = std::clamp(p - i + 1.0, 0.0, 1.0) / (1.0 + 0.3 * i);
+		const int step = 1 << i;
+		for (int m = 1; step * m <= 512; ++m) {
+			h.sine[static_cast<size_t>(step * m)] += weight * sawAmp(m);
+		}
+	}
+}
+
 using Gen = void (*)(int, Harmonics&);
 constexpr Gen kGens[kBuiltinCount] = {
 	shapes, harmonicBuildUp, spectralTilt, oddEven, pulseWidth, syncSweep, fmIndex, fmRatio, formantSweep, vowels, comb, foldTable, clipTable, partialPairs, randomSpectra, subToAir,
+	drawbars, resonantSweep, phaseDistortion, bell, bitSteps, ringTable, wrapTable, octaveStack,
 };
 
 /// One frame's harmonics as 2048 time-domain floats (the inverse transform).
