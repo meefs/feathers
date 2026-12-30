@@ -30,6 +30,15 @@ namespace feathers::update {
 
 /// The fetcher of this platform. It never throws; a failure is {ok=false}.
 Fetcher makeSystemFetcher();
+#if defined(__linux__)
+} // namespace feathers::update
+namespace feathers::hosting {
+struct ProcessResult;
+}
+namespace feathers::update {
+/// How the helper's end reads as a fetch result (Linux): its version line, a plain failure, or "this system has no libcurl" (exit 5). Exposed for the tests.
+FetchResult fetchResultFromRun(const hosting::ProcessResult& run);
+#endif
 /// Whether this build can fetch at all (a Linux build without the embedded helper cannot).
 bool systemFetchAvailable();
 

@@ -22,6 +22,7 @@
 
 #include "plugin/update_fetch.h"
 
+#include "hosting/fetch_child.h"
 #include "hosting/process_run.h"
 #include "hosting/process_scanner.h"
 
@@ -30,6 +31,22 @@ namespace feathers::update {
 bool systemFetchAvailable() {
 	size_t size = 0;
 	return hosting::embeddedScanHelper(&size) != nullptr && size > 0;
+}
+
+FetchResult fetchResultFromRun(const hosting::ProcessResult& run) {
+	if (run.started && !run.cancelled && !run.timedOut && !run.tooMuchOutput && !run.signalled && !run.statusUnknown && run.exitCode == hosting::kFetchNoCurl) {
+		FetchResult none;
+		none.unavailable = true; // the helper found no libcurl: say so, instead of failing without a word
+		return none;
+	}
+	if (!run.started || run.cancelled || run.timedOut || run.tooMuchOutput || run.signalled || (!run.statusUnknown && run.exitCode != 0)) {
+		return {};
+	}
+	std::string line = run.out;
+	while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+		line.pop_back();
+	}
+	return { true, line };
 }
 
 Fetcher makeSystemFetcher() {
@@ -46,15 +63,7 @@ Fetcher makeSystemFetcher() {
 		spec.timeout = std::chrono::milliseconds(8000); // the child ends itself at 5 s; this is the backstop
 		spec.maxOutput = 64;
 		spec.cancel = &cancel.flag();
-		const hosting::ProcessResult run = hosting::runProcess(spec);
-		if (!run.started || run.cancelled || run.timedOut || run.tooMuchOutput || run.signalled || (!run.statusUnknown && run.exitCode != 0)) {
-			return {};
-		}
-		std::string line = run.out;
-		while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
-			line.pop_back();
-		}
-		return { true, line };
+		return fetchResultFromRun(hosting::runProcess(spec));
 	};
 }
 

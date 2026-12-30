@@ -25,7 +25,7 @@
 #import <Foundation/Foundation.h>
 
 // NSURLSession, ephemeral (no cookies, no cache, no credential storage), the system trust store with App Transport Security's defaults (HTTPS, valid certificate),
-// a delegate that follows no redirect and stops a body past update::kMaxBody. A fixed User-Agent. 5 s in all. Cancel cancels the task.
+// a delegate that follows no redirect and stops a body past update::kMaxBody. A fixed User-Agent. 5 s in all. Cancel cancels the task and waits at most one second for the task's own completion callback.
 
 @interface FeathersUpdateDelegate : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic, strong) NSMutableData* body;
@@ -95,6 +95,9 @@ Fetcher makeSystemFetcher() {
 			while (dispatch_semaphore_wait(delegate.done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC)) != 0) {
 				if (cancel.requested()) {
 					[task cancel];
+					// A cancelled task still reports (didCompleteWithError) on the session's queue: wait for it, bounded, so the delegate is quiet before the session is torn down and the
+					// caller (the checker's destructor, which joins this thread) never waits on the network, only on this one second at most.
+					dispatch_semaphore_wait(delegate.done, dispatch_time(DISPATCH_TIME_NOW, 1000 * NSEC_PER_MSEC));
 					break;
 				}
 			}

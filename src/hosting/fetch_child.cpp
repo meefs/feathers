@@ -77,8 +77,14 @@ size_t collect(char* data, size_t size, size_t count, void* user) {
 	return n;
 }
 
+// PLAIN HTTP TO 127.0.0.1 EXISTS ONLY IN THE HELPER THE TESTS BUILD (FEATHERS_FETCH_ALLOW_LOOPBACK, set on that one target): the shipped helper has no http road at all.
 bool loopback(const char* url) {
+#if !defined(FEATHERS_FETCH_ALLOW_LOOPBACK)
+	(void)url;
+	return false;
+#else
 	return std::strncmp(url, "http://127.0.0.1:", 17) == 0 || std::strncmp(url, "http://127.0.0.1/", 17) == 0;
+#endif
 }
 
 void say(int fd, const std::string& text) {

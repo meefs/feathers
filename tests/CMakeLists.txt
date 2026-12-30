@@ -1845,8 +1845,14 @@ target_link_libraries(test_update_check PRIVATE feathers-hosting feathers-warnin
 target_include_directories(test_update_check PRIVATE ${CMAKE_SOURCE_DIR}/libs/doctest ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_update_check PRIVATE FEATHERS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 if(TARGET feathers-plugin-scan)
-	target_compile_definitions(test_update_check PRIVATE FEATHERS_TEST_HELPER="$<TARGET_FILE:feathers-plugin-scan>")
-	add_dependencies(test_update_check feathers-plugin-scan)
+	# THE TEST HELPER: the shipped helper's sources again, with plain http to 127.0.0.1 allowed so a local fake server can answer. The shipped one (FEATHERS_SHIPPED_HELPER) has no http road, and a case says so.
+	add_executable(feathers-plugin-scan-loopback ${CMAKE_SOURCE_DIR}/src/hosting/scan_helper_main.cpp ${CMAKE_SOURCE_DIR}/src/hosting/fetch_child.cpp ${CMAKE_SOURCE_DIR}/src/plugin/update_check.cpp)
+	target_link_libraries(feathers-plugin-scan-loopback PRIVATE feathers-scan-core feathers-warnings ${CMAKE_DL_LIBS})
+	target_include_directories(feathers-plugin-scan-loopback PRIVATE ${CMAKE_SOURCE_DIR}/src)
+	target_compile_definitions(feathers-plugin-scan-loopback PRIVATE FEATHERS_FETCH_ALLOW_LOOPBACK=1)
+	set_target_properties(feathers-plugin-scan-loopback PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/scan-helper-loopback")
+	target_compile_definitions(test_update_check PRIVATE FEATHERS_TEST_HELPER="$<TARGET_FILE:feathers-plugin-scan-loopback>" FEATHERS_SHIPPED_HELPER="$<TARGET_FILE:feathers-plugin-scan>")
+	add_dependencies(test_update_check feathers-plugin-scan feathers-plugin-scan-loopback)
 endif()
 add_test(NAME update-check COMMAND test_update_check)
 

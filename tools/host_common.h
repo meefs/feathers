@@ -22,6 +22,7 @@
 #pragma once
 
 #include "plugin/feathers_test_chain.h"
+#include "tool_env.h"
 
 #include <clap/clap.h>
 
@@ -76,6 +77,7 @@ namespace feathers::toolhost {
 /// AND THERE IS AN ESCAPE HATCH, because "reproduce the bug with my real preferences" is a real
 /// reason: set `FEATHERS_REAL_CONFIG=1` and this does nothing.
 inline void isolateUserConfig(const char* toolName) {
+	keepOffTheSite(); // before the real-config escape below: reproducing with real preferences is not a reason to ask the live site anything
 	if (const char* real = std::getenv("FEATHERS_REAL_CONFIG"); real != nullptr && real[0] == '1') {
 		std::printf("config:   REAL — $FEATHERS_REAL_CONFIG=1, so %s may write your editor.conf\n",
 		            toolName);

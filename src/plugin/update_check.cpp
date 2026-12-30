@@ -303,6 +303,9 @@ void Checker::run() {
 	catch (...) {
 		result = {};
 	}
+	if (result.unavailable) {
+		unavailable_.store(true);
+	}
 	if (result.ok && !cancel_.requested()) {
 		if (const auto parsed = parseVersion(result.version)) {
 			std::lock_guard<std::mutex> lock(mutex_);

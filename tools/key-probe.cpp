@@ -43,6 +43,7 @@
 // XTEST IS BANNED ON `:1` — that is the desktop display and the user's keyboard. Run this under venue-xvfb.sh.
 
 #include "plugin/gui.h"
+#include "tool_env.h"
 #include "plugin/gui_bridge.h"
 #include "plugin/params.h"
 #include "plugin/ui/keyboard_claim.h"
@@ -109,6 +110,7 @@ std::string describe(const std::vector<Heard>& heard) {
 } // namespace
 
 int main() {
+	feathers::toolhost::keepOffTheSite(); // an editor opened here must not ask the live site (tool_env.h)
 	XInitThreads();
 	Display* display = XOpenDisplay(nullptr);
 	if (display == nullptr) {

@@ -111,13 +111,25 @@ bool canCheck() {
 	return systemFetchAvailable();
 }
 
-std::string settingTooltip() {
+bool checkUnavailable() {
+	std::lock_guard<std::mutex> lock(gMutex);
+	return gChecker && gChecker->unavailable();
+}
+
+std::string settingTooltipText(bool canCheckHere, bool unavailable) {
 	std::string text = "Once a day, while an editor is open: one HTTPS request to labs.owletrecords.com/feathers/version.json to see whether a newer Feathers exists. "
 	                   "No query, cookies or identifiers; the site sees the address it came from, as for any page. Nothing is downloaded or run. Off: no request is ever made.";
-	if (!canCheck()) {
+	if (!canCheckHere) {
 		text += " This build cannot check for updates on this system.";
 	}
+	else if (unavailable) {
+		text += " The check could not run: libcurl was not found on this system.";
+	}
 	return text;
+}
+
+std::string settingTooltip() {
+	return settingTooltipText(canCheck(), checkUnavailable()); // checkUnavailable() takes the service lock itself
 }
 
 } // namespace feathers::update

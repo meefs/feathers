@@ -53,6 +53,7 @@
 #import <AppKit/AppKit.h>
 
 #include "plugin/gui.h"
+#include "tool_env.h"
 #include "plugin/gui_bridge.h"
 #include "plugin/params.h"
 
@@ -271,6 +272,7 @@ static bool captureWindow(NSWindow* window, Image& out) {
 }
 
 int main() {
+	feathers::toolhost::keepOffTheSite(); // an editor opened here must not ask the live site (tool_env.h)
 	const bool controlMode = std::getenv("FEATHERS_PROBE_CONTROL") != nullptr;
 	const int cycles = std::getenv("FEATHERS_PROBE_CYCLES") != nullptr
 	                       ? std::atoi(std::getenv("FEATHERS_PROBE_CYCLES"))
