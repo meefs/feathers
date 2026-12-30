@@ -87,4 +87,9 @@ inline int usleep(unsigned int microseconds) {
 int feathersWinClockGettime(int clock, struct timespec* out);
 #define clock_gettime feathersWinClockGettime
 
+/// clock_getres for CLOCK_THREAD_CPUTIME_ID: GetThreadTimes moves in whole system timer ticks (15.625 ms), so any call,
+/// however short, can read as one tick.
+int feathersWinClockGetres(int clock, struct timespec* out);
+#define clock_getres feathersWinClockGetres
+
 #endif // _WIN32

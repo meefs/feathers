@@ -63,3 +63,15 @@ int feathersWinClockGettime(int clock, struct timespec* out) {
 	out->tv_nsec = static_cast<long>((hundredNs % 10000000ull) * 100ull);
 	return 0;
 }
+
+int feathersWinClockGetres(int clock, struct timespec* out) {
+	DWORD adjustment = 0;
+	DWORD tick = 0; // in 100 ns
+	BOOL disabled = FALSE;
+	if (out == nullptr || clock != CLOCK_THREAD_CPUTIME_ID || !GetSystemTimeAdjustment(&adjustment, &tick, &disabled)) {
+		return -1;
+	}
+	out->tv_sec = 0;
+	out->tv_nsec = static_cast<long>(tick) * 100;
+	return 0;
+}
