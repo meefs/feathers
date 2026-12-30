@@ -431,6 +431,69 @@ jobs:
           retention-days: 7
           path: build/installer/Feathers-macos-universal2-*.zip
 
+      # THE INSTALLER PEOPLE DOUBLE-CLICK (scripts/macos/build-pkg.sh), then installed for real, without sudo, from a
+      # copy carrying the quarantine flag a browser would set. The command-line installer does not ask Gatekeeper,
+      # so this proves where the files land and that they are loadable, not what the first open looks like.
+      - name: Build and test the macOS installer package
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^project(feathers VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          pkg="build/installer/feathers-macos-installer.pkg"
+          bash scripts/macos/build-pkg.sh build "$version" "$pkg"
+          cp "$pkg" "$RUNNER_TEMP/test.pkg"
+          xattr -w com.apple.quarantine "0081;00000000;Safari;" "$RUNNER_TEMP/test.pkg"
+          d="$HOME/Library/Audio/Plug-Ins"
+          mkdir -p "$d/CLAP/feathers.clap/Contents" && touch "$d/CLAP/feathers.clap/Contents/stale"
+          installer -pkg "$RUNNER_TEMP/test.pkg" -target CurrentUserHomeDirectory
+          for b in CLAP/feathers.clap CLAP/feathers-chain.clap VST3/feathers.vst3 VST3/feathers-chain.vst3; do
+            diff -r "build/${b#*/}" "$d/$b"
+            test -O "$d/$b" || { echo "$b does not belong to the user"; exit 1; }
+            if xattr -lr "$d/$b" | grep -q com.apple.quarantine; then echo "$b is QUARANTINED"; exit 1; fi
+          done
+
+      - name: Upload the macOS installer package
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: feathers-macos-pkg
+          if-no-files-found: error
+          retention-days: 7
+          path: build/installer/feathers-macos-installer.pkg
+
+      # THE WINDOWS SETUP PROGRAM (scripts/windows/feathers.iss), installed and uninstalled for real.
+      - name: Build and test the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install -y --no-progress innosetup
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $version = [regex]::Match((Get-Content -Raw CMakeLists.txt), 'project\(feathers VERSION ([0-9.]+)').Groups[1].Value
+          & $iscc "/DAppVersion=$version" "/DSourceDir=$PWD\build" "/DOutDir=$PWD\build\installer" scripts\windows\feathers.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          $p = Start-Process -Wait -PassThru build\installer\feathers-windows-setup.exe -ArgumentList ($quiet + '/CURRENTUSER')
+          if ($p.ExitCode -ne 0) { throw "setup failed ($($p.ExitCode))" }
+          $files = 'CLAP\feathers.clap', 'CLAP\feathers-chain.clap', 'VST3\feathers.vst3', 'VST3\feathers-chain.vst3'
+          foreach ($f in $files) {
+            $dest = "$env:LOCALAPPDATA\Programs\Common\$f"
+            if ((Get-FileHash $dest).Hash -ne (Get-FileHash "build\$f").Hash) { throw "$dest is not this build" }
+          }
+          $p = Start-Process -Wait -PassThru "$env:LOCALAPPDATA\Programs\Feathers\unins000.exe" -ArgumentList $quiet
+          if ($p.ExitCode -ne 0) { throw "uninstall failed ($($p.ExitCode))" }
+          foreach ($f in $files) { if (Test-Path "$env:LOCALAPPDATA\Programs\Common\$f") { throw "$f was left behind" } }
+
+      - name: Upload the Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: feathers-windows-setup
+          if-no-files-found: error
+          retention-days: 7
+          path: build/installer/feathers-windows-setup.exe
+
       # macOS bundles are AD-HOC signed by the step above — enough for Apple silicon to load them, but
       # not Developer-ID signed and not notarised: Gatekeeper will still quarantine them on download,
       # and a user has to clear it by hand (xattr -dr com.apple.quarantine, or the installer zip's
@@ -525,8 +588,10 @@ jobs:
           mac=(dist/feathers-macos-universal2-installer/Feathers-macos-universal2-*.zip)
           test "${#mac[@]}" -eq 1 && test -f "${mac[0]}"
           cp "${mac[0]}" "out/feathers-${tag}-macos-universal2.zip"
+          cp dist/feathers-macos-pkg/feathers-macos-installer.pkg "out/feathers-${tag}-macos-installer.pkg"
+          cp dist/feathers-windows-setup/feathers-windows-setup.exe "out/feathers-${tag}-windows-setup.exe"
           ls -l out
-          (cd out && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd out && sha256sum *.zip *.pkg *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Create the release and upload the assets
         uses: softprops/action-gh-release@v2
@@ -537,9 +602,12 @@ jobs:
           generate_release_notes: false
           body: |
             A pre-release build of Feathers for Linux x86-64, macOS (universal) and Windows x86-64, as CLAP
-            and VST3 plugins with a standalone. See the README's "Trying it" section for installing, including
-            clearing macOS quarantine. The macOS builds are ad-hoc signed, not notarised. The Windows editor
+            and VST3 plugins with a standalone. The README's "Install" section has the one-line install; as an
+            alternative, download the macOS installer (.pkg) or the Windows setup (.exe) below and open it. The same
+            section shows how to get past the warning about an unsigned download. The macOS builds are ad-hoc signed, not notarised. The Windows editor
             is new and tested on CI only; please report anything odd.
           files: |
             out/*.zip
+            out/*.pkg
+            out/*.exe
             out/SHA256SUMS.txt

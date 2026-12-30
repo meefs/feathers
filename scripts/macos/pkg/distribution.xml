@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The macOS installer's pages and choices. build-pkg.sh fills in the version. -->
+<installer-gui-script minSpecVersion="2">
+	<title>Feathers @VERSION@</title>
+	<welcome file="welcome.html" mime-type="text/html"/>
+	<conclusion file="conclusion.html" mime-type="text/html"/>
+	<!-- Without hostArchitectures, Installer asks Apple silicon users to install Rosetta. -->
+	<options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+	<domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+	<allowed-os-versions><os-version min="15.0"/></allowed-os-versions>
+	<choices-outline>
+		<line choice="clap"/>
+		<line choice="vst3"/>
+	</choices-outline>
+	<choice id="clap" title="CLAP plugins" description="Feathers and Feathers Chain for DAWs that load CLAP, such as Bitwig Studio and REAPER.">
+		<pkg-ref id="com.owletrecords.feathers.installer.clap"/>
+	</choice>
+	<choice id="vst3" title="VST3 plugins" description="Feathers and Feathers Chain for DAWs that load VST3, such as Ableton Live and Cubase.">
+		<pkg-ref id="com.owletrecords.feathers.installer.vst3"/>
+	</choice>
+	<pkg-ref id="com.owletrecords.feathers.installer.clap" version="@VERSION@">clap.pkg</pkg-ref>
+	<pkg-ref id="com.owletrecords.feathers.installer.vst3" version="@VERSION@">vst3.pkg</pkg-ref>
+</installer-gui-script>
