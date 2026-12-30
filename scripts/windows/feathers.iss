@@ -84,8 +84,8 @@ begin
 	if CurPageID = wpFinished then
 	begin
 		WizardForm.FinishedLabel.Caption := 'Feathers is installed.' + #13#10#13#10 +
-			'Open your DAW and rescan its plugins. If Feathers does not appear, add these folders to the DAW''s plugin paths:' +
-			#13#10#13#10 + ExpandConstant('{autocf64}\CLAP') + #13#10 + ExpandConstant('{autocf64}\VST3');
+			'Open your DAW and rescan its plugins. If Feathers does not appear, add these folders to the DAW''s plugin paths:' + #13#10#13#10 +
+			ExpandConstant('{autocf64}\CLAP') + #13#10 + ExpandConstant('{autocf64}\VST3');
 		WizardForm.FinishedLabel.AdjustHeight;
 	end;
 end;
