@@ -9,7 +9,8 @@
 
 ![Collage: modulation lane and routes, Explore terrain, Twin Field, Pattern](docs/readme/collage-modulation.png)
 
-**[Watch the video: Feathers nonsense and feature quickrun](https://www.youtube.com/watch?v=iepTZFqKqic)** (YouTube)
+[![Watch the video on YouTube: Feathers nonsense and feature quickrun](docs/readme/video-quickrun.jpg)](https://www.youtube.com/watch?v=iepTZFqKqic)
+*[Feathers nonsense and feature quickrun](https://www.youtube.com/watch?v=iepTZFqKqic), on YouTube.*
 
 Feathers is a polyphonic synthesizer and effects rack, built as a CLAP plugin (VST3 and a standalone come from the same code). Its oscillators read their character from a **terrain**, a field you move through instead of a list of waveforms. Around that engine sit a **modulation system** where modulators are devices like any other, and an **effects lane** of devices that can hold lanes, chains and racks of their own.
 
