@@ -1,0 +1,51 @@
+# The macOS package and the Windows setup program, checked in minutes without building Feathers: they are made from
+# the newest published release's plugins, then installed for real. build.yml does the same with the plugins it built.
+name: installers
+
+on:
+  push:
+    paths:
+      - 'scripts/macos/**'
+      - 'scripts/windows/**'
+      - '.github/workflows/installers.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: macOS package
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          tag="$(gh release list -L 1 --json tagName --jq '.[0].tagName')"
+          gh release download "$tag" -p '*-macos-universal2.zip' -O plugins.zip
+          ditto -x -k plugins.zip plugins
+          bash scripts/macos/test-pkg.sh plugins/Feathers-* "${tag#v}" out/feathers-macos-installer.pkg
+      - name: Windows setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = gh release list -L 1 --json tagName --jq '.[0].tagName'
+          gh release download $tag -p '*-windows-x86_64.zip' -O plugins.zip
+          Expand-Archive plugins.zip plugins
+          ./scripts/windows/test-setup.ps1 -SourceDir plugins -Version $tag.TrimStart('v') -OutDir out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.os }}
+          if-no-files-found: error
+          retention-days: 7
+          path: out/
