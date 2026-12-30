@@ -85,6 +85,7 @@ h1 { font-size: clamp(4rem, 17vw, 9.5rem); line-height: .9; letter-spacing: -.04
 
 figure { margin: 0 0 2em; }
 figure img, .shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--shot-bg); }
+.video { display: block; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--line); background: var(--shot-bg); }
 figcaption { font-size: .92rem; color: var(--mute); margin-top: .7em; max-width: 46rem; }
 .hero figure { margin-top: 48px; }
 .hero .shot { box-shadow: 0 0 0 1px var(--line), 0 30px 80px -20px var(--shot-glow), 0 0 120px -30px var(--shot-glow); }
