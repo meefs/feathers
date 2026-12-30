@@ -2121,6 +2121,13 @@ static double patternThreadCpuMs() {
 	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
 	return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) * 1e-6;
 }
+/// ONE STEP OF THAT CLOCK in ms, added to a bound on it: nanoseconds on Linux and macOS, but 15.625 ms on Windows, where a call that
+/// costs microseconds reads as a whole step when the timer ticks inside it.
+static double patternThreadCpuStepMs() {
+	timespec t {};
+	REQUIRE(clock_getres(CLOCK_THREAD_CPUTIME_ID, &t) == 0);
+	return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) * 1e-6;
+}
 TEST_CASE("the Pattern window's heart returns at once with the slot full of likes: the likes' warp fits in the background, never on the UI thread") {
 	namespace pt = feathers::mod::arp::pat;
 	ModFixture f;
@@ -2144,7 +2151,7 @@ TEST_CASE("the Pattern window's heart returns at once with the slot full of like
 		worst = std::max(worst, ms);
 	}
 	MESSAGE("the slowest of 16 hearts cost the UI thread " << worst << " ms of CPU (a 16-like fit is ~1.7 s)");
-	CHECK(worst < 5.0);
+	CHECK(worst < 5.0 + patternThreadCpuStepMs());
 	CHECK(terrain.likesNow().count == 16);
 	REQUIRE(f.bridge.removeRackDevice(slot)); // and the fit still running is stopped with its device
 }

@@ -31,6 +31,8 @@ link_libraries(feathers-test-event-log-off)
 add_library(feathers-test-default-limiter-off OBJECT default_limiter_off.cpp)
 target_include_directories(feathers-test-default-limiter-off PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/libs/feathers-device-sdk/include
 	${CMAKE_SOURCE_DIR}/libs/clap/include ${CMAKE_SOURCE_DIR}/libs/clap-helpers/include)
+# It reads the effects' own headers, which take their SSE2 intrinsics from simde on arm64.
+target_link_libraries(feathers-test-default-limiter-off PRIVATE feathers-simd)
 link_libraries(feathers-test-default-limiter-off)
 
 # AND EVERY TEST BINARY STARTS ON A SCRATCH DESK (backlog Q): XDG config/data/state pointed at a per-process temporary

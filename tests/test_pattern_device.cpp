@@ -1660,6 +1660,14 @@ double threadCpuMs() {
 	return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) * 1e-6;
 }
 
+/// ONE STEP OF THAT CLOCK in ms, added to a bound on it: nanoseconds on Linux and macOS, but 15.625 ms on Windows, where a call that
+/// costs microseconds reads as a whole step when the timer ticks inside it.
+double threadCpuStepMs() {
+	timespec t {};
+	REQUIRE(clock_getres(CLOCK_THREAD_CPUTIME_ID, &t) == 0);
+	return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) * 1e-6;
+}
+
 double msSince(std::chrono::steady_clock::time_point t0) {
 	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
@@ -1680,7 +1688,7 @@ TEST_CASE("likes warp: a write returns at once and the pattern plays plain; the 
 	REQUIRE(pat::applyBlock(&d.d, pat::kLikesBlock, words.data(), words.size()));
 	const double writeMs = threadCpuMs() - t0;
 	MESSAGE("the likes' write cost this thread " << writeMs << " ms of CPU");
-	CHECK(writeMs < 5.0);
+	CHECK(writeMs < 5.0 + threadCpuStepMs());
 	// UNTIL A FIT IS PUBLISHED, PLAIN: a step plays at once, built with no warp.
 	CHECK(d.d.publishedSerialForTest() == 0);
 	d.note(Kind::On, 48);
@@ -1749,7 +1757,7 @@ TEST_CASE("likes warp: a load of 64 likes does not block and plays plain at once
 	REQUIRE(pat::restoreBlock(&d->d, pat::kLikesBlock, words.data(), words.size()));
 	const double loadMs = threadCpuMs() - t0;
 	MESSAGE("the load cost this thread " << loadMs << " ms of CPU");
-	CHECK(loadMs < 5.0);
+	CHECK(loadMs < 5.0 + threadCpuStepMs());
 	d->note(Kind::On, 48);
 	d->runTo(2 * kStep);
 	CHECK(d->d.publishedSerialForTest() == 0); // ~7 s of fitting: nothing yet
