@@ -34,6 +34,13 @@ curl -fsSL https://raw.githubusercontent.com/owlet-labs/feathers/main/scripts/in
 irm https://raw.githubusercontent.com/owlet-labs/feathers/main/scripts/install.ps1 | iex
 ```
 
+### Or with an installer
+
+If you would rather not use a terminal, there is an installer to download and open. Get it from the newest release on the [**Releases** page](https://github.com/owlet-labs/feathers/releases), under **Assets**. It installs the synth and the Chain (CLAP and VST3) for your user account. Feathers is not signed with a paid Apple or Microsoft certificate, so your system asks you to confirm the first time:
+
+- **macOS** (`feathers-<version>-macos-installer.pkg`): open it, and click **Done** on the warning. Then go to **System Settings > Privacy & Security**, scroll down to the message about Feathers, and click **Open Anyway**.
+- **Windows** (`feathers-<version>-windows-setup.exe`): open it. If a blue "Windows protected your PC" box appears, click **More info**, then **Run anyway**. If Smart App Control is on, Windows may block it with no such button, and may block the unsigned plugins too.
+
 Then restart your DAW or rescan its plugins. Options, the manual download and per-platform notes are under [Trying it](#trying-it). Pre-release: patches may not load the same way in later builds before 1.0.
 
 ![The full editor with a patch loaded](docs/readme/01-hero-full-editor.png)
@@ -310,7 +317,7 @@ The core of Feathers is, and will remain, open source under the GNU General Publ
 
 ## Trying it
 
-The one-line installers are at the [top of this page](#install); they are the recommended way in. The options they take, and the manual route, follow.
+The one-line installers are at the [top of this page](#install); they are the recommended way in, with a downloadable installer beside them as an alternative. The options the one-liners take, and the manual route, follow.
 
 On Windows the one-liner installs into `%LOCALAPPDATA%\Programs\Common\CLAP` and `…\VST3`; if your DAW doesn't scan those, add them to its plugin paths, or run PowerShell as administrator after setting `$env:FEATHERS_SYSTEM = '1'` to install into `C:\Program Files\Common Files\`. To install a particular release: `curl … | bash -s -- --version v0.1.0`, or set `$env:FEATHERS_VERSION = 'v0.1.0'` before the PowerShell line. The scripts are short and readable: [`install.sh`](scripts/install.sh), [`install.ps1`](scripts/install.ps1).
 
@@ -334,7 +341,7 @@ Unzip the download. (A workflow artifact has one more layer: unzip it, then the 
 
 The builds are signed ad hoc, **not notarised**, so macOS quarantines them when they are downloaded, and a DAW will refuse to load a quarantined plugin. The included installer clears the quarantine and copies the plugins into place:
 
-1. In the unzipped folder, **right-click `install.command` and choose Open**, then click Open again. (A plain double-click is blocked the first time, because the script is downloaded and unsigned; right-click > Open is macOS's one-time exception.)
+1. In the unzipped folder, double-click `install.command` and click **Done** on the warning. Then go to **System Settings > Privacy & Security**, scroll down to the message about `install.command`, and click **Open Anyway**. (Right-click > Open no longer gets past this warning, since macOS 15.)
 2. It copies the CLAP plugins into `~/Library/Audio/Plug-Ins/CLAP/` and the VST3 plugins into `~/Library/Audio/Plug-Ins/VST3/`, clears the quarantine on each, and prints what it installed.
 3. Restart your DAW, or have it rescan its plugins.
 

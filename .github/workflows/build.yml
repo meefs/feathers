@@ -431,6 +431,41 @@ jobs:
           retention-days: 7
           path: build/installer/Feathers-macos-universal2-*.zip
 
+      # THE INSTALLER PEOPLE DOUBLE-CLICK, built and then installed for real (what is checked: scripts/macos/test-pkg.sh).
+      - name: Build and test the macOS installer package
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^project(feathers VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          bash scripts/macos/test-pkg.sh build "$version" build/installer/feathers-macos-installer.pkg
+
+      - name: Upload the macOS installer package
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: feathers-macos-pkg
+          if-no-files-found: error
+          retention-days: 7
+          path: build/installer/feathers-macos-installer.pkg
+
+      # THE WINDOWS SETUP PROGRAM, compiled, installed and uninstalled for real (scripts/windows/test-setup.ps1).
+      - name: Build and test the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content -Raw CMakeLists.txt), 'project\(feathers VERSION ([0-9.]+)').Groups[1].Value
+          ./scripts/windows/test-setup.ps1 -SourceDir build -Version $version -OutDir build/installer
+
+      - name: Upload the Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: feathers-windows-setup
+          if-no-files-found: error
+          retention-days: 7
+          path: build/installer/feathers-windows-setup.exe
+
       # macOS bundles are AD-HOC signed by the step above — enough for Apple silicon to load them, but
       # not Developer-ID signed and not notarised: Gatekeeper will still quarantine them on download,
       # and a user has to clear it by hand (xattr -dr com.apple.quarantine, or the installer zip's
@@ -525,8 +560,10 @@ jobs:
           mac=(dist/feathers-macos-universal2-installer/Feathers-macos-universal2-*.zip)
           test "${#mac[@]}" -eq 1 && test -f "${mac[0]}"
           cp "${mac[0]}" "out/feathers-${tag}-macos-universal2.zip"
+          cp dist/feathers-macos-pkg/feathers-macos-installer.pkg "out/feathers-${tag}-macos-installer.pkg"
+          cp dist/feathers-windows-setup/feathers-windows-setup.exe "out/feathers-${tag}-windows-setup.exe"
           ls -l out
-          (cd out && sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd out && sha256sum *.zip *.pkg *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Create the release and upload the assets
         uses: softprops/action-gh-release@v2
@@ -537,9 +574,12 @@ jobs:
           generate_release_notes: false
           body: |
             A pre-release build of Feathers for Linux x86-64, macOS (universal) and Windows x86-64, as CLAP
-            and VST3 plugins with a standalone. See the README's "Trying it" section for installing, including
-            clearing macOS quarantine. The macOS builds are ad-hoc signed, not notarised. The Windows editor
+            and VST3 plugins with a standalone. The README's "Install" section has the one-line install; as an
+            alternative, download the macOS installer (.pkg) or the Windows setup (.exe) below and open it. The same
+            section shows how to get past the warning about an unsigned download. The macOS builds are ad-hoc signed, not notarised. The Windows editor
             is new and tested on CI only; please report anything odd.
           files: |
             out/*.zip
+            out/*.pkg
+            out/*.exe
             out/SHA256SUMS.txt

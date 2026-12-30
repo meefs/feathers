@@ -17,12 +17,13 @@ INSTALL
 -------
 
 1. Unzip the archive (double-click it).
-2. Right-click install.command and choose Open, then click Open again in the
-   dialog that says it is from an unidentified developer.
+2. Double-click install.command. macOS blocks it, because it was downloaded
+   and is not signed with an Apple Developer ID: click Done.
+3. Open System Settings > Privacy & Security, scroll down to the message about
+   install.command, and click Open Anyway.
 
-   A plain double-click will NOT work the first time: macOS blocks it because
-   the script was downloaded and is not signed by an Apple Developer ID.
-   Right-click > Open is the one-time exception macOS offers for exactly this.
+   Right-click > Open, the old way past this warning, stopped working in
+   macOS 15.
 
    If you would rather do it from Terminal:
 
@@ -33,7 +34,7 @@ INSTALL
    If Terminal says "permission denied", the executable bit was lost in
    transit; run  chmod +x install.command  and try again.
 
-3. Restart your DAW, or make it rescan its plugins. It will not see the new
+4. Restart your DAW, or make it rescan its plugins. It will not see the new
    build until it does.
 
 The script prints where each bundle went and the sha256 of each bundle's
@@ -53,20 +54,12 @@ WHAT THE SCRIPT DOES
   replacing any earlier copy of the same name.
 - Prints the installed paths and hashes.
 
-WHY NOT A PROPER .PKG INSTALLER
--------------------------------
+THE .PKG INSTALLER
+------------------
 
-A .pkg would be subject to exactly the same check. Gatekeeper judges a package
-by its signature, and an unsigned or ad-hoc-signed package is refused with the
-same "unidentified developer" dialog as this script, and needs the same
-right-click > Open. Only a package signed with an Apple Developer ID
-Installer certificate and notarised by Apple installs without it. Feathers
-has no Developer ID, so a .pkg would add a second thing to bypass and remove
-nothing. Each bundle's executable carries the ad-hoc signature Apple's linker
-puts on every Apple silicon binary (the executable only, no bundle seal: the
-same state the .vst3 is in); CI signs nothing itself. That is what lets Apple
-silicon load it at all, but ad hoc is not a Developer ID and does not satisfy
-Gatekeeper.
+Each release also has a .pkg, which opens in Apple's Installer and puts the
+same plugins in the same folders. It is not signed with a Developer ID either,
+so it needs the same one-time Open Anyway.
 
 If macOS still says a bundle is damaged or cannot be opened after installing,
 run this in Terminal and rescan:

@@ -46,7 +46,7 @@
 # `${var,,}`. `set -u` is on, so every variable is spelled out before it is read.
 #
 # This file ends in .command so Finder runs it in Terminal on double-click. Being inside the same
-# zip as the bundles, it is quarantined too; see README.txt for the one right-click > Open it needs.
+# zip as the bundles, it is quarantined too; see README.txt for the one Open Anyway it needs.
 
 set -euo pipefail
 
