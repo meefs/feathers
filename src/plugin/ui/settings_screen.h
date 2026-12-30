@@ -101,6 +101,14 @@ public:
 	static constexpr float kPanelWidth = 600.0f;
 	static constexpr float kPanelHeight = 440.0f;
 
+	//-- GRAPHICS INFO: a button beside the plugin-page one copies which GPU is drawing, for a bug report.
+	/// What is copied; empty (no button) where the renderer reports nothing. A case swaps it for fixed text.
+	std::function<std::string()> graphicsReport = [] { return defaultGraphicsReport(); };
+	/// The clipboard. A case swaps it for a recorder.
+	std::function<void(const std::string&)> onCopyText;
+	static std::string defaultGraphicsReport();
+	visage::Bounds graphicsCopyBounds() const;
+
 	//-- PLUGIN LOCATIONS: the folders a scan looks in for plugins to host, on a page of their own opened from a row of this screen. The standard folders are listed and cannot be
 	// removed; the user's are added with the OS folder chooser and removed with a ×. The editor stores the user's list in its preferences (never in a patch or a preset), so it survives restart.
 	/// The editor's road: the user's folders changed (added or removed); store them. The directory itself is told by the screen.
@@ -176,6 +184,8 @@ public:
 	visage::Bounds scaleSegmentBounds(size_t rung) const;
 	/// Brief (0) and Full (1).
 	visage::Bounds tooltipSegmentBounds(int index) const;
+	/// On (0) and Off (1): the mouse wheel turns knobs (`wheel_knobs.h`).
+	visage::Bounds wheelKnobsSegmentBounds(int index) const;
 	/// Left (0) and Right (1): which end of a window's header holds its controls (backlog OD).
 	visage::Bounds windowSideSegmentBounds(int index) const;
 	/// On (0) and Off (1): arps sent to front of chain (`emitters_front.h`).
@@ -247,6 +257,7 @@ private:
 	enum class Dragging { None, Chrome, Accent };
 	Dragging dragging_ = Dragging::None;
 	bool linkHovered_ = false;
+	bool graphicsCopied_ = false; ///< the button says COPIED until the screen is closed
 	bool updateCheck_ = true; ///< update::kSettingDefault
 };
 

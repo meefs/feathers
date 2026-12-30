@@ -21,10 +21,10 @@
 
 #include "plugin/ui/plugin_window.h"
 
+#include "plugin/event_log.h"
 #include "plugin/ui/keyboard_claim.h"
 
 #ifdef FEATHERS_DIAGNOSTIC
-#include "plugin/event_log.h"
 #include "plugin/ui/frame_timing.h"
 #include "plugin/ui/settings_screen.h"
 
@@ -39,10 +39,14 @@
 #include <cstdlib>
 #include <iterator>
 #include <cstring>
+#include <filesystem>
+#include <sstream>
 #include <vector>
 
 #if defined(FEATHERS_GUI_VISAGE)
 #include <visage/app.h>
+#include <visage_graphics/renderer.h>
+#include <visage_windowing/windowing.h>
 #if defined(__linux__)
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -689,6 +693,33 @@ struct PluginWindow::Impl {
 		return windows;
 	}
 
+	/// WHICH GPU IS DRAWING, and what to say when none can. The report goes to the event log once per process. With no
+	/// renderer the window draws nothing, so it shows the reason itself, in plain X text: the settings screen, which
+	/// offers the same report to copy, cannot be seen then.
+	void reportGraphics() {
+		const visage::Renderer& renderer = visage::Renderer::instance();
+		static bool logged = false;
+		if (!logged) {
+			logged = true;
+			std::istringstream lines(renderer.errorMessage() + "\n" + renderer.deviceReport());
+			for (std::string line; std::getline(lines, line);) {
+				if (!line.empty()) {
+					eventlog::write("feathers-ui", "gpu", "gui-gpu " + line);
+				}
+			}
+		}
+		if (renderer.supported() || app->window() == nullptr) {
+			return;
+		}
+		std::string text = "Feathers cannot draw its window: no usable graphics device was found.\n"
+		                   "Feathers needs a working Vulkan driver. Sound is not affected.\n\n"
+		    + renderer.deviceReport();
+		if (const std::filesystem::path log = eventlog::currentPath(); !log.empty()) {
+			text += "\nThis report is also in " + log.string();
+		}
+		app->window()->setFallbackText(text);
+	}
+
 	/// A NEW WINDOW, BECAUSE THE HOST DESTROYED OURS (backlog GP) — AND THE OLD ONE IS NEVER DESTROYED.
 	///
 	/// A host that destroys its container before guiDestroy takes our X window with it: X destroys a window's children
@@ -734,6 +765,7 @@ struct PluginWindow::Impl {
 		// The new frame arrives at visage's own scale, as the first one did.
 		scaleApplied = false;
 		app->show(parentHandle);
+		reportGraphics();
 		windowGone = false;
 		++rebuilds;
 	}
@@ -1071,6 +1103,7 @@ bool PluginWindow::setParent(const clap_window* window) noexcept {
 			                                visage::Dimension::nativePixels(static_cast<float>(h)));
 		}
 		impl_->app->show(window->ptr);
+		impl_->reportGraphics();
 		impl_->everShown = true;
 	}
 	else {

@@ -35,9 +35,12 @@
 #include "plugin/ui/tooltip.h"
 #include "plugin/ui/window_controls_side.h"
 #include "plugin/ui/window_kind.h"
+#include "plugin/ui/wheel_knobs.h"
 #include "plugin/update_check.h"
 
 #include <feathers/credits.h>
+#include <visage_graphics/renderer.h>
+#include <visage_windowing/windowing.h>
 
 #include <algorithm>
 #include <array>
@@ -62,6 +65,8 @@ constexpr float kRowHeight = 22.0f;
 constexpr float kRowGap = 14.0f;
 constexpr const char* kPlugText = "soundcloud.com/greatowlmusic";
 constexpr float kStripHeight = 18.0f;
+constexpr const char* kCopyText = "Copy GPU info";
+constexpr float kWheelKnobsOffset = 180.0f; ///< from the column's left edge
 constexpr float kSettingsShare = 0.58f; ///< the settings column's share of the panel's width
 constexpr float kTooltipSegmentWidth = 64.0f;
 constexpr float kNewWindowsOffset = 288.0f; ///< the plugin page's second switch, right of the first
@@ -100,7 +105,7 @@ SettingsScreen::SettingsScreen() {
 size_t SettingsScreen::prefWatchCount() {
 	return chromeHueWatchCount() + accentHueWatchCount() + tooltipDetailWatchCount()
 	       + window_controls_detail::watches().size() + emitters_front_detail::watches().size()
-	       + full_redraw_detail::watches().size();
+	       + full_redraw_detail::watches().size() + wheel_knobs_detail::watches().size();
 }
 
 std::string SettingsScreen::sessionLine() {
@@ -197,6 +202,12 @@ visage::Bounds SettingsScreen::tooltipSegmentBounds(int index) const {
 	return { column.x() + kTooltipSegmentWidth * static_cast<float>(index), top, kTooltipSegmentWidth, kRowHeight };
 }
 
+visage::Bounds SettingsScreen::wheelKnobsSegmentBounds(int index) const {
+	// Beside the tooltip row, in the right part of the column.
+	visage::Bounds row = tooltipSegmentBounds(index);
+	return { row.x() + kWheelKnobsOffset, row.y(), row.width(), row.height() };
+}
+
 visage::Bounds SettingsScreen::windowSideSegmentBounds(int index) const {
 	const visage::Bounds column = settingsColumn();
 	const float top = column.y() + 3.0f * kCaptionHeight + 2.0f * kRowHeight + 2.0f * kRowGap;
@@ -227,6 +238,21 @@ visage::Bounds SettingsScreen::pluginLocationsButtonBounds() const {
 	// IN THE ABOUT COLUMN, under the plug link: one button to the third-party plugin page (the switch, the folders, the blocklist).
 	const visage::Bounds column = aboutColumn();
 	return { column.x(), column.y() + kCaptionHeight + 2.0f + 4.0f * 15.0f + 16.0f, std::min(column.width(), 170.0f), kRowHeight };
+}
+
+std::string SettingsScreen::defaultGraphicsReport() {
+	const visage::Renderer& renderer = visage::Renderer::instance();
+	if (renderer.deviceReport().empty()) {
+		return {};
+	}
+	return versionLine() + "\n" + buildLine() + "\n" + renderer.deviceReport();
+}
+
+visage::Bounds SettingsScreen::graphicsCopyBounds() const {
+	// At the right end of the "Owlet Records" line, the third of the About part's lines (see drawAbout).
+	const visage::Bounds column = aboutColumn();
+	const float width = std::min(column.width() * 0.5f, trackedWidth(font(kReadoutSize), kCopyText, 0.0f) + 2.0f);
+	return { column.right() - width, column.y() + kCaptionHeight + 2.0f + 30.0f, width, 15.0f };
 }
 
 float SettingsScreen::debugOptionsTop() const {
@@ -319,6 +345,7 @@ void SettingsScreen::mouseDown(const visage::MouseEvent& e) {
 	const visage::Point p = e.position;
 	if (closeBounds().contains(p) || !panelBounds().contains(p)) {
 		page_ = Page::Main; // it opens on the main page next time
+		graphicsCopied_ = false;
 		if (onClose) {
 			onClose();
 		}
@@ -390,6 +417,19 @@ void SettingsScreen::mouseDown(const visage::MouseEvent& e) {
 		showLocations(true);
 		return;
 	}
+	if (graphicsCopyBounds().contains(p)) {
+		if (const std::string report = graphicsReport(); !report.empty()) {
+			if (onCopyText) {
+				onCopyText(report);
+			}
+			else {
+				visage::setClipboardText(report);
+			}
+			graphicsCopied_ = true;
+			redraw();
+			return;
+		}
+	}
 	if (plugLinkBounds().contains(p)) {
 		if (onOpenLink) {
 			onOpenLink(kPlugUrl);
@@ -409,6 +449,13 @@ void SettingsScreen::mouseDown(const visage::MouseEvent& e) {
 	for (int i = 0; i < 2; ++i) {
 		if (tooltipSegmentBounds(i).contains(p)) {
 			(void)setTooltipDetail(i == 0 ? TooltipDetail::Brief : TooltipDetail::Full);
+			redraw();
+			return;
+		}
+	}
+	for (int i = 0; i < 2; ++i) {
+		if (wheelKnobsSegmentBounds(i).contains(p)) {
+			setWheelTurnsKnobs(i == 0);
 			redraw();
 			return;
 		}
@@ -542,6 +589,14 @@ void SettingsScreen::drawSettings(visage::Canvas& canvas, visage::Bounds column)
 	drawSegments(canvas, details, tooltipDetail() == TooltipDetail::Brief ? 0 : 1,
 	             [this](size_t i) { return tooltipSegmentBounds(static_cast<int>(i)); });
 
+	// WHEEL TURNS KNOBS — On | Off.
+	const visage::Bounds wheelOn = wheelKnobsSegmentBounds(0);
+	canvas.setColor(kMuted);
+	drawTracked(canvas, "WHEEL TURNS KNOBS", font(kBylineSize), kBylineTracking, wheelOn.x(), wheelOn.y() - kCaptionHeight, kCaptionHeight);
+	const std::array<std::string, 2> wheel { "ON", "OFF" };
+	drawSegments(canvas, wheel, wheelTurnsKnobs() ? 0 : 1,
+	             [this](size_t i) { return wheelKnobsSegmentBounds(static_cast<int>(i)); });
+
 	// WINDOW CONTROLS — Left | Right: which end of a window's header holds the close, fold and enable.
 	const visage::Bounds leftSide = windowSideSegmentBounds(0);
 	captionAt("WINDOW CONTROLS", leftSide.y() - kCaptionHeight);
@@ -652,6 +707,12 @@ void SettingsScreen::drawAbout(visage::Canvas& canvas, visage::Bounds column) {
 	canvas.text(buildLine(), body, visage::Font::kLeft, column.x(), y, column.width(), 15.0f);
 	y += 15.0f;
 	canvas.text("Owlet Records", body, visage::Font::kLeft, column.x(), y, column.width(), 15.0f);
+	if (!graphicsReport().empty()) {
+		const visage::Bounds copy = graphicsCopyBounds();
+		canvas.setColor(kAccent);
+		canvas.text(graphicsCopied_ ? "Copied" : kCopyText, body, visage::Font::kRight, copy.x(), copy.y(), copy.width(), copy.height());
+		canvas.setColor(kMuted);
+	}
 	y += 15.0f;
 	// THE PLUG: accent, underlined and lit on hover; a click opens the one fixed URL (mouseDown).
 	const visage::Bounds link = plugLinkBounds();

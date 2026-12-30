@@ -30,6 +30,7 @@
 #include "plugin/ui/zone_select.h"
 #include "plugin/ui/sigil.h"
 #include "plugin/ui/settings_screen.h"
+#include "plugin/ui/wheel_knobs.h"
 
 #include <bit>
 #include <set>
@@ -10741,3 +10742,75 @@ TEST_CASE("fm: the Engine rail does not draw Phase, Phase Width or Osc Mode ther
 		CHECK(EngineRail::engineDisplayName(static_cast<int>(engine)) == (fm ? "FM" : "PhiForge"));
 	}
 }
+
+TEST_CASE("settings: Copy GPU info hands the clipboard the graphics report, and takes no click when there is none") {
+	ui::SettingsScreen screen;
+	screen.setBounds(0.0f, 0.0f, 900.0f, 600.0f);
+	std::vector<std::string> copied;
+	screen.onCopyText = [&copied](const std::string& text) { copied.push_back(text); };
+	std::string report;
+	screen.graphicsReport = [&report] { return report; };
+	const auto click = [&screen](visage::Point at) {
+		visage::MouseEvent e;
+		e.position = at;
+		screen.mouseDown(e);
+	};
+	const visage::Bounds button = screen.graphicsCopyBounds();
+	const visage::Point middle { button.x() + button.width() * 0.5f, button.y() + button.height() * 0.5f };
+	REQUIRE(button.width() > 0.0f);
+	CHECK(screen.panelBounds().contains(middle));
+	CHECK_FALSE(screen.plugLinkBounds().contains(middle));
+	CHECK_FALSE(screen.pluginLocationsButtonBounds().contains(middle));
+	click(middle);
+	CHECK(copied.empty());
+	report = "GPU 0: a test card\nUsing GPU 0\n";
+	click(middle);
+	REQUIRE(copied.size() == 1);
+	CHECK(copied.front() == report);
+}
+
+TEST_CASE("the wheel turns a knob only when the setting is on, and a notch is a fiftieth of the travel") {
+	ParamBridge bridge;
+	WidgetRegistry registry;
+	auto owned = paramKnob(bridge, registry, &descOf(ParamId::Level), "Level");
+	ui::Knob& knob = *owned;
+	knob.setBounds(0.0f, 0.0f, 52.0f, ui::Knob::kHeight);
+	bridge.refresh();
+	const clap_id id = static_cast<clap_id>(ParamId::Level);
+	const auto turn = [&knob](float notches) {
+		visage::MouseEvent wheel;
+		wheel.wheel_delta_y = notches;
+		wheel.precise_wheel_delta_y = notches;
+		return knob.onMouseWheel().callback(wheel);
+	};
+	REQUIRE_FALSE(ui::wheelTurnsKnobs()); // off is the default
+	const double start = bridge.value(id);
+	CHECK_FALSE(turn(-1.0f)); // left to the list under it
+	CHECK(bridge.value(id) == start);
+	ui::setWheelTurnsKnobs(true);
+	CHECK(turn(-1.0f));
+	CHECK(bridge.value(id) == doctest::Approx(start - 0.02));
+	CHECK(turn(1.0f));
+	CHECK(bridge.value(id) == doctest::Approx(start));
+	ui::setWheelTurnsKnobs(false);
+}
+
+TEST_CASE("settings: Wheel Turns Knobs starts off and its segments switch it") {
+	ui::SettingsScreen screen;
+	screen.setBounds(0.0f, 0.0f, 900.0f, 600.0f);
+	const auto click = [&screen](visage::Bounds b) {
+		visage::MouseEvent e;
+		e.position = { b.x() + b.width() * 0.5f, b.y() + b.height() * 0.5f };
+		screen.mouseDown(e);
+	};
+	const visage::Bounds on = screen.wheelKnobsSegmentBounds(0);
+	const visage::Bounds off = screen.wheelKnobsSegmentBounds(1);
+	CHECK(screen.panelBounds().contains(visage::Point { off.right() - 1.0f, off.y() + 1.0f }));
+	CHECK(on.x() >= screen.tooltipSegmentBounds(1).right());
+	REQUIRE_FALSE(ui::wheelTurnsKnobs());
+	click(on);
+	CHECK(ui::wheelTurnsKnobs());
+	click(off);
+	CHECK_FALSE(ui::wheelTurnsKnobs());
+}
+

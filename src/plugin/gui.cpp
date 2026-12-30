@@ -71,6 +71,7 @@
 #include "plugin/ui/chrome_hue_prefs.h"
 #include "plugin/ui/window_controls_side_prefs.h"
 #include "plugin/ui/emitters_front_prefs.h"
+#include "plugin/ui/wheel_knobs_prefs.h"
 #include "plugin/ui/full_redraw.h"
 #include "plugin/ui/open_url.h"
 #include "plugin/ui/settings_screen.h"
@@ -353,6 +354,7 @@ struct Gui::Impl : ModStateHolder, WatcherHolder, PluginWindow::Client {
 	std::unique_ptr<AccentHueWatch> accentHueWatch;
 	/// WRITES THE WINDOW-CONTROLS SIDE INTO `prefs` whoever changes it (`window_controls_side_prefs.h`, backlog OD). After `prefs`.
 	std::unique_ptr<WindowControlsSideWatch> windowControlsSideWatch;
+	std::unique_ptr<WheelKnobsWatch> wheelKnobsWatch; ///< the wheel turns knobs (`wheel_knobs.h`)
 	std::unique_ptr<EmittersFrontWatch> emittersFrontWatch; ///< arps sent to front of chain (`emitters_front.h`)
 	std::unique_ptr<FullRedrawWatch> fullRedrawWatch; ///< repaint partial or every frame (`full_redraw.h`)
 
@@ -1837,6 +1839,10 @@ bool Gui::create(const char* api, bool isFloating) noexcept {
 		impl_->windowControlsSideWatch = keepWindowControlsSideIn(impl_->prefs);
 	}
 	// ARPS SENT TO FRONT OF CHAIN, likewise: the stored choice, else ON.
+	restoreWheelTurnsKnobs(impl_->prefs);
+	if (impl_->wheelKnobsWatch == nullptr) {
+		impl_->wheelKnobsWatch = keepWheelTurnsKnobsIn(impl_->prefs);
+	}
 	restoreEmittersToFront(impl_->prefs);
 	if (impl_->emittersFrontWatch == nullptr) {
 		impl_->emittersFrontWatch = keepEmittersToFrontIn(impl_->prefs);
