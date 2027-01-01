@@ -21,7 +21,10 @@ something that bends its neighbours.
   direction, fades and, if it wants one, loop. A layer's settings are its own and are not modulated; the
   controls on the card apply on top of every layer (its Start and End are shares of the layer's part of
   the file), so moving or modulating one moves them all. No layer is special, and a Sample with one
-  untouched layer is a plain sample. Only the first layer sounds until the layer select is built.
+  untouched layer is a plain sample.
+- **Layer picks which one a note plays:** its travel is shared out evenly among the layers, and a note
+  takes its layer as it starts and keeps it, so a modulated Layer gives each new note its own. It appears
+  from two layers up; the plot and the file's name show the layer it is set to, and a load replaces that one.
 - **The hero:** the picture of what the kind plays: the wave mix, the table's surface, or the file's
   waveform with its markers. Controls sit on or under it.
 

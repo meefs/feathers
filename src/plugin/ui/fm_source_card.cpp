@@ -346,7 +346,7 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		samplePicture_ = std::make_unique<FmSamplePicture>(
 		    [this] {
 			    const void* s = tableStorage();
-			    return s != nullptr ? fsrc::samplePeaks(s) : std::vector<float> {};
+			    return s != nullptr ? fsrc::samplePeaks(s, shownLayer()) : std::vector<float> {};
 		    },
 		    controlAt(smpStartAt_), controlAt(smpEndAt_), controlAt(smpLoopAt_), [this](const std::string& path) { loadDroppedSample(path); });
 		addChild(samplePicture_.get());
@@ -355,7 +355,7 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		SampleStrip::Roads roads;
 		roads.peaks = [this] {
 			const void* s = tableStorage();
-			return s != nullptr ? fsrc::samplePeaks(s) : std::vector<float> {};
+			return s != nullptr ? fsrc::samplePeaks(s, shownLayer()) : std::vector<float> {};
 		};
 		roads.label = [] { return std::string(); }; // the file's name is a frame of the card's, drawn over the wave
 		roads.labelOverWave = true;
@@ -366,15 +366,15 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		roads.crossfade = &control(fsrc::Param::SampleCrossfade);
 		roads.seconds = [this] {
 			const void* s = tableStorage();
-			return s != nullptr ? fsrc::sampleSeconds(s) : 0.0;
+			return s != nullptr ? fsrc::sampleSeconds(s, shownLayer()) : 0.0;
 		};
 		roads.peaksIn = [this](double lo, double hi, int columns) {
 			const void* s = tableStorage();
-			return s != nullptr ? fsrc::samplePeaksSpan(s, lo, hi, columns) : std::vector<float> {};
+			return s != nullptr ? fsrc::samplePeaksSpan(s, lo, hi, columns, shownLayer()) : std::vector<float> {};
 		};
 		roads.serial = [this] {
 			const void* s = tableStorage();
-			return s != nullptr ? fsrc::sampleSerial(s) : uint64_t { 0 };
+			return s != nullptr ? fsrc::sampleSerial(s, shownLayer()) : uint64_t { 0 };
 		};
 		roads.zoomable = true;
 		roads.offset = &control(fsrc::Param::SampleOffset);
@@ -430,6 +430,9 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		sampleLoop_ = std::make_unique<ValueBox>(controlAt(smpLoopAt_), "Loop"); // the house dropdown: its menu shows Off, Forward and Ping-pong before one is applied (`showChoiceMenu`)
 		sampleLoop_->setCompact(true);
 		addChild(sampleLoop_.get());
+		// WHICH LAYER A NOTE PLAYS, from two layers up: the readout is its number of how many, and the plot shows its file.
+		sampleLayer_ = makeKnob(static_cast<size_t>(fsrc::Param::SampleLayer), "Layer");
+		sampleLayer_->setReadoutOverride([this] { return std::to_string(shownLayer() + 1) + " of " + std::to_string(layerCount()); });
 		sampleStyle_ = std::make_unique<SegmentedControl>(control(fsrc::Param::SamplePlayStyle), registry, std::span<const char* const>(fsrc::kSamplePlayStyleNames), notifier_);
 		addChild(sampleStyle_.get());
 	}
@@ -622,6 +625,15 @@ void FmSourceCard::layOutWarps(bool open, float rackY) {
 	}
 }
 
+int FmSourceCard::layerCount() const {
+	const void* storage = tableStorage();
+	return storage != nullptr ? fsrc::sampleLayerCount(storage) : 0;
+}
+
+int FmSourceCard::shownLayer() const {
+	return fsrc::layerAtShare(static_cast<float>(control(fsrc::Param::SampleLayer).value()), layerCount());
+}
+
 void FmSourceCard::resized() { layOut(); }
 
 void FmSourceCard::foldedChanged() { layOut(); }
@@ -656,6 +668,8 @@ void FmSourceCard::layOut() {
 	const bool open = !folded();
 	const int kind = kindNow();
 	laidOutKind_ = kind;
+	const bool layered = kind == kSampleKind && layerCount() > 1;
+	laidOutLayered_ = layered;
 	const bool table = kind == 3;
 	const bool sample = kind == kSampleKind && load_ != nullptr;
 	const bool surface = kind == 0 || table; // the kinds with a picture and a pitch
@@ -738,8 +752,10 @@ void FmSourceCard::layOut() {
 			top.setVisible(open && sample);
 			bottom.setVisible(open && sample);
 		};
-		stack(*sampleSpeed_, *sampleKeyFollow_, 1);
+		// WITH LAYERS, THE LAYER KNOB STANDS BESIDE LEVEL, and Play and Reverse go down to the Loop's row.
+		stack(*sampleSpeed_, *sampleKeyFollow_, layered ? 2 : 1);
 		stack(*samplePlay_, *sampleReverse_, 2);
+		place(*sampleLayer_, 1, layered);
 	}
 	{
 		std::vector<visage::Frame*> chips;
@@ -768,7 +784,16 @@ void FmSourceCard::layOut() {
 		sampleRoot_->setVisible(open && sample);
 		sampleLoop_->setVisible(open && sample);
 		if (sample) {
-			sampleLoop_->setBounds(left, y, width, kBoxHeight);
+			if (layered) {
+				const float loop = std::floor((width - 2.0f * kBoxGap) * 0.4f);
+				const float play = std::floor((width - 2.0f * kBoxGap) * 0.32f);
+				sampleLoop_->setBounds(left, y, loop, kBoxHeight);
+				samplePlay_->setBounds(left + loop + kBoxGap, y, play, kBoxHeight);
+				sampleReverse_->setBounds(left + loop + play + 2.0f * kBoxGap, y, width - loop - play - 2.0f * kBoxGap, kBoxHeight);
+			}
+			else {
+				sampleLoop_->setBounds(left, y, width, kBoxHeight);
+			}
 			y += kBoxHeight + kRowGap;
 			const float root = std::floor((width - kBoxGap) * 0.5f);
 			sampleRoot_->setBounds(left, y, root, kBoxHeight);
@@ -880,7 +905,7 @@ bool FmSourceCard::updateContent() {
 			b->setDisabledReason("Raw plays the file as it is: one part, with no stack.");
 		}
 	}
-	if (kindNow() != laidOutKind_ || warpSignature() != laidWarps_) {
+	if (kindNow() != laidOutKind_ || warpSignature() != laidWarps_ || (kindNow() == kSampleKind && layerCount() > 1) != laidOutLayered_) {
 		const bool kindChanged = kindNow() != laidOutKind_;
 		layOut();
 		if (kindChanged) {
@@ -944,7 +969,7 @@ FmSourceCard::DrawnSample FmSourceCard::drawnSampleNow() const {
 	out.line = sampleLine_;
 	if (const void* storage = tableStorage(); storage != nullptr) {
 		uint64_t serial = 0;
-		(void)fsrc::adoptedSample(storage, &serial);
+		(void)fsrc::adoptedLayer(storage, shownLayer(), &serial, nullptr);
 		out.serial = serial;
 	}
 	out.loop = control(fsrc::Param::SampleLoop).value();
@@ -1216,17 +1241,17 @@ void FmSourceCard::tellSample() {
 	else if (std::string failed = fsrc::sampleLoadFailure(storage); !failed.empty()) {
 		line = std::move(failed); // until the next good load: what was handed over and why it was not taken
 	}
-	else if (const std::string why = fsrc::sampleUnavailableReason(storage); !why.empty()) {
-		line = fsrc::sampleName(storage).empty() ? why : fsrc::sampleName(storage) + ": " + why;
+	else if (const std::string why = fsrc::sampleUnavailableReason(storage, shownLayer()); !why.empty()) {
+		line = fsrc::sampleName(storage, shownLayer()).empty() ? why : fsrc::sampleName(storage, shownLayer()) + ": " + why;
 	}
 	else {
-		line = fsrc::sampleName(storage);
-		if (const std::string note = fsrc::sampleSessionNote(storage); !note.empty()) {
+		line = fsrc::sampleName(storage, shownLayer());
+		if (const std::string note = fsrc::sampleSessionNote(storage, shownLayer()); !note.empty()) {
 			line += " · " + note;
 		}
 	}
 	sampleLine_ = line;
-	const bool plays = storage != nullptr && fsrc::hasSample(storage) && fsrc::sampleUnavailableReason(storage).empty() && fsrc::sampleLoadFailure(storage).empty();
+	const bool plays = storage != nullptr && fsrc::hasSample(storage, shownLayer()) && fsrc::sampleUnavailableReason(storage, shownLayer()).empty() && fsrc::sampleLoadFailure(storage).empty();
 	const bool available = storage != nullptr && FileDialog::available(); // live wherever a file dialog can be opened, with a file or without; elsewhere a drop on the plot loads
 	// THE PLOT PAINTS THE NAME AND LOAD, so it is told only when one of them changed: this runs every tick, and a plot repainted every tick costs a repaint of the editor under a full-redraw build.
 	bool changed = false;
@@ -1264,7 +1289,7 @@ bool FmSourceCard::loadSampleFile(const std::string& path) {
 	if (storage == nullptr) {
 		return false;
 	}
-	const fsrc::SampleLoad result = fsrc::loadSample(storage, path);
+	const fsrc::SampleLoad result = fsrc::loadSample(storage, path, shownLayer());
 	if (!result.ok) {
 		if (notifier_ != nullptr) {
 			notifier_->say("Not loaded: " + result.reason);
@@ -1275,7 +1300,7 @@ bool FmSourceCard::loadSampleFile(const std::string& path) {
 	}
 	host_.bodyEdited(device_);
 	if (notifier_ != nullptr) {
-		notifier_->say("Loaded " + fsrc::sampleName(storage));
+		notifier_->say("Loaded " + fsrc::sampleName(storage, shownLayer()));
 	}
 	(void)updateContent();
 	redraw();
@@ -1314,7 +1339,7 @@ std::vector<fsrc::Param> FmSourceCard::addressedParamsForTest() const {
 	return { fsrc::Param::Enabled, fsrc::Param::Kind, fsrc::Param::Sine, fsrc::Param::Triangle, fsrc::Param::Saw, fsrc::Param::Square, fsrc::Param::PitchOct, fsrc::Param::PitchSemi,
 		     fsrc::Param::Coarse, fsrc::Param::Fine, fsrc::Param::Level, fsrc::Param::Phase, fsrc::Param::Color, fsrc::Param::Octave, fsrc::Param::Warp1Type, fsrc::Param::Warp1Amount, fsrc::Param::Warp1Var, fsrc::Param::Warp1In, fsrc::Param::Warp2Type, fsrc::Param::Warp2Var, fsrc::Param::Warp2Amount, fsrc::Param::Warp2In, fsrc::Param::RatioNum, fsrc::Param::RatioDen, fsrc::Param::StackCount, fsrc::Param::StackDetune, fsrc::Param::StackSpread, fsrc::Param::Table, fsrc::Param::Position, fsrc::Param::RemoveFund, fsrc::Param::FrameNorm, fsrc::Param::Poly,
 		     fsrc::Param::SampleRoot, fsrc::Param::SampleStart, fsrc::Param::SampleEnd, fsrc::Param::SampleLoop, fsrc::Param::SamplePlay, fsrc::Param::SampleLoopStart, fsrc::Param::SampleLoopEnd,
-		     fsrc::Param::SampleCrossfade, fsrc::Param::SampleFadeIn, fsrc::Param::SampleFadeOut, fsrc::Param::SampleSpeed, fsrc::Param::SampleReverse, fsrc::Param::SampleKeyFollow, fsrc::Param::SamplePlayStyle, fsrc::Param::SampleOffset };
+		     fsrc::Param::SampleCrossfade, fsrc::Param::SampleFadeIn, fsrc::Param::SampleFadeOut, fsrc::Param::SampleSpeed, fsrc::Param::SampleReverse, fsrc::Param::SampleKeyFollow, fsrc::Param::SamplePlayStyle, fsrc::Param::SampleOffset, fsrc::Param::SampleLayer };
 }
 
 visage::Frame* FmSourceCard::frameOfForTest(size_t index) const {
@@ -1370,6 +1395,9 @@ visage::Frame* FmSourceCard::frameOfForTest(size_t index) const {
 	}
 	if (index == static_cast<size_t>(fsrc::Param::SampleOffset) && sampleStrip_ != nullptr) {
 		return sampleStrip_.get(); // the bar along the plot's bottom edge
+	}
+	if (index == static_cast<size_t>(fsrc::Param::SampleLayer) && sampleLayer_ != nullptr) {
+		return sampleLayer_.get();
 	}
 	if (index == static_cast<size_t>(fsrc::Param::SamplePlayStyle) && sampleStyle_ != nullptr) {
 		return sampleStyle_.get();
@@ -1433,6 +1461,7 @@ visage::Frame* FmSourceCard::widgetForTest(fsrc::Param p) const {
 	case fsrc::Param::SampleLoop: return sampleLoop_.get();
 	case fsrc::Param::SamplePlayStyle: return sampleStyle_.get();
 	case fsrc::Param::SampleOffset: return sampleStrip_.get();
+	case fsrc::Param::SampleLayer: return sampleLayer_.get();
 	case fsrc::Param::Warp1Type:
 	case fsrc::Param::Warp1Var:
 	case fsrc::Param::Warp1In:

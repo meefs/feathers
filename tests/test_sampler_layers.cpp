@@ -251,7 +251,8 @@ struct ToneFile {
 	std::string path;
 	std::vector<double> hz;
 	explicit ToneFile(std::vector<double> tones) : hz(std::move(tones)) {
-		path = (std::filesystem::temp_directory_path() / ("feathers-layer-tone-" + std::to_string(::getpid()) + "-" + std::to_string(hz.size()) + ".wav")).string();
+		static int made = 0;
+		path = (std::filesystem::temp_directory_path() / ("feathers-layer-tone-" + std::to_string(::getpid()) + "-" + std::to_string(made++) + ".wav")).string();
 		const auto channels = static_cast<uint32_t>(hz.size());
 		const auto bytes = static_cast<uint32_t>(kFrames * 4 * channels);
 		std::vector<uint8_t> b;
@@ -322,10 +323,10 @@ TEST_CASE("sampler ears: outside an FM lane a two-channel file plays its left ch
 		o.run(70, out);
 		const std::vector<float> l = ear(out, 0);
 		const std::vector<float> r = ear(out, 1);
-		CHECK(toneIn(l, 320.0) == doctest::Approx(0.5).epsilon(0.02));
+		CHECK(toneIn(l, 320.0) == doctest::Approx(0.5).epsilon(0.01));
 		CHECK(toneIn(l, 800.0) < 0.001);
 		if (stereo) {
-			CHECK(toneIn(r, 800.0) == doctest::Approx(0.5).epsilon(0.02));
+			CHECK(toneIn(r, 800.0) == doctest::Approx(0.5).epsilon(0.01));
 			CHECK(toneIn(r, 320.0) < 0.001);
 		}
 		else {
@@ -500,8 +501,8 @@ TEST_CASE("sampler layers, by ear: a trimmed layer plays its part of the file an
 	LayerSettings quiet;
 	quiet.gainDb = -12.0f;
 	const std::vector<float> q = render(quiet, 0.0f, 1.0f);
-	CHECK(toneIn(ear(q, 0), 320.0) == doctest::Approx(0.5 * 0.2511886).epsilon(0.02));
-	CHECK(toneIn(ear(q, 1), 800.0) == doctest::Approx(0.5 * 0.2511886).epsilon(0.02));
+	CHECK(std::fabs(toneIn(ear(q, 0), 320.0) - 0.5 * 0.2511886) < 0.0025);
+	CHECK(std::fabs(toneIn(ear(q, 1), 800.0) - 0.5 * 0.2511886) < 0.0025);
 }
 
 TEST_CASE("sampler layers: the set — a load at the count adds a layer, a load into one keeps its settings, and layers move and go by their place") {
@@ -656,4 +657,124 @@ TEST_CASE("sampler layers: an edit of a layer under a held note is heard from th
 		worst = std::max(worst, std::fabs(edited[i] - 0.1f * plain[i])); // the same frames of the file, a tenth as loud: the read went on
 	}
 	CHECK(worst < 1.0e-4f);
+}
+
+namespace {
+
+/// THREE LAYERS, a tone each: 320, 800 and 1280 Hz (each a whole number of cycles in the 3000 frames `toneIn` measures).
+struct Three {
+	ToneFile a { { 320.0 } };
+	ToneFile b { { 800.0, 800.0 } };
+	ToneFile c { { 1280.0 } };
+	void into(Osc& o) const {
+		REQUIRE(fs::loadSample(o.storage, a.path, 0).ok);
+		REQUIRE(fs::loadSample(o.storage, b.path, 1).ok);
+		REQUIRE(fs::loadSample(o.storage, c.path, 2).ok);
+		o.set(P::SamplePlayStyle, 2.0f);
+	}
+};
+/// WHICH LAYER `out` is (-1: none of them, or more than one), by the left ear's tones.
+int layerHeard(const std::vector<float>& out) {
+	const std::vector<float> l = ear(out, 0);
+	int which = -1;
+	const double hz[3] = { 320.0, 800.0, 1280.0 };
+	for (int i = 0; i < 3; ++i) {
+		const double level = toneIn(l, hz[i]);
+		if (level > 0.45) {
+			which = which == -1 ? i : -2;
+		}
+		else if (level > 0.005) {
+			return -1;
+		}
+	}
+	return std::max(which, -1);
+}
+
+} // namespace
+
+TEST_CASE("sampler Layer: its travel is shared out evenly, and the note plays the layer it stands on alone") {
+	const Three files;
+	for (const auto& [share, want] : std::vector<std::pair<float, int>> { { 0.0f, 0 }, { 0.33f, 0 }, { 0.34f, 1 }, { 0.66f, 1 }, { 0.67f, 2 }, { 1.0f, 2 } }) {
+		CAPTURE(share);
+		Osc o;
+		files.into(o);
+		o.set(P::SampleLayer, share);
+		o.note(64.0f, true);
+		std::vector<float> out;
+		o.run(70, out);
+		CHECK(layerHeard(out) == want);
+	}
+	CHECK(fs::layerAtShare(0.9f, 0) == 0);
+	CHECK(fs::layerAtShare(0.9f, 1) == 0);
+}
+
+TEST_CASE("sampler Layer: a note takes its layer as it starts and keeps it — while Layer moves, and while the layers are moved about — and the next note takes the new one") {
+	const Three files;
+	Osc o;
+	files.into(o);
+	o.set(P::SampleLayer, 0.5f);
+	o.note(64.0f, true);
+	std::vector<float> out;
+	o.run(8, out);
+	o.set(P::SampleLayer, 1.0f);
+	o.run(8, out);
+	REQUIRE(fs::moveSampleLayer(o.storage, 1, 0)); // the sounding layer to the front
+	o.run(8, out);
+	REQUIRE(fs::removeSampleLayer(o.storage, 1)); // and another one gone
+	o.run(46, out);
+	CHECK(layerHeard(out) == 1);
+	o.note(64.0f, false);
+	o.run(1, out);
+	o.note(64.0f, true);
+	out.clear();
+	o.run(70, out);
+	CHECK(layerHeard(out) == 2);
+}
+
+TEST_CASE("sampler Layer: a modulation that reaches the row after the note began, before it has rendered, picks the layer, and nothing of the other is heard; a key let go by then stays let go") {
+	const Three files;
+	const auto render = [&](bool late, bool letGo) {
+		Osc o;
+		files.into(o);
+		o.set(P::SampleLoop, 1.0f);
+		o.set(P::SamplePlay, 1.0f);
+		std::vector<float> warm;
+		o.run(1, warm); // the set is adopted, as it is in a running engine
+		if (!late) {
+			o.set(P::SampleLayer, 1.0f);
+		}
+		o.note(64.0f, false);
+		o.note(64.0f, true);
+		if (letGo) {
+			o.note(64.0f, false);
+		}
+		if (late) {
+			o.set(P::SampleLayer, 1.0f);
+		}
+		std::vector<float> out;
+		o.run(130, out);
+		return out;
+	};
+	CHECK(render(true, false) == render(false, false));
+	CHECK(render(true, true) == render(false, true));
+	CHECK(render(false, true) != render(false, false));
+}
+
+TEST_CASE("sampler Layer: a held note's layer removed gives way to the one Layer stands on; an undo of an edit, which loads the whole body again, leaves the note on its own") {
+	const Three files;
+	const auto render = [&](const std::function<void(Osc&)>& then) {
+		Osc o;
+		files.into(o);
+		o.set(P::SampleLayer, 0.5f);
+		o.note(64.0f, true);
+		std::vector<float> out;
+		o.run(8, out);
+		o.set(P::SampleLayer, 0.0f);
+		then(o);
+		o.run(62, out);
+		return out;
+	};
+	// Measured well past the change, so what was heard before it counts for nothing: frames 1000 on, the change at 512.
+	CHECK(layerHeard(render([](Osc& o) { REQUIRE(loadBody(o.storage, bodyOf(o.storage))); })) == 1);
+	CHECK(layerHeard(render([](Osc& o) { REQUIRE(fs::removeSampleLayer(o.storage, 1)); })) == 0);
 }

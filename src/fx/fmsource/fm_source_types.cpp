@@ -89,6 +89,7 @@ Settings stateOf(const Row& row, size_t fieldsPresent) {
 	s.sampleKeyFollow = rangedOr(row, fieldsPresent, Param::SampleKeyFollow);
 	s.samplePlayStyle = choiceOr(row, fieldsPresent, Param::SamplePlayStyle);
 	s.sampleOffset = rangedOr(row, fieldsPresent, Param::SampleOffset);
+	s.sampleLayer = rangedOr(row, fieldsPresent, Param::SampleLayer);
 	for (size_t w = 0; w < kWarpSlots; ++w) {
 		const size_t at = static_cast<size_t>(Param::Warp1Type) + 4 * w;
 		s.warp[w].type = choiceOr(row, fieldsPresent, static_cast<Param>(at));
@@ -140,6 +141,7 @@ Row rowOf(const Settings& s) {
 	row[static_cast<size_t>(Param::SampleKeyFollow)] = s.sampleKeyFollow;
 	row[static_cast<size_t>(Param::SamplePlayStyle)] = static_cast<float>(s.samplePlayStyle);
 	row[static_cast<size_t>(Param::SampleOffset)] = s.sampleOffset;
+	row[static_cast<size_t>(Param::SampleLayer)] = s.sampleLayer;
 	for (size_t w = 0; w < kWarpSlots; ++w) {
 		const size_t at = static_cast<size_t>(Param::Warp1Type) + 4 * w;
 		row[at] = static_cast<float>(s.warp[w].type);

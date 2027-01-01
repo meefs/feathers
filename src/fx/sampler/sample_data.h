@@ -97,6 +97,8 @@ struct LayerSettings {
 /// new file), and its settings.
 struct SampleLayer {
 	uint64_t serial = 0;
+	/// THE LAYER ITSELF, whatever its place, its file or its settings become: what a sounding note holds on to.
+	uint64_t id = 0;
 	std::shared_ptr<const SampleBuffers> buffers;
 	LayerSettings settings;
 	[[nodiscard]] bool empty() const noexcept { return buffers == nullptr || buffers->frames == 0; }

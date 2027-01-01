@@ -116,6 +116,8 @@ enum class Param : int {
 	SamplePlayStyle,
 	/// OFFSET (appended): slides Start, End and the loop's points together by a share of the file (see `sampleOffsetShift`).
 	SampleOffset,
+	/// LAYER (appended): which of the file's layers a note plays, as a share of them all (see `layerAtShare`), taken when the note starts.
+	SampleLayer,
 	kCount,
 };
 
@@ -211,6 +213,7 @@ struct Settings {
 	float sampleKeyFollow = 1.0f;
 	int samplePlayStyle = 0; ///< 0 Keyed, 1 Fixed, 2 Raw
 	float sampleOffset = 0.0f; ///< -1 .. 1, a share of the file the region slides by
+	float sampleLayer = 0.0f; ///< 0 .. 1, a share of the layers
 	std::array<Warp, kWarpSlots> warp {};
 
 	friend bool operator==(const Settings&, const Settings&) = default;
@@ -421,6 +424,10 @@ inline constexpr device::ParamDesc kParamDescs[] = {
      .unit = device::Unit::Percent, .names = {}, .modulatable = true,
      .tooltip = "Slides the whole region, Start, End and the loop's points together, by a share of the file. It stops where the region meets either end of the file: the region keeps its length.",
      .gateControl = kKindControl, .gateMask = kSampleOnly, .centred = true},
+    {.key = "fmsrc_smp_layer", .name = "Oscillator Sample Layer", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false,
+     .unit = device::Unit::Percent, .names = {}, .modulatable = true,
+     .tooltip = "Which layer a note plays. The travel is shared out evenly among the layers, first to last. A note takes its layer when it starts and keeps it, so a sweep or a random modulation gives each new note its own.",
+     .gateControl = kKindControl, .gateMask = kSampleOnly},
 };
 static_assert(std::size(kParamDescs) == static_cast<size_t>(Param::kCount));
 
@@ -430,6 +437,11 @@ static_assert(std::size(kParamDescs) == static_cast<size_t>(Param::kCount));
 	const double s = std::clamp(start, 0.0, 1.0);
 	const double e = end > s ? std::min(end, 1.0) : 1.0;
 	return std::clamp(offset, -s, std::max(1.0 - e, 0.0));
+}
+
+/// **THE LAYER A SHARE OF THE TRAVEL PICKS** among `count` (0 with none): equal parts, so an even modulation is even among the layers; the top is the last one's.
+[[nodiscard]] inline int layerAtShare(float share, int count) noexcept {
+	return count > 1 ? std::clamp(static_cast<int>(share * static_cast<float>(count)), 0, count - 1) : 0;
 }
 
 extern const device::AudioOps kAudioOps;
@@ -480,6 +492,13 @@ void adoptSample(void* storage) noexcept;
 /// THE SAME, of layer `layer`, with its settings (null where there is no such layer); and the serial of the SET in use, which moves at every edit of any layer (0 with none).
 [[nodiscard]] fmx::SampleView adoptedLayer(const void* storage, int layer, uint64_t* serial, const sampler::LayerSettings** settings) noexcept;
 [[nodiscard]] uint64_t adoptedSetSerial(const void* storage) noexcept;
+/// **THE LAYER A NOTE HOLDS**, one for each voice and oscillator. `fresh` (the note has rendered nothing yet) takes the one `share` picks in the set in use; after that the note keeps that layer wherever it is
+/// moved to, and only where it is gone does it take the one `share` picks now. Returns its place. AUDIO THREAD; nothing allocated.
+struct LayerLatch {
+	uint64_t id = 0;
+	int at = 0;
+};
+int latchLayer(const void* storage, LayerLatch& latch, float share, bool fresh) noexcept;
 
 /// THE OSCILLATOR'S BODY: the imported table's bytes exactly as before when it holds no sample (so a patch without one is unchanged), and with a sample both, behind a small header:
 /// a 4-byte magic, then each half led by its u32 length. ONE NEUTRAL LAYER IS THAT SAME BODY. More layers, or settings on one, take a second magic: the table's half, the count, then each layer's settings

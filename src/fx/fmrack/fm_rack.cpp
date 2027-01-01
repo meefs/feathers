@@ -129,6 +129,7 @@ public:
 		joint_.resize(voices);
 		startPending_.assign(voices, 1);
 		gateHeld_.assign(voices, 0);
+		layerLatch_.assign(voices, {});
 		forEachLane([&](rack::InnerChain& c) { c.setVoices(voices); });
 	}
 	void noteOn(size_t voice) {
@@ -367,7 +368,8 @@ public:
 		}
 	}
 
-	[[nodiscard]] bool sourceControls(size_t laneIndex, size_t voice, fmx::Controls& c) {
+	/// `fresh`: the voice begins a note this block, so each Sample oscillator takes the layer its Layer picks now; otherwise it keeps the one the note took.
+	[[nodiscard]] bool sourceControls(size_t laneIndex, size_t voice, bool fresh, fmx::Controls& c) {
 		const size_t at = sourceSlot(laneIndex);
 		if (at == rack::RackEngine::kNoSlot) {
 			return false;
@@ -386,7 +388,8 @@ public:
 		}
 		const rack::Slot& heldOsc = lane(laneIndex)->engine().slotAtLane(at);
 		// An Oscillator of kind Wavetable reads its table exactly as the Wavetable device does: the built-in, or what its holder adopted at the drain.
-		c.slot[laneIndex] = fmsource::slotControlsOfOscillator(s, heldOsc.storage.get());
+		const int layer = fmsource::latchLayer(heldOsc.storage.get(), layerLatch_[voice][laneIndex], s.sampleLayer, fresh);
+		c.slot[laneIndex] = fmsource::slotControlsOfOscillator(s, heldOsc.storage.get(), layer);
 		rightEars(laneIndex, at, voice, c.slot[laneIndex]);
 		fmsource::addWarpRoutes(c, laneIndex, s);
 		return true;
@@ -519,11 +522,18 @@ public:
 		if (voice >= joint_.size()) {
 			return;
 		}
+		// A KEY STRUCK ON A VOICE WHOSE KEY WAS UP IS A NEW NOTE, though no note-on reached this holder (`resetVoice` is the new voice's; a mono move that retriggers a voice no longer gated, or a re-used id, reaches
+		// only the voice manager's own roads): the gate rising after a block that saw it fall begins the voice again, so a One-shot (or a Gated sample whose release is latched) starts from the play point
+		// and does not run on, released, until it has run off the file. A key held throughout (a legato move, a glide) is no edge.
+		if (startPending_[voice] == 0 && joint_[voice].started() && gateHeld_[voice] == 0 && note.gate) {
+			startPending_[voice] = 1;
+		}
+		const bool fresh = startPending_[voice] != 0 || !joint_[voice].started();
 		fmx::Controls c;
 		bool any = false;
 		for (size_t i = 0; i < kLaneCount; ++i) {
 			c.slot[i] = fmsource::offSlot();
-			if (sourceControls(i, voice, c)) {
+			if (sourceControls(i, voice, fresh, c)) {
 				any = true;
 			}
 		}
@@ -578,13 +588,7 @@ public:
 		c.width = state.width;
 		c.snap = state.snap;
 		const double hz = 440.0 * std::exp2((static_cast<double>(note.pitchSemitones) - 69.0) / 12.0);
-		// A KEY STRUCK ON A VOICE WHOSE KEY WAS UP IS A NEW NOTE, though no note-on reached this holder (`resetVoice` is the new voice's; a mono move that retriggers a voice no longer gated, or a re-used id, reaches
-		// only the voice manager's own roads): the gate rising after a block that saw it fall begins the voice again, so a One-shot (or a Gated sample whose release is latched) starts from the play point
-		// and does not run on, released, until it has run off the file. A key held throughout (a legato move, a glide) is no edge.
-		if (startPending_[voice] == 0 && gv.started() && gateHeld_[voice] == 0 && note.gate) {
-			startPending_[voice] = 1;
-		}
-		if (startPending_[voice] != 0 || !gv.started()) {
+		if (fresh) {
 			gv.begin(c, rate_, hz, fmsource::noiseSeedFor(voice, note.pitchSemitones));
 			recordVoiceCost(voice); // what the kernel took at this start
 			startPending_[voice] = 0;
@@ -911,6 +915,8 @@ private:
 	std::vector<uint8_t> startPending_;
 	/// EACH OUTER VOICE'S KEY AS ITS LAST BLOCK SAID IT: its fall is the release (`renderJoint`).
 	std::vector<uint8_t> gateHeld_;
+	/// THE SAMPLE LAYER EACH OUTER VOICE'S NOTE TOOK, for each lane's oscillator.
+	std::vector<std::array<fmsource::LayerLatch, kLaneCount>> layerLatch_;
 	std::array<std::atomic<uint8_t>, kLaneCount> sendClass_ {}; ///< `CanSend` of each lane, packed (path, reason << 4), refreshed at the drain
 	std::array<std::atomic<uint8_t>, kLaneCount> senderPosition_ {}; ///< the lane position of each lane's sound-maker
 	std::array<size_t, kLaneCount> generatorSlot_ {};               ///< the engine slot of a post lane's generator (the tap follows it)

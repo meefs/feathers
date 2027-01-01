@@ -295,6 +295,7 @@ private:
 	DeviceInstanceId device_ = kNoInstance;
 	Notifier* notifier_ = nullptr;
 	int laidOutKind_ = -1;
+	bool laidOutLayered_ = false; ///< laid out for two layers or more
 
 	mutable std::vector<std::unique_ptr<DeviceControl>> controls_;
 	std::unique_ptr<ValueBox> kind_;
@@ -345,6 +346,9 @@ private:
 	/// **WHAT THE TWO SAMPLE PICTURES (the mini wave and the strip) LAST DREW**: compared, never assumed. A swap to another file of the same name leaves the line
 	/// as it was, so the line alone cannot say the picture is stale; the sample in use's serial moves with every swap, and the controls the pictures draw
 	/// (Loop, Start, End, the loop's points and the crossfade) are part of it too.
+	/// HOW MANY LAYERS THE SAMPLE HAS, and the one Layer's set value stands on: the one the plot and the name show, and a load replaces.
+	[[nodiscard]] int layerCount() const;
+	[[nodiscard]] int shownLayer() const;
 	struct DrawnSample {
 		uint64_t serial = 0;
 		std::string line;
@@ -387,6 +391,7 @@ private:
 	std::unique_ptr<SegmentedControl> octave_;
 	/// THE SAMPLE'S PLAY STYLE (Keyed, Fixed, Raw): every choice on the face, under the pitch rows of the Sample kind.
 	std::unique_ptr<SegmentedControl> sampleStyle_;
+	std::unique_ptr<Knob> sampleLayer_; ///< which layer a note plays: shown from two layers up
 	std::array<std::unique_ptr<FmWarpBox>, fx::fmsource::kWarpSlots> warpBox_;
 	std::array<std::unique_ptr<Knob>, fx::fmsource::kWarpSlots> warpAmount_;
 	std::array<bool, fx::fmsource::kWarpSlots> amountLive_ {};

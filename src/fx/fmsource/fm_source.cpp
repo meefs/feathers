@@ -91,7 +91,7 @@ struct OpsFmSource : wavetable::UserHolder {
 		}
 		// ALONE (outside an FM lane) THE OSCILLATOR PLAYS ITS OWN SAMPLE, adopted at its block's start (`process`); an imported table is still silent here, as the Wavetable device's is (no
 		// table is adopted outside a holder, so the adopted table is none).
-		c.slot[0] = slotControlsOfOscillator(state, this);
+		c.slot[0] = slotControlsOfOscillator(state, this, layer.at);
 		c.master = 1.0f;
 		c.width = 0.0f;
 		c.snap = false;
@@ -102,8 +102,37 @@ struct OpsFmSource : wavetable::UserHolder {
 	/// differs between the ears, so anything else is one signal to both, as cheap as it was. Once on it stays on until the next note begins: a Spread turned
 	/// to nothing ramps there, and a file swapped for a mono one leaves no step.
 	bool stereo = false;
+	/// THE LAYER THE NOTE PLAYS, still to be settled until its first block renders: the note's own modulation may reach the row after the note began.
+	LayerLatch layer;
+	bool layerPending = true;
+	/// THE KEY LET GO since the note began (a note begun again before it rendered is let go again).
+	bool released = false;
+	void letGo() {
+		released = true;
+		voice.release();
+	}
+	/// THE CONTROLS CHANGED. A note that has rendered nothing and now picks another layer begins again on it, so nothing of the first is ramped from.
+	void controlsChanged() {
+		if (!voice.started()) {
+			return;
+		}
+		if (layerPending) {
+			LayerLatch now;
+			(void)latchLayer(this, now, state.sampleLayer, true);
+			if (now.id != layer.id) {
+				const bool up = released;
+				begin();
+				if (up) {
+					letGo();
+				}
+				return;
+			}
+		}
+		voice.setControls(controlsForVoice());
+	}
 	/// THE CONTROLS FOR THE VOICE (`controlsOf`), noting whether they need the two ears.
 	[[nodiscard]] fmx::Controls controlsForVoice() {
+		(void)latchLayer(this, layer, state.sampleLayer, layerPending);
 		const fmx::Controls c = controlsOf();
 		const fmx::SlotControls& own = c.slot[0];
 		stereo = stereo || (own.kind == fmx::Kind::Sample && own.sample.usable() && own.sample.channels == 2) || (own.parts > 1 && own.spread > 0.0f);
@@ -112,6 +141,8 @@ struct OpsFmSource : wavetable::UserHolder {
 
 	void begin() {
 		stereo = false;
+		layerPending = true;
+		released = false;
 		voice.begin(controlsForVoice(), sampleRate, noteHz, noiseSeedFor(voiceSlot, notePitch));
 		startPending = false;
 	}
@@ -135,9 +166,7 @@ struct OpsFmSource : wavetable::UserHolder {
 		const uint64_t serial = adoptedSetSerial(this);
 		if (serial != adoptedSerial) {
 			adoptedSerial = serial;
-			if (voice.started()) {
-				voice.setControls(controlsForVoice());
-			}
+			controlsChanged();
 		}
 		if (sampleBus()) {
 			if (keyOwed) {
@@ -152,6 +181,7 @@ struct OpsFmSource : wavetable::UserHolder {
 		else if (startPending || !voice.started()) {
 			begin();
 		}
+		layerPending = false;
 		voice.renderAdd(left, right, frames, stereo && right != nullptr);
 	}
 };
@@ -334,6 +364,30 @@ const sampler::SampleData* setInUse(const void* storage) noexcept {
 	return ops.isVoice ? ops.borrowed : ops.sample.slot.running();
 }
 } // namespace
+
+int latchLayer(const void* storage, LayerLatch& latch, float share, bool fresh) noexcept {
+	const sampler::SampleData* d = setInUse(storage);
+	const int count = d != nullptr ? static_cast<int>(d->layers.size()) : 0;
+	if (count == 0) {
+		latch = {};
+		return 0;
+	}
+	const auto idAt = [&](int i) { return d->layers[static_cast<size_t>(i)].id; };
+	if (!fresh) {
+		if (latch.at < count && idAt(latch.at) == latch.id) {
+			return latch.at;
+		}
+		for (int i = 0; i < count; ++i) {
+			if (idAt(i) == latch.id) {
+				latch.at = i;
+				return i;
+			}
+		}
+	}
+	latch.at = layerAtShare(share, count);
+	latch.id = idAt(latch.at);
+	return latch.at;
+}
 
 uint64_t adoptedSetSerial(const void* storage) noexcept {
 	const sampler::SampleData* d = setInUse(storage);
@@ -536,9 +590,7 @@ const device::AudioOps kAudioOps {
 	        if (ops.state.kind != kindBefore) {
 		        ops.dropKey(); // a new kind starts nothing: a read the old one had is not the new one's
 	        }
-	        if (ops.voice.started()) {
-		        ops.voice.setControls(ops.controlsForVoice());
-	        }
+	        ops.controlsChanged();
         },
     // THE NOTE'S PITCH: a new note starts here, a held one follows it (glide and bend are folded in).
     .setNoteContext =
@@ -559,7 +611,7 @@ const device::AudioOps kAudioOps {
 		        if (ops.voice.started()) {
 			        ops.voice.setFrequency(ops.noteHz);
 			        if (ops.gateHeld && !note.gate) {
-				        ops.voice.release();
+				        ops.letGo();
 			        }
 		        }
 	        }
@@ -569,7 +621,7 @@ const device::AudioOps kAudioOps {
 	        else {
 		        ops.voice.setFrequency(ops.noteHz); // a legato note or a glide: the read goes on, nothing latched again
 		        if (ops.gateHeld && !note.gate) {
-			        ops.voice.release();
+			        ops.letGo();
 		        }
 		        // A KEY STRUCK AFTER THE LAST ONE LET GO is a new note for a Sample, on a voice the host kept (Legato reuses it, a One-shot holds it): the read begins again at the play point. A key struck over a
 		        // HELD one never sees the gate fall, so a legato move goes on as it did. (The Sampler's `setNoteContext` does the same; so does the FM Rack's gate edge.)

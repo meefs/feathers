@@ -73,6 +73,7 @@ struct HeldLayer {
 	bool sessionOnly = false;
 	std::shared_ptr<const SampleBuffers> buffers;
 	uint64_t serial = 0;
+	uint64_t id = 0; ///< see `SampleLayer::id`
 	LayerSettings settings;
 };
 

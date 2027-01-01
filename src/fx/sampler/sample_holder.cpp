@@ -205,6 +205,7 @@ LoadResult holderLoadFile(SampleHolder& h, size_t at, const std::string& path) {
 	if (at >= h.layers.size()) {
 		h.layers.emplace_back();
 		at = h.layers.size() - 1;
+		h.layers[at].id = nextSampleSerial();
 	}
 	HeldLayer& l = h.layers[at];
 	l.pointer = pointerFor(place.path, t.facts.bytes, t.hash, sampleRoot());
@@ -228,12 +229,16 @@ void holderPublish(SampleHolder& h) {
 	std::vector<SampleLayer> set;
 	set.reserve(h.layers.size());
 	for (const HeldLayer& l : h.layers) {
-		set.push_back(SampleLayer { l.serial, l.buffers, l.settings });
+		set.push_back(SampleLayer { .serial = l.serial, .id = l.id, .buffers = l.buffers, .settings = l.settings });
 	}
 	h.slot.post(makeLayerSet(std::move(set)));
 }
 
 void holderFollow(SampleHolder& h, std::vector<HeldLayer> layers) {
+	// A LAYER FOLLOWED INTO THE PLACE OF ONE WITH THE SAME FILE IS THAT LAYER (an undo of an edit): a note sounding it keeps it.
+	for (size_t i = 0; i < layers.size(); ++i) {
+		layers[i].id = i < h.layers.size() && h.layers[i].pointer == layers[i].pointer ? h.layers[i].id : nextSampleSerial();
+	}
 	h.layers = std::move(layers);
 	h.failure.clear();
 	const std::string root = sampleRoot();
