@@ -148,10 +148,18 @@ std::shared_ptr<const SampleBuffers> buildSampleBuffers(const Decoded& d) {
 	return data;
 }
 
+uint64_t nextSampleSerial() noexcept { return gSerial.fetch_add(1, std::memory_order_relaxed) + 1; }
+
+SampleData* makeLayerSet(std::vector<SampleLayer> layers) {
+	SampleData* data = makeSampleData(nullptr, {});
+	data->layers = std::move(layers);
+	return data;
+}
+
 SampleData* makeSampleData(std::shared_ptr<const SampleBuffers> buffers, const std::string& name) {
 	auto* data = new SampleData();
 	gLive.fetch_add(1, std::memory_order_relaxed);
-	data->serial = gSerial.fetch_add(1, std::memory_order_relaxed) + 1;
+	data->serial = nextSampleSerial();
 	data->buffers = std::move(buffers);
 	data->name = name;
 	return data;

@@ -27,6 +27,7 @@
 #include "fx/sampler/sample_reader.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -131,8 +132,7 @@ struct OpsFmSource : wavetable::UserHolder {
 			}
 			sharedThisBlock = false;
 		}
-		uint64_t serial = 0;
-		(void)adoptedSample(this, &serial);
+		const uint64_t serial = adoptedSetSerial(this);
 		if (serial != adoptedSerial) {
 			adoptedSerial = serial;
 			if (voice.started()) {
@@ -166,6 +166,7 @@ float readSampleAt(const void* data, int channel, double frame, double step) noe
 
 /// THE BODY'S HEADER when a sample is held: a magic, then the table's bytes and the sample's pointer, each led by its length. Without a sample the body is the table's alone, as it always was.
 constexpr uint8_t kBodyMagic[4] = { 'F', 'O', 'S', '1' };
+constexpr uint8_t kLayersMagic[4] = { 'F', 'O', 'S', '2' };
 void putLe32(std::vector<uint8_t>& out, uint32_t v) {
 	for (int i = 0; i < 4; ++i) {
 		out.push_back(static_cast<uint8_t>(v >> (8 * i)));
@@ -175,69 +176,144 @@ uint32_t le32At(const uint8_t* p) {
 	return static_cast<uint32_t>(p[0]) | static_cast<uint32_t>(p[1]) << 8 | static_cast<uint32_t>(p[2]) << 16 | static_cast<uint32_t>(p[3]) << 24;
 }
 
+/// A LAYER'S SETTINGS AS THE BODY STORES THEM: eleven numbers then the direction, in this order, 4 bytes each. A later build may add more at the end; a shorter record reads the rest at their defaults.
+constexpr size_t kLayerFields = 12;
+std::array<float, kLayerFields> fieldsOf(const sampler::LayerSettings& l) {
+	return { l.start, l.end, l.semitones, l.cents, l.gainDb, l.speed, l.fadeIn, l.fadeOut, static_cast<float>(l.loop), l.loopStart, l.loopEnd, l.reverse ? 1.0f : 0.0f };
+}
+/// THE SETTINGS FROM THOSE NUMBERS, each held to its range (a number that is none reads as the default).
+sampler::LayerSettings settingsFrom(const std::array<float, kLayerFields>& f) {
+	const std::array<float, kLayerFields> def = fieldsOf({});
+	const auto at = [&](size_t i, float lo, float hi) { return std::isfinite(f[i]) ? std::clamp(f[i], lo, hi) : def[i]; };
+	sampler::LayerSettings l;
+	l.start = at(0, 0.0f, 1.0f);
+	l.end = at(1, 0.0f, 1.0f);
+	l.semitones = std::round(at(2, -48.0f, 48.0f));
+	l.cents = at(3, -100.0f, 100.0f);
+	l.gainDb = at(4, -60.0f, 24.0f);
+	l.speed = at(5, -4.0f, 4.0f);
+	l.fadeIn = at(6, -8.0f, 8.0f);
+	l.fadeOut = at(7, -8.0f, 8.0f);
+	l.loop = static_cast<int>(std::lround(at(8, -1.0f, 2.0f)));
+	l.loopStart = at(9, 0.0f, 1.0f);
+	l.loopEnd = at(10, 0.0f, 1.0f);
+	l.reverse = at(11, 0.0f, 1.0f) >= 0.5f;
+	return l;
+}
+
+/// THE LAYER `at` as the device holds it, or null.
+const sampler::HeldLayer* heldLayer(const void* storage, int at) {
+	const std::vector<sampler::HeldLayer>& layers = asOps(storage).sample.layers;
+	return at >= 0 && static_cast<size_t>(at) < layers.size() ? &layers[static_cast<size_t>(at)] : nullptr;
+}
+const sampler::SampleBuffers* heldBuffers(const void* storage, int at) {
+	const sampler::HeldLayer* l = heldLayer(storage, at);
+	return l != nullptr && l->buffers != nullptr && l->buffers->frames > 0 ? l->buffers.get() : nullptr;
+}
+
 } // namespace
 
-SampleLoad loadSample(void* storage, const std::string& path) {
-	const sampler::LoadResult r = sampler::holderLoadFile(asOps(storage).sample, path);
+SampleLoad loadSample(void* storage, const std::string& path, int layer) {
+	const sampler::LoadResult r = sampler::holderLoadFile(asOps(storage).sample, static_cast<size_t>(std::max(layer, 0)), path);
 	return SampleLoad { r.ok, r.reason };
 }
 
 void clearSample(void* storage) { sampler::holderClear(asOps(storage).sample); }
 
-std::string sampleName(const void* storage) {
-	const sampler::SampleHolder& h = asOps(storage).sample;
-	return h.hasPointer ? sampler::displayName(h.pointer.path) : std::string {};
+int sampleLayerCount(const void* storage) { return static_cast<int>(asOps(storage).sample.layers.size()); }
+
+sampler::LayerSettings sampleLayerSettings(const void* storage, int layer) {
+	const sampler::HeldLayer* l = heldLayer(storage, layer);
+	return l != nullptr ? l->settings : sampler::LayerSettings {};
 }
 
-bool hasSample(const void* storage) { return asOps(storage).sample.slot.current() != nullptr; }
+bool setSampleLayerSettings(void* storage, int layer, const sampler::LayerSettings& settings) {
+	if (heldLayer(storage, layer) == nullptr) {
+		return false;
+	}
+	sampler::SampleHolder& h = asOps(storage).sample;
+	h.layers[static_cast<size_t>(layer)].settings = settingsFrom(fieldsOf(settings));
+	sampler::holderPublish(h);
+	return true;
+}
 
-std::string sampleUnavailableReason(const void* storage) {
-	const sampler::SampleHolder& h = asOps(storage).sample;
-	if (!h.hasPointer) {
+bool removeSampleLayer(void* storage, int layer) {
+	if (heldLayer(storage, layer) == nullptr) {
+		return false;
+	}
+	sampler::SampleHolder& h = asOps(storage).sample;
+	h.layers.erase(h.layers.begin() + layer);
+	sampler::holderPublish(h);
+	return true;
+}
+
+bool moveSampleLayer(void* storage, int from, int to) {
+	if (heldLayer(storage, from) == nullptr || heldLayer(storage, to) == nullptr) {
+		return false;
+	}
+	sampler::SampleHolder& h = asOps(storage).sample;
+	const auto at = h.layers.begin();
+	if (from < to) {
+		std::rotate(at + from, at + from + 1, at + to + 1);
+	}
+	else {
+		std::rotate(at + to, at + from, at + from + 1);
+	}
+	sampler::holderPublish(h);
+	return true;
+}
+
+std::string sampleName(const void* storage, int layer) {
+	const sampler::HeldLayer* l = heldLayer(storage, layer);
+	return l != nullptr ? sampler::displayName(l->pointer.path) : std::string {};
+}
+
+bool hasSample(const void* storage, int layer) { return heldBuffers(storage, layer) != nullptr; }
+
+std::string sampleUnavailableReason(const void* storage, int layer) {
+	const sampler::HeldLayer* l = heldLayer(storage, layer);
+	if (l == nullptr) {
 		return "No sample loaded.";
 	}
-	return h.status == sampler::LoadError::Ok ? std::string {} : std::string(sampler::reasonText(h.status));
+	return l->status == sampler::LoadError::Ok ? std::string {} : std::string(sampler::reasonText(l->status));
 }
 
 std::string sampleLoadFailure(const void* storage) { return asOps(storage).sample.failure; }
 
 void noteSampleLoadFailure(void* storage, const std::string& line) { asOps(storage).sample.failure = line; }
 
-std::string sampleSessionNote(const void* storage) {
-	const sampler::SampleHolder& h = asOps(storage).sample;
-	return h.hasPointer && h.sessionOnly ? std::string(sampler::kSessionOnlyNote) : std::string();
+std::string sampleSessionNote(const void* storage, int layer) {
+	const sampler::HeldLayer* l = heldLayer(storage, layer);
+	return l != nullptr && l->sessionOnly ? std::string(sampler::kSessionOnlyNote) : std::string();
 }
 
-std::vector<float> samplePeaks(const void* storage) {
-	const sampler::SampleData* d = asOps(storage).sample.slot.current();
-	return d != nullptr ? d->buffers->peaks : std::vector<float> {};
+std::vector<float> samplePeaks(const void* storage, int layer) {
+	const sampler::SampleBuffers* b = heldBuffers(storage, layer);
+	return b != nullptr ? b->peaks : std::vector<float> {};
 }
 
-double sampleSeconds(const void* storage) {
-	const sampler::SampleData* d = asOps(storage).sample.slot.current();
-	return d != nullptr && d->buffers != nullptr && d->buffers->rate > 0.0 ? static_cast<double>(d->buffers->frames) / d->buffers->rate : 0.0;
+double sampleSeconds(const void* storage, int layer) {
+	const sampler::SampleBuffers* b = heldBuffers(storage, layer);
+	return b != nullptr && b->rate > 0.0 ? static_cast<double>(b->frames) / b->rate : 0.0;
 }
 
-uint64_t sampleSerial(const void* storage) {
-	const sampler::SampleData* d = asOps(storage).sample.slot.current();
-	return d != nullptr ? d->serial : 0;
-}
+uint64_t sampleSerial(const void* storage, int layer) { return heldBuffers(storage, layer) != nullptr ? heldLayer(storage, layer)->serial : 0; }
 
-std::vector<float> samplePeaksSpan(const void* storage, double lo, double hi, int columns) {
+std::vector<float> samplePeaksSpan(const void* storage, double lo, double hi, int columns, int layer) {
 	std::vector<float> out(static_cast<size_t>(std::max(columns, 0)), 0.0f);
-	const sampler::SampleData* d = asOps(storage).sample.slot.current();
-	if (d == nullptr || d->buffers == nullptr || d->buffers->levels.empty() || columns <= 0 || !(hi > lo)) {
+	const sampler::SampleBuffers* d = heldBuffers(storage, layer);
+	if (d == nullptr || d->levels.empty() || columns <= 0 || !(hi > lo)) {
 		return out;
 	}
-	const sampler::SampleLevel& level = d->buffers->levels.front();
-	const double frames = static_cast<double>(d->buffers->frames);
+	const sampler::SampleLevel& level = d->levels.front();
+	const double frames = static_cast<double>(d->frames);
 	for (int c = 0; c < columns; ++c) {
 		const double a = (lo + (hi - lo) * static_cast<double>(c) / static_cast<double>(columns)) * frames;
 		const double b = (lo + (hi - lo) * static_cast<double>(c + 1) / static_cast<double>(columns)) * frames;
 		const size_t from = static_cast<size_t>(std::clamp(std::floor(a), 0.0, frames));
 		const size_t to = std::max(from + 1, static_cast<size_t>(std::clamp(std::ceil(b), 0.0, frames)));
 		float peak = 0.0f;
-		for (size_t i = from; i < to && i < d->buffers->frames; ++i) {
+		for (size_t i = from; i < to && i < d->frames; ++i) {
 			for (const std::vector<float>& ch : level.ch) {
 				if (!ch.empty()) {
 					peak = std::max(peak, std::fabs(ch[sampler::kPad + i]));
@@ -251,24 +327,43 @@ std::vector<float> samplePeaksSpan(const void* storage, double lo, double hi, in
 
 void adoptSample(void* storage) noexcept { asOps(storage).sample.slot.adopt(); }
 
-fmx::SampleView adoptedSample(const void* storage, uint64_t* serial) noexcept {
+namespace {
+/// THE SET THE VOICE READS: this instance's, or its bus instance's.
+const sampler::SampleData* setInUse(const void* storage) noexcept {
 	const OpsFmSource& ops = asOps(storage);
-	const sampler::SampleData* d = ops.isVoice ? ops.borrowed : ops.sample.slot.running();
+	return ops.isVoice ? ops.borrowed : ops.sample.slot.running();
+}
+} // namespace
+
+uint64_t adoptedSetSerial(const void* storage) noexcept {
+	const sampler::SampleData* d = setInUse(storage);
+	return d != nullptr ? d->serial : 0;
+}
+
+fmx::SampleView adoptedLayer(const void* storage, int layer, uint64_t* serial, const sampler::LayerSettings** settings) noexcept {
+	const sampler::SampleData* d = setInUse(storage);
+	const sampler::SampleLayer* l = d != nullptr && layer >= 0 && static_cast<size_t>(layer) < d->layers.size() ? &d->layers[static_cast<size_t>(layer)] : nullptr;
+	if (settings != nullptr) {
+		*settings = l != nullptr ? &l->settings : nullptr;
+	}
+	const bool plays = l != nullptr && !l->empty();
 	if (serial != nullptr) {
-		*serial = d != nullptr ? d->serial : 0;
+		*serial = plays ? l->serial : 0;
 	}
 	fmx::SampleView v;
-	if (d == nullptr) {
+	if (!plays) {
 		return v;
 	}
-	v.data = d->buffers.get();
+	v.data = l->buffers.get();
 	v.read = &readSampleAt;
-	v.frames = static_cast<double>(d->buffers->frames);
-	v.peak = d->buffers->peak;
-	v.rate = d->buffers->rate;
-	v.channels = static_cast<int>(d->buffers->channels);
+	v.frames = static_cast<double>(l->buffers->frames);
+	v.peak = l->buffers->peak;
+	v.rate = l->buffers->rate;
+	v.channels = static_cast<int>(l->buffers->channels);
 	return v;
 }
+
+fmx::SampleView adoptedSample(const void* storage, uint64_t* serial) noexcept { return adoptedLayer(storage, 0, serial, nullptr); }
 
 const device::BodyOps kBodyOps {
     .saveState =
@@ -281,14 +376,33 @@ const device::BodyOps kBodyOps {
 	        if (!wavetable::kBodyOps.saveState(storage, toTable)) {
 		        return false;
 	        }
-	        const std::vector<uint8_t> pointer = sampler::holderBody(asOps(storage).sample);
-	        if (pointer.empty()) {
+	        const std::vector<sampler::HeldLayer>& layers = asOps(storage).sample.layers;
+	        if (layers.empty()) {
 		        sink(table.data(), table.size()); // no sample: the table's body alone, byte for byte as before
 		        return true;
 	        }
-	        std::vector<uint8_t> out(kBodyMagic, kBodyMagic + 4);
+	        const bool plain = layers.size() == 1 && layers.front().settings == sampler::LayerSettings {};
+	        const uint8_t* const magic = plain ? kBodyMagic : kLayersMagic;
+	        std::vector<uint8_t> out(magic, magic + 4);
 	        putLe32(out, static_cast<uint32_t>(table.size()));
 	        out.insert(out.end(), table.begin(), table.end());
+	        if (!plain) {
+		        putLe32(out, static_cast<uint32_t>(layers.size()));
+		        for (const sampler::HeldLayer& l : layers) {
+			        putLe32(out, static_cast<uint32_t>(4 * kLayerFields));
+			        for (const float f : fieldsOf(l.settings)) {
+				        uint32_t bits = 0;
+				        std::memcpy(&bits, &f, sizeof bits);
+				        putLe32(out, bits);
+			        }
+			        const std::vector<uint8_t> p = sampler::encodePointer(true, l.pointer);
+			        putLe32(out, static_cast<uint32_t>(p.size()));
+			        out.insert(out.end(), p.begin(), p.end());
+		        }
+		        sink(out.data(), out.size());
+		        return true;
+	        }
+	        const std::vector<uint8_t> pointer = sampler::encodePointer(true, layers.front().pointer);
 	        putLe32(out, static_cast<uint32_t>(pointer.size()));
 	        out.insert(out.end(), pointer.begin(), pointer.end());
 	        sink(out.data(), out.size());
@@ -298,9 +412,14 @@ const device::BodyOps kBodyOps {
     .loadState =
         [](void* storage, const uint8_t* data, size_t bytes) {
 	        OpsFmSource& ops = asOps(storage);
-	        if (bytes < 4 || data == nullptr || std::memcmp(data, kBodyMagic, 4) != 0) {
+	        const auto is = [&](const uint8_t* magic) { return bytes >= 4 && data != nullptr && std::memcmp(data, magic, 4) == 0; };
+	        const bool layered = is(kLayersMagic);
+	        if (!layered && !is(kBodyMagic)) {
+		        if (!wavetable::kBodyOps.loadState(storage, data, bytes)) {
+			        return false; // nobody's body: the sample stays with the table
+		        }
 		        sampler::holderClear(ops.sample);
-		        return wavetable::kBodyOps.loadState(storage, data, bytes);
+		        return true;
 	        }
 	        if (bytes < 8) {
 		        return false;
@@ -309,18 +428,75 @@ const device::BodyOps kBodyOps {
 	        if (tableBytes > bytes - 8 || bytes - 8 - tableBytes < 4) {
 		        return false;
 	        }
+	        // EVERYTHING IS READ BEFORE ANYTHING IS TAKEN: a body refused part way leaves the instance as it was.
+	        std::vector<sampler::HeldLayer> layers;
+	        if (layered) {
+		        const uint8_t* at = data + 8 + tableBytes;
+		        size_t left = bytes - 8 - tableBytes;
+		        const auto word = [&](uint32_t& v) {
+			        if (left < 4) {
+				        return false;
+			        }
+			        v = le32At(at);
+			        at += 4;
+			        left -= 4;
+			        return true;
+		        };
+		        uint32_t count = 0;
+		        if (!word(count) || count < 1 || count > sampler::kMaxLayers) {
+			        return false;
+		        }
+		        for (uint32_t i = 0; i < count; ++i) {
+			        sampler::HeldLayer l;
+			        std::array<float, kLayerFields> f = fieldsOf({});
+			        uint32_t fieldBytes = 0;
+			        if (!word(fieldBytes) || fieldBytes % 4 != 0 || fieldBytes > 4 * kLayerFields || fieldBytes > left) {
+				        return false; // more settings than this build knows: refused, so that they are kept rather than dropped
+			        }
+			        for (size_t k = 0; k < fieldBytes / 4; ++k) {
+				        uint32_t bits = 0;
+				        (void)word(bits);
+				        std::memcpy(&f[k], &bits, sizeof bits);
+			        }
+			        l.settings = settingsFrom(f);
+			        uint32_t pointerBytes = 0;
+			        bool has = false;
+			        if (!word(pointerBytes) || pointerBytes > left || !sampler::decodePointer(at, pointerBytes, has, l.pointer) || !has) {
+				        return false;
+			        }
+			        at += pointerBytes;
+			        left -= pointerBytes;
+			        layers.push_back(std::move(l));
+		        }
+		        if (left != 0 || !wavetable::kBodyOps.loadState(storage, data + 8, tableBytes)) {
+			        return false;
+		        }
+		        sampler::holderFollow(ops.sample, std::move(layers));
+		        return true;
+	        }
 	        const uint8_t* pointerAt = data + 8 + tableBytes + 4;
 	        const size_t pointerBytes = le32At(data + 8 + tableBytes);
 	        if (pointerBytes != bytes - 12 - tableBytes) {
 		        return false;
 	        }
+	        bool has = false;
+	        sampler::HeldLayer one;
+	        if (pointerBytes > 0 && !sampler::decodePointer(pointerAt, pointerBytes, has, one.pointer)) {
+		        return false;
+	        }
 	        if (!wavetable::kBodyOps.loadState(storage, data + 8, tableBytes)) {
 		        return false;
 	        }
-	        return sampler::holderLoadBody(ops.sample, pointerAt, pointerBytes);
+	        if (!has) {
+		        sampler::holderClear(ops.sample);
+		        return true;
+	        }
+	        layers.push_back(std::move(one));
+	        sampler::holderFollow(ops.sample, std::move(layers));
+	        return true;
         },
-    // THE LARGEST BODY: the table's own cap, the header, and the sample pointer's own cap (the Sampler's body bound).
-    .maxBodyBytes = wavetable::kMaxBodyBytes + kSampleBodyHeaderBytes + sampler::kMaxBodyBytes,
+    // THE LARGEST BODY: the table's own cap, the header, and every layer's settings and pointer (the Sampler's body bound) with their two lengths.
+    .maxBodyBytes = wavetable::kMaxBodyBytes + kSampleBodyHeaderBytes + sampler::kMaxLayers * (8 + 4 * kLayerFields + sampler::kMaxBodyBytes),
 };
 
 const Settings& settingsOf(const void* storage) noexcept { return asOps(storage).state; }

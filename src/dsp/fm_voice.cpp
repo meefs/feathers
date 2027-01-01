@@ -62,14 +62,15 @@ inline SampleRegion regionOf(const SlotControls& sc, double startAt, double fram
 	SampleRegion r;
 	const double s = std::isfinite(startAt) ? startAt : 0.0;
 	r.start = s;
-	r.end = sc.sampleEnd;
+	const double end = sc.sampleEnd > s || !(sc.sampleLimit > 0.0) ? sc.sampleEnd : sc.sampleLimit;
+	r.end = end;
 	r.loop = sc.sampleLoopMode;
 	// THE LOOP'S POINTS AS SHARES OF THE LATCHED START .. THE LIVE END (an End at or before the Start is the file's end); at their defaults exactly the region's own ends, as the Loop switch played.
 	const double s0 = std::clamp(s, 0.0, std::max(frames, 0.0));
-	const double e0 = sc.sampleEnd > s0 ? std::min(sc.sampleEnd, frames) : frames;
+	const double e0 = end > s0 ? std::min(end, frames) : frames;
 	const double share = e0 - s0;
 	r.loopStart = sc.sampleLoopStart <= 0.0 ? s : s0 + sc.sampleLoopStart * share;
-	r.loopEnd = sc.sampleLoopEnd >= 1.0 ? (sc.sampleEnd > s ? sc.sampleEnd : std::numeric_limits<double>::infinity()) : s0 + sc.sampleLoopEnd * share;
+	r.loopEnd = sc.sampleLoopEnd >= 1.0 ? (end > s ? end : std::numeric_limits<double>::infinity()) : s0 + sc.sampleLoopEnd * share;
 	r.crossfade = sc.sampleCrossfade;
 	r.fadeIn = sc.sampleFadeIn;
 	r.fadeOut = fadeOut;
@@ -169,7 +170,7 @@ Voice::Live Voice::liveOf(const Controls& c) const {
 		const SlotControls& sc = c.slot[i];
 		SlotLive& s = l.s[i];
 		s.kind = sc.kind;
-		s.level = sc.kind == Kind::Off ? 0.0f : sc.level;
+		s.level = sc.kind == Kind::Off ? 0.0f : sc.level * sc.sampleGain;
 		s.w = normaliseShapes(sc.shapes);
 		if (sc.kind == Kind::Basic || sc.kind == Kind::Table || sc.kind == Kind::Sample) { // a Sample slot's pitch is a Basic slot's, so a ratio, Coarse and Fine move it alike
 			const double coarse = c.snap ? snapSemitones(static_cast<double>(sc.coarseSemitones)) : static_cast<double>(sc.coarseSemitones);
@@ -203,7 +204,7 @@ Voice::Live Voice::liveOf(const Controls& c) const {
 			const bool differs = (sc.kind == Kind::Basic && !(er.w == s.w)) || (sc.kind == Kind::Table && er.position != s.position) || (sc.kind != Kind::Noise && sc.kind != Kind::Off && sc.kind != Kind::Sample && warpDiffers) || stereoSample;
 			l.rrMask = static_cast<uint8_t>(l.rrMask | (differs ? 1u << i : 0u));
 		}
-		l.levelR[i] = sc.kind == Kind::Off ? 0.0f : sc.levelRight >= 0.0f ? sc.levelRight : sc.level;
+		l.levelR[i] = sc.kind == Kind::Off ? 0.0f : (sc.levelRight >= 0.0f ? sc.levelRight : sc.level) * sc.sampleGain;
 		l.earMask = static_cast<uint8_t>(l.earMask | (l.levelR[i] != s.level ? 1u << i : 0u));
 		s.noiseGain = static_cast<float>(std::sqrt((2.0 - static_cast<double>(s.noiseCoef)) / static_cast<double>(s.noiseCoef)) * 0.6);
 	}

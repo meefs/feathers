@@ -130,10 +130,47 @@ namespace feathers::fx::fmsource {
 	return std::max(1.0, std::exp2(static_cast<double>(log2Seconds)) * rate);
 }
 
-[[nodiscard]] inline fmx::SlotControls slotControlsOfOscillator(const Settings& s, const void* oscStorage) {
+/// **A LAYER UNDER THE DEVICE'S CONTROLS.** `a` holds the slot as the device's row makes it for a file of `frames` (Start and End in file frames); this puts the layer's own settings beneath: its part of
+/// the file (the device's Start and End are shares of that part), its tune, gain, speed, direction and fades, and its loop where it has one. A neutral layer changes no bit.
+inline void applyLayer(fmx::SlotControls& a, const sampler::LayerSettings& l, int playStyle) {
+	const double frames = a.sample.frames;
+	const double from = std::clamp(static_cast<double>(l.start), 0.0, 1.0);
+	const double to = static_cast<double>(l.end) > from ? std::min(static_cast<double>(l.end), 1.0) : 1.0; // at or before its start: the file's end, the region's own law
+	if (from > 0.0 || to < 1.0) {
+		const double part = to - from;
+		a.sampleStart = from * frames + a.sampleStart * part;
+		a.sampleEnd = from * frames + a.sampleEnd * part;
+		a.sampleLimit = to * frames;
+	}
+	if (playStyle != 2) { // Raw has no pitch to add to
+		a.coarseSemitones += l.semitones;
+		a.fineCents += l.cents;
+	}
+	if (l.gainDb != 0.0f) {
+		a.sampleGain = std::pow(10.0f, l.gainDb / 20.0f);
+	}
+	a.sampleSpeed *= static_cast<double>(l.speed);
+	a.sampleReverse = a.sampleReverse != l.reverse;
+	if (l.fadeIn != 0.0f) {
+		a.sampleFadeIn *= std::exp2(static_cast<double>(l.fadeIn)); // no fade stays none
+	}
+	if (l.fadeOut != 0.0f) {
+		const double own = a.sampleFadeOut < 0.0 ? std::max(1.0, 0.002 * a.sample.rate) : a.sampleFadeOut; // below 0: the voice's own 2 ms end fade
+		a.sampleFadeOut = own * std::exp2(static_cast<double>(l.fadeOut));
+	}
+	if (l.loop >= 0) {
+		a.sampleLoopMode = static_cast<fmx::SampleLoop>(std::min(l.loop, 2));
+		a.sampleLoopStart = static_cast<double>(l.loopStart);
+		a.sampleLoopEnd = static_cast<double>(l.loopEnd);
+	}
+}
+
+/// `layer`: which of the Oscillator's layers the slot plays (out of range: none, which is silence).
+[[nodiscard]] inline fmx::SlotControls slotControlsOfOscillator(const Settings& s, const void* oscStorage, int layer = 0) {
 	fmx::SlotControls a = slotControlsOf(s, oscStorage != nullptr ? ::feathers::fx::wavetable::adoptedTable(oscStorage) : nullptr);
 	if (s.kind == static_cast<int>(Kind::Sample) && oscStorage != nullptr) {
-		a.sample = adoptedSample(oscStorage, &a.sampleSerial);
+		const sampler::LayerSettings* own = nullptr;
+		a.sample = adoptedLayer(oscStorage, layer, &a.sampleSerial, &own);
 		const double frames = a.sample.frames;
 		// THE OFFSET SLIDES THE REGION: Start and End by the same shift, kept inside the file (an End at or before Start was the file's end, which the region now names).
 		double start = static_cast<double>(s.sampleStart);
@@ -149,6 +186,9 @@ namespace feathers::fx::fmsource {
 		a.sampleEnd = end * frames; // at or before the start: the voice plays to the file's end
 		a.sampleFadeIn = sampleFadeFrames(s.sampleFadeIn, a.sample.rate, false);
 		a.sampleFadeOut = sampleFadeFrames(s.sampleFadeOut, a.sample.rate, true);
+		if (own != nullptr) {
+			applyLayer(a, *own, std::clamp(s.samplePlayStyle, 0, 2));
+		}
 	}
 	return a;
 }

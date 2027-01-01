@@ -27,6 +27,7 @@
 #include "device/device.h"
 #include "device/registry.h"
 #include "dsp/fm_sample_view.h"
+#include "fx/sampler/sample_data.h"
 
 #include <algorithm>
 #include <array>
@@ -443,30 +444,46 @@ struct SampleLoad {
 	bool ok = false;
 	std::string reason;
 };
-SampleLoad loadSample(void* storage, const std::string& path);
+///
+/// **LAYERS.** An Oscillator holds any number of files, in order, each with its own settings beneath the device's controls (`sampler::LayerSettings`). Every road that asks about a file takes the layer, the first
+/// where none is said: a patch with one file has one layer. A load into a layer keeps its settings; one at the count adds a layer. A layer whose file cannot be read keeps its place, silent.
+SampleLoad loadSample(void* storage, const std::string& path, int layer = 0);
+/// EVERY LAYER GONE.
 void clearSample(void* storage);
-[[nodiscard]] std::string sampleName(const void* storage);
-[[nodiscard]] bool hasSample(const void* storage);
-[[nodiscard]] std::string sampleUnavailableReason(const void* storage);
+[[nodiscard]] int sampleLayerCount(const void* storage);
+[[nodiscard]] sampler::LayerSettings sampleLayerSettings(const void* storage, int layer);
+/// Held to each setting's range. False (and nothing changed) for a layer that is not there.
+bool setSampleLayerSettings(void* storage, int layer, const sampler::LayerSettings& settings);
+bool removeSampleLayer(void* storage, int layer);
+/// THE LAYER AT `from` TO THE PLACE `to`, the ones between moving up or down.
+bool moveSampleLayer(void* storage, int from, int to);
+[[nodiscard]] std::string sampleName(const void* storage, int layer = 0);
+/// WHETHER THE LAYER'S FILE PLAYS.
+[[nodiscard]] bool hasSample(const void* storage, int layer = 0);
+[[nodiscard]] std::string sampleUnavailableReason(const void* storage, int layer = 0);
 /// THE LAST HAND LOAD'S FAILURE ("Not loaded: <reason> (<path>)"), "" after a good one; the road to set it for a failure before the file was reached
 /// (the file dialog's); and the note a pointer good for this session only carries ("" otherwise). MESSAGE THREAD.
 [[nodiscard]] std::string sampleLoadFailure(const void* storage);
 void noteSampleLoadFailure(void* storage, const std::string& line);
-[[nodiscard]] std::string sampleSessionNote(const void* storage);
+[[nodiscard]] std::string sampleSessionNote(const void* storage, int layer = 0);
 /// THE SAMPLE'S PICTURE: its peaks (the Sampler's buckets), empty with none. MESSAGE THREAD, a copy.
-[[nodiscard]] std::vector<float> samplePeaks(const void* storage);
+[[nodiscard]] std::vector<float> samplePeaks(const void* storage, int layer = 0);
 /// THE SAMPLE'S LENGTH IN SECONDS (0 with none), its serial (0 with none), and the peaks of the span `lo` .. `hi` (fractions of the file) in `columns` buckets, read from the file's own frames:
 /// what the plot draws when it is zoomed past the whole-file buckets. MESSAGE THREAD (the buffers are immutable once published).
-[[nodiscard]] double sampleSeconds(const void* storage);
-[[nodiscard]] uint64_t sampleSerial(const void* storage);
-[[nodiscard]] std::vector<float> samplePeaksSpan(const void* storage, double lo, double hi, int columns);
+[[nodiscard]] double sampleSeconds(const void* storage, int layer = 0);
+[[nodiscard]] uint64_t sampleSerial(const void* storage, int layer = 0);
+[[nodiscard]] std::vector<float> samplePeaksSpan(const void* storage, double lo, double hi, int columns, int layer = 0);
 /// THE AUDIO THREAD'S: take a posted sample into use (at the drain, before any voice renders: the FM Rack's holder calls it beside the table's), and the sample in use as the voice reads it, with its build
 /// serial (0 with none). Outside an FM lane a sample is silent, as an imported table is.
 void adoptSample(void* storage) noexcept;
 [[nodiscard]] fmx::SampleView adoptedSample(const void* storage, uint64_t* serial) noexcept;
+/// THE SAME, of layer `layer`, with its settings (null where there is no such layer); and the serial of the SET in use, which moves at every edit of any layer (0 with none).
+[[nodiscard]] fmx::SampleView adoptedLayer(const void* storage, int layer, uint64_t* serial, const sampler::LayerSettings** settings) noexcept;
+[[nodiscard]] uint64_t adoptedSetSerial(const void* storage) noexcept;
 
 /// THE OSCILLATOR'S BODY: the imported table's bytes exactly as before when it holds no sample (so a patch without one is unchanged), and with a sample both, behind a small header:
-/// a 4-byte magic, then each half led by its u32 length.
+/// a 4-byte magic, then each half led by its u32 length. ONE NEUTRAL LAYER IS THAT SAME BODY. More layers, or settings on one, take a second magic: the table's half, the count, then each layer's settings
+/// (led by their u32 length) and its pointer (likewise). A build from before layers refuses it, and the chain keeps a refused body's bytes for the next save.
 inline constexpr size_t kSampleBodyHeaderBytes = 4 + 4 + 4;
 extern const device::BodyOps kBodyOps;
 

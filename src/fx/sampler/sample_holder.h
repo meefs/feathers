@@ -25,10 +25,11 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 // THE BOUNDED LOADER AND A SAMPLE HELD BY A DEVICE: how a file becomes buffers (checked, read under its byte cap, hashed,
-// decoded, cached by what identifies it), and the small holder a device other than the Sampler keeps (the FM Oscillator):
-// its publishing slot, the pointer its patch stores, and why it is silent. MESSAGE THREAD, all of it.
+// decoded, cached by what identifies it), and the holder a device other than the Sampler keeps (the FM Oscillator): its
+// publishing slot, its layers (the pointers its patch stores), and why one is silent. MESSAGE THREAD, all of it.
 
 namespace feathers::fx::sampler {
 
@@ -64,28 +65,35 @@ struct Taken {
 /// FORGET THE RECALLS THE FINDER COULD NOT RESCUE: every hand load that takes a file calls it.
 void forgetUnreachableRecalls();
 
-/// A SAMPLE A DEVICE HOLDS: the slot it publishes through (the audio thread adopts at its drain), the pointer the patch stores,
-/// and why it is silent (`status`; `Ok` with a pointer is a sample that plays). `outside`: the file is outside the sample folder.
-struct SampleHolder {
-	SampleSlot slot;
-	bool hasPointer = false;
+/// ONE LAYER AS ITS DEVICE HOLDS IT: the pointer the patch stores, why it is silent (`status`; `Ok` is a file that plays), the file's buffers and the serial of their load, and its settings.
+struct HeldLayer {
 	SamplePointer pointer;
 	LoadError status = LoadError::Ok;
-	bool outside = false;
-	/// THE LAST HAND LOAD'S FAILURE, as its persistent line (`notLoadedLine`), until the next good load or a clear; and whether the pointer is good for this session only.
-	std::string failure;
+	/// The pointer is good for this session only.
 	bool sessionOnly = false;
+	std::shared_ptr<const SampleBuffers> buffers;
+	uint64_t serial = 0;
+	LayerSettings settings;
 };
 
-/// A FILE CHOSEN BY HAND: a refusal leaves the sample that was there.
-LoadResult holderLoadFile(SampleHolder& h, const std::string& path);
-/// NO SAMPLE.
+/// THE MOST LAYERS a body may name: a bound on what a file can make a build read, far over what anyone stacks.
+inline constexpr size_t kMaxLayers = 1024;
+
+/// THE SAMPLES A DEVICE HOLDS: the slot it publishes them through as one set (the audio thread adopts at its drain), and the layers, in order.
+struct SampleHolder {
+	SampleSlot slot;
+	std::vector<HeldLayer> layers;
+	/// THE LAST HAND LOAD'S FAILURE, or a recalled file's, as its persistent line (`notLoadedLine`), until the next good load or a clear.
+	std::string failure;
+};
+
+/// A FILE CHOSEN BY HAND into layer `at`, which keeps its settings; `at` == the count adds a neutral layer at the end. A refusal changes nothing.
+LoadResult holderLoadFile(SampleHolder& h, size_t at, const std::string& path);
+/// NO SAMPLE: every layer gone.
 void holderClear(SampleHolder& h);
-/// A PATCH'S POINTER, FOLLOWED: the sample if it is the same file; else silence, the pointer kept, and why.
-void holderFollow(SampleHolder& h, const SamplePointer& p);
-/// THE BODY: the pointer, or nothing with none (`encodePointer`'s bytes).
-[[nodiscard]] std::vector<uint8_t> holderBody(const SampleHolder& h);
-/// A BODY TAKEN: empty is no sample; bytes this build cannot read are refused (false, nothing changed).
-bool holderLoadBody(SampleHolder& h, const uint8_t* data, size_t bytes);
+/// THE SET AS IT STANDS, published: after any edit of `layers`.
+void holderPublish(SampleHolder& h);
+/// A PATCH'S LAYERS (each a pointer and its settings), FOLLOWED: a file that is the same one is taken; any other leaves its layer silent, in its place, the pointer kept, and why.
+void holderFollow(SampleHolder& h, std::vector<HeldLayer> layers);
 
 } // namespace feathers::fx::sampler

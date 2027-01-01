@@ -17,6 +17,11 @@ something that bends its neighbours.
   modulatable control.
 - **What only shapes the result:** Level (and its ears), the start phase, and, for a Sample, its
   region (Start, End, loop points, fades, speed, reverse).
+- **A Sample can hold layers:** any number of files, in order, each with its own trim, tune, level, speed,
+  direction, fades and, if it wants one, loop. A layer's settings are its own and are not modulated; the
+  controls on the card apply on top of every layer (its Start and End are shares of the layer's part of
+  the file), so moving or modulating one moves them all. No layer is special, and a Sample with one
+  untouched layer is a plain sample. Only the first layer sounds until the layer select is built.
 - **The hero:** the picture of what the kind plays: the wave mix, the table's surface, or the file's
   waveform with its markers. Controls sit on or under it.
 

@@ -121,6 +121,9 @@ struct SlotControls {
 	double sampleSpeed = 1.0;
 	bool sampleReverse = false;
 	float sampleKeyFollow = 1.0f;
+	/// A LAYER'S OWN GAIN, on top of the slot's level in both ears; and THE END OF THE PART OF THE FILE IT IS, in file frames (0: the file's end): what an End at or before the Start plays to.
+	float sampleGain = 1.0f;
+	double sampleLimit = 0.0;
 	int parts = 1;                    ///< THE PART COUNT: how many detuned copies of the slot play (read at a note's start). The kernel renders one whatever this says, until the parts are built; a count of 1 is the slot as it was
 	float detuneCents = 0.0f;         ///< Parts: the whole fan's width in cents (the lowest part is half of it below the note, the highest half above)
 	float spread = 0.0f;              ///< Parts: 0..1, how far the parts are panned apart (the synth's own stack law)

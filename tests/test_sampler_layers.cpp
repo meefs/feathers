@@ -377,3 +377,283 @@ TEST_CASE("sampler ears: a Spread turned up under a held note, between blocks th
 	}
 	CHECK(apart > 0.01f); // and then the ears do part
 }
+
+namespace {
+
+using feathers::fx::sampler::LayerSettings;
+
+std::vector<uint8_t> bodyOf(const void* storage) {
+	std::vector<uint8_t> out;
+	feathers::device::ByteSink sink { &out, [](void* ctx, const uint8_t* data, size_t bytes) {
+		                                 auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+		                                 v->insert(v->end(), data, data + bytes);
+	                                 } };
+	REQUIRE(fs::kBodyOps.saveState(storage, sink));
+	return out;
+}
+bool loadBody(void* storage, const std::vector<uint8_t>& b) { return fs::kBodyOps.loadState(storage, b.data(), b.size()); }
+
+/// EVERY SETTING OFF ITS DEFAULT, each at a number of its own.
+LayerSettings odd() {
+	LayerSettings l;
+	l.start = 0.125f;
+	l.end = 0.875f;
+	l.semitones = -7.0f;
+	l.cents = 31.0f;
+	l.gainDb = -4.5f;
+	l.speed = 1.5f;
+	l.fadeIn = 2.0f;
+	l.fadeOut = -1.0f;
+	l.loop = 2;
+	l.loopStart = 0.2f;
+	l.loopEnd = 0.7f;
+	l.reverse = true;
+	return l;
+}
+
+/// WHAT THE SLOT IS TOLD for layer `layer`, as an FM lane's holder asks.
+feathers::fmx::SlotControls slotOf(const Osc& o, int layer) {
+	fs::adoptSample(o.storage);
+	return fs::slotControlsOfOscillator(fs::stateOf(o.row, o.row.size()), o.storage, layer);
+}
+
+} // namespace
+
+TEST_CASE("sampler layers: the device's controls apply on top of a layer's own — shares of its part of the file, tunes added, gains and speeds multiplied, directions turned, fades longer by its octaves") {
+	const ToneFile file({ 320.0, 800.0 }); // 6000 frames
+	Osc o;
+	REQUIRE(fs::loadSample(o.storage, file.path).ok);
+	o.set(P::SampleStart, 0.5f);
+	o.set(P::SampleEnd, 0.75f);
+	o.set(P::PitchSemi, 3.0f);
+	o.set(P::Fine, 10.0f);
+	o.set(P::SampleSpeed, 0.5f);
+	o.set(P::SampleReverse, 1.0f);
+	o.set(P::SampleFadeIn, -7.0f); // 2^-7 s: 375 frames
+	o.set(P::SampleLoop, 1.0f);
+	o.set(P::SampleLoopStart, 0.4f);
+	REQUIRE(fs::setSampleLayerSettings(o.storage, 0, odd()));
+	feathers::fmx::SlotControls a = slotOf(o, 0);
+	// THE LAYER IS FRAMES 750 TO 5250, 4500 of them: the device's half is 750 + 2250, its three quarters 750 + 3375.
+	CHECK(a.sampleStart == 3000.0);
+	CHECK(a.sampleEnd == 4125.0);
+	CHECK(a.sampleLimit == 5250.0);
+	CHECK(a.coarseSemitones == -4.0f);
+	CHECK(a.fineCents == 41.0f);
+	CHECK(std::fabs(a.sampleGain - 0.5956621f) < 1.0e-5f); // 10^(-4.5 / 20)
+	CHECK(a.sampleSpeed == 0.75);
+	CHECK_FALSE(a.sampleReverse); // turned round twice
+	CHECK(std::fabs(a.sampleFadeIn - 1500.0) < 1.0e-6); // four times 375
+	CHECK(std::fabs(a.sampleFadeOut - 48.0) < 1.0e-6); // half of the voice's own 2 ms
+	CHECK(a.sampleLoopMode == feathers::fmx::SampleLoop::PingPong);
+	CHECK(std::fabs(a.sampleLoopStart - 0.2) < 1.0e-6);
+	CHECK(std::fabs(a.sampleLoopEnd - 0.7) < 1.0e-6);
+	// A LAYER WITH NO LOOP OF ITS OWN FOLLOWS THE DEVICE'S, points and all.
+	LayerSettings follows = odd();
+	follows.loop = -1;
+	REQUIRE(fs::setSampleLayerSettings(o.storage, 0, follows));
+	a = slotOf(o, 0);
+	CHECK(a.sampleLoopMode == feathers::fmx::SampleLoop::Forward);
+	CHECK(std::fabs(a.sampleLoopStart - 0.4) < 1.0e-6);
+	CHECK(a.sampleLoopEnd == 1.0);
+	// RAW HAS NO PITCH: the layer's tune is idle with the device's.
+	o.set(P::SamplePlayStyle, 2.0f);
+	a = slotOf(o, 0);
+	CHECK(a.coarseSemitones == 0.0f);
+	CHECK(a.fineCents == 0.0f);
+	// NO FADE STAYS NONE.
+	o.set(P::SampleFadeIn, static_cast<float>(fs::kParamDescs[static_cast<size_t>(P::SampleFadeIn)].min));
+	CHECK(slotOf(o, 0).sampleFadeIn == 0.0);
+}
+
+TEST_CASE("sampler layers, by ear: a trimmed layer plays its part of the file and never past it, whatever Start and End do; its gain is heard in both ears") {
+	const ToneFile file({ 320.0, 800.0 });
+	const auto render = [&](const LayerSettings& l, float start, float end) {
+		Osc o;
+		REQUIRE(fs::loadSample(o.storage, file.path).ok);
+		REQUIRE(fs::setSampleLayerSettings(o.storage, 0, l));
+		o.set(P::SamplePlayStyle, 2.0f);
+		o.set(P::SampleStart, start);
+		o.set(P::SampleEnd, end);
+		o.note(64.0f, true);
+		std::vector<float> out;
+		o.run(110, out);
+		return out;
+	};
+	LayerSettings trim;
+	trim.start = 0.25f;
+	trim.end = 0.75f;
+	// THE LAYER'S TRIM IS WHAT START AND END WOULD CUT FROM THE FILE, to the bit.
+	CHECK(render(trim, 0.0f, 1.0f) == render({}, 0.25f, 0.75f));
+	CHECK(render(trim, 0.0f, 1.0f) != render({}, 0.0f, 1.0f));
+	// AN END BEFORE THE START plays to the LAYER'S end (frame 4500), not the file's: from frame 3900 that is 600 frames, and the file's would be 2100.
+	const auto lastHeard = [](const std::vector<float>& x) {
+		size_t last = 0;
+		for (size_t i = 0; i < x.size(); ++i) {
+			last = std::fabs(x[i]) > 0.01f ? i : last;
+		}
+		return last;
+	};
+	const size_t at = lastHeard(ear(render(trim, 0.8f, 0.5f), 0));
+	CHECK(at > 560);
+	CHECK(at < 720);
+	LayerSettings quiet;
+	quiet.gainDb = -12.0f;
+	const std::vector<float> q = render(quiet, 0.0f, 1.0f);
+	CHECK(toneIn(ear(q, 0), 320.0) == doctest::Approx(0.5 * 0.2511886).epsilon(0.02));
+	CHECK(toneIn(ear(q, 1), 800.0) == doctest::Approx(0.5 * 0.2511886).epsilon(0.02));
+}
+
+TEST_CASE("sampler layers: the set — a load at the count adds a layer, a load into one keeps its settings, and layers move and go by their place") {
+	const ToneFile one({ 320.0 });
+	const ToneFile two({ 320.0, 800.0 });
+	Osc o; // the fixture's file is layer 0
+	const std::string first = fs::sampleName(o.storage);
+	REQUIRE(fs::loadSample(o.storage, one.path, 1).ok);
+	REQUIRE(fs::loadSample(o.storage, two.path, 2).ok);
+	REQUIRE(fs::sampleLayerCount(o.storage) == 3);
+	const std::string a = fs::sampleName(o.storage, 1);
+	const std::string b = fs::sampleName(o.storage, 2);
+	REQUIRE(a != b);
+	CHECK(slotOf(o, 1).sample.channels == 1);
+	CHECK(slotOf(o, 2).sample.channels == 2);
+	CHECK_FALSE(slotOf(o, 3).sample.usable());
+	// AN EDIT IS NO NEW FILE to a voice (it rebases a moved loop, and would not for a swapped file); a load is, and so is the same file loaded again.
+	const uint64_t held = slotOf(o, 1).sampleSerial;
+	const uint64_t set = fs::adoptedSetSerial(o.storage);
+	REQUIRE(fs::setSampleLayerSettings(o.storage, 1, odd()));
+	CHECK(slotOf(o, 1).sampleSerial == held);
+	CHECK(fs::adoptedSetSerial(o.storage) != set);
+	CHECK(fs::sampleLayerSettings(o.storage, 0) == LayerSettings {});
+	REQUIRE(fs::loadSample(o.storage, two.path, 1).ok);
+	CHECK(fs::sampleLayerCount(o.storage) == 3);
+	CHECK(fs::sampleLayerSettings(o.storage, 1) == odd());
+	REQUIRE(fs::loadSample(o.storage, one.path, 1).ok);
+	REQUIRE(fs::moveSampleLayer(o.storage, 0, 2));
+	CHECK(fs::sampleName(o.storage, 0) == a);
+	CHECK(fs::sampleName(o.storage, 1) == b);
+	CHECK(fs::sampleName(o.storage, 2) == first);
+	CHECK(fs::sampleLayerSettings(o.storage, 0) == odd());
+	REQUIRE(fs::moveSampleLayer(o.storage, 2, 0));
+	CHECK(fs::sampleName(o.storage, 0) == first);
+	REQUIRE(fs::removeSampleLayer(o.storage, 1));
+	CHECK(fs::sampleLayerCount(o.storage) == 2);
+	CHECK(fs::sampleName(o.storage, 1) == b);
+	// WHAT IS NOT THERE changes nothing; a file that cannot be read adds no layer.
+	CHECK_FALSE(fs::removeSampleLayer(o.storage, 2));
+	CHECK_FALSE(fs::moveSampleLayer(o.storage, 0, 2));
+	CHECK_FALSE(fs::setSampleLayerSettings(o.storage, -1, odd()));
+	CHECK_FALSE(fs::loadSample(o.storage, one.path + ".gone.wav", 2).ok);
+	CHECK(fs::sampleLayerCount(o.storage) == 2);
+}
+
+TEST_CASE("sampler layers, the patch: one neutral layer saves the bytes it always did; layers and their settings come back; a layer whose file is gone keeps its place, its pointer and its settings") {
+	Osc o;
+	const std::vector<uint8_t> plain = bodyOf(o.storage);
+	// THE OLD BODY, restated from its format: the magic, no table, the pointer.
+	std::vector<uint8_t> want { 'F', 'O', 'S', '1', 0, 0, 0, 0 };
+	const std::vector<uint8_t> pointer = feathers::test::fixtureSampleBody();
+	for (int i = 0; i < 4; ++i) {
+		want.push_back(static_cast<uint8_t>(pointer.size() >> (8 * i)));
+	}
+	want.insert(want.end(), pointer.begin(), pointer.end());
+	CHECK(plain == want);
+	std::vector<uint8_t> saved;
+	{
+		const ToneFile gone({ 320.0 });
+		REQUIRE(fs::loadSample(o.storage, gone.path, 1).ok);
+		REQUIRE(fs::setSampleLayerSettings(o.storage, 1, odd()));
+		REQUIRE(fs::loadSample(o.storage, feathers::test::fixtureSamplePath(), 2).ok);
+		saved = bodyOf(o.storage);
+		Osc back;
+		REQUIRE(loadBody(back.storage, saved));
+		REQUIRE(fs::sampleLayerCount(back.storage) == 3);
+		for (int i = 0; i < 3; ++i) {
+			CHECK(fs::hasSample(back.storage, i));
+			CHECK(fs::sampleName(back.storage, i) == fs::sampleName(o.storage, i));
+			CHECK(fs::sampleLayerSettings(back.storage, i) == fs::sampleLayerSettings(o.storage, i));
+		}
+		CHECK(bodyOf(back.storage) == saved);
+	}
+	Osc back; // the second layer's file is gone now
+	REQUIRE(loadBody(back.storage, saved));
+	REQUIRE(fs::sampleLayerCount(back.storage) == 3);
+	CHECK(fs::hasSample(back.storage, 0));
+	CHECK_FALSE(fs::hasSample(back.storage, 1));
+	CHECK(fs::hasSample(back.storage, 2));
+	CHECK_FALSE(fs::sampleUnavailableReason(back.storage, 1).empty());
+	CHECK_FALSE(fs::sampleLoadFailure(back.storage).empty());
+	CHECK_FALSE(slotOf(back, 1).sample.usable());
+	CHECK(slotOf(back, 2).sample.usable());
+	CHECK(bodyOf(back.storage) == saved);
+	// BACK TO ONE NEUTRAL LAYER, back to the old body.
+	REQUIRE(fs::removeSampleLayer(back.storage, 1));
+	REQUIRE(fs::removeSampleLayer(back.storage, 1));
+	CHECK(bodyOf(back.storage) == plain);
+}
+
+TEST_CASE("sampler layers, the patch: a body cut short anywhere, or padded, or claiming too many layers, is refused and changes nothing; a number out of range is held to it") {
+	Osc from;
+	REQUIRE(fs::setSampleLayerSettings(from.storage, 0, odd()));
+	REQUIRE(fs::loadSample(from.storage, feathers::test::fixtureSamplePath(), 1).ok);
+	const std::vector<uint8_t> good = bodyOf(from.storage);
+	Osc o;
+	const std::vector<uint8_t> before = bodyOf(o.storage);
+	int refused = 0;
+	for (size_t n = 1; n < good.size(); ++n) {
+		refused += loadBody(o.storage, std::vector<uint8_t>(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(n))) ? 0 : 1;
+	}
+	CHECK(refused == static_cast<int>(good.size()) - 1);
+	std::vector<uint8_t> bad = good;
+	bad.push_back(0);
+	CHECK_FALSE(loadBody(o.storage, bad));
+	bad = good;
+	bad[8] = bad[9] = bad[10] = bad[11] = 0xFF; // the count
+	CHECK_FALSE(loadBody(o.storage, bad));
+	bad = good;
+	bad[12] = 52; // a first layer with one number more than this build knows, whole and well formed
+	bad.insert(bad.begin() + 16 + 48, { 0, 0, 0x80, 0x3F });
+	CHECK_FALSE(loadBody(o.storage, bad));
+	CHECK(bodyOf(o.storage) == before);
+	// ONE NUMBER FEWER is an older record: the last setting reads its default.
+	bad = good;
+	bad[12] = 44;
+	bad.erase(bad.begin() + 16 + 44, bad.begin() + 16 + 48);
+	REQUIRE(loadBody(o.storage, bad));
+	LayerSettings older = odd();
+	older.reverse = false;
+	CHECK(fs::sampleLayerSettings(o.storage, 0) == older);
+	bad = good;
+	const float wild[2] = { std::nanf(""), 1.0e9f }; // the first layer's Start and End
+	std::memcpy(bad.data() + 16, wild, sizeof wild);
+	REQUIRE(loadBody(o.storage, bad));
+	CHECK(fs::sampleLayerSettings(o.storage, 0).start == 0.0f);
+	CHECK(fs::sampleLayerSettings(o.storage, 0).end == 1.0f);
+}
+
+TEST_CASE("sampler layers: an edit of a layer under a held note is heard from the next block and restarts nothing") {
+	const ToneFile file({ 320.0 });
+	const auto render = [&](bool edit) {
+		Osc o;
+		REQUIRE(fs::loadSample(o.storage, file.path).ok);
+		o.set(P::SamplePlayStyle, 2.0f);
+		o.note(64.0f, true);
+		std::vector<float> out;
+		o.run(8, out);
+		if (edit) {
+			LayerSettings l;
+			l.gainDb = -20.0f;
+			REQUIRE(fs::setSampleLayerSettings(o.storage, 0, l));
+		}
+		o.run(62, out);
+		return ear(out, 0);
+	};
+	const std::vector<float> plain = render(false);
+	const std::vector<float> edited = render(true);
+	CHECK(std::equal(plain.begin(), plain.begin() + 512, edited.begin()));
+	float worst = 0.0f;
+	for (size_t i = 1060; i < 4400; ++i) { // past the voice's own ramp: as long as the controls had stood still, 512 samples here
+		worst = std::max(worst, std::fabs(edited[i] - 0.1f * plain[i])); // the same frames of the file, a tenth as loud: the read went on
+	}
+	CHECK(worst < 1.0e-4f);
+}
