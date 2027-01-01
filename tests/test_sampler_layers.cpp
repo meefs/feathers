@@ -34,6 +34,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <new>
 #include <set>
@@ -228,8 +230,150 @@ TEST_CASE("sampler layers, the pin: one file, in every setting the Sample kind h
 		CAPTURE(bitsOf(alone));
 		CAPTURE(bitsOf(lane));
 #if FEATHERS_PINNED_PLATFORM
-		CHECK(bitsOf(alone) == shape.device);
+		// THE DEVICE BY ITSELF PLAYED ITS LEFT EAR TO BOTH when this was measured; it plays the file's two channels now, and its left ear is the same.
+		std::vector<float> leftTwice = alone;
+		for (size_t b = 0; b + 128 <= leftTwice.size(); b += 128) {
+			std::copy_n(leftTwice.begin() + static_cast<std::ptrdiff_t>(b), 64, leftTwice.begin() + static_cast<std::ptrdiff_t>(b) + 64);
+		}
+		if (name != "a stack of five, apart") { // its parts are panned now, so its left ear is not the fold of them all
+			CHECK(bitsOf(leftTwice) == shape.device);
+		}
 		CHECK(bitsOf(lane) == shape.stereo);
 #endif
 	}
+}
+
+namespace {
+
+/// A FILE OF TONES, one frequency a channel (48 kHz, 32-bit float, from the format's own layout), gone with the case.
+struct ToneFile {
+	static constexpr size_t kFrames = 6000;
+	std::string path;
+	std::vector<double> hz;
+	explicit ToneFile(std::vector<double> tones) : hz(std::move(tones)) {
+		path = (std::filesystem::temp_directory_path() / ("feathers-layer-tone-" + std::to_string(::getpid()) + "-" + std::to_string(hz.size()) + ".wav")).string();
+		const auto channels = static_cast<uint32_t>(hz.size());
+		const auto bytes = static_cast<uint32_t>(kFrames * 4 * channels);
+		std::vector<uint8_t> b;
+		const auto put = [&b](uint32_t v, int n) {
+			for (int i = 0; i < n; ++i) {
+				b.push_back(static_cast<uint8_t>(v >> (8 * i)));
+			}
+		};
+		const auto tag = [&b](const char* text) { b.insert(b.end(), text, text + 4); };
+		tag("RIFF");
+		put(36 + bytes, 4);
+		tag("WAVE");
+		tag("fmt ");
+		put(16, 4);
+		put(3, 2);
+		put(channels, 2);
+		put(48000, 4);
+		put(48000 * 4 * channels, 4);
+		put(4 * channels, 2);
+		put(32, 2);
+		tag("data");
+		put(bytes, 4);
+		for (size_t i = 0; i < kFrames; ++i) {
+			for (const double f : hz) {
+				const float v = static_cast<float>(0.5 * std::sin(2.0 * 3.14159265358979323846 * f * static_cast<double>(i) / 48000.0));
+				uint32_t bits = 0;
+				std::memcpy(&bits, &v, 4);
+				put(bits, 4);
+			}
+		}
+		std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+	}
+	~ToneFile() { std::filesystem::remove(path); }
+};
+
+/// ONE EAR of a render of 64-frame blocks (left, right, left, ...).
+std::vector<float> ear(const std::vector<float>& x, size_t which) {
+	std::vector<float> out;
+	for (size_t b = 0; b + 128 <= x.size(); b += 128) {
+		out.insert(out.end(), x.begin() + static_cast<std::ptrdiff_t>(b + 64 * which), x.begin() + static_cast<std::ptrdiff_t>(b + 64 * which + 64));
+	}
+	return out;
+}
+/// HOW MUCH of a tone is in frames 1000..4000 of `x`: its amplitude, by projection on the two phases.
+double toneIn(const std::vector<float>& x, double hz) {
+	double c = 0.0;
+	double s = 0.0;
+	for (size_t i = 1000; i < 4000; ++i) {
+		const double a = 2.0 * 3.14159265358979323846 * hz * static_cast<double>(i) / 48000.0;
+		c += x[i] * std::cos(a);
+		s += x[i] * std::sin(a);
+	}
+	return 2.0 * std::hypot(c, s) / 3000.0;
+}
+
+} // namespace
+
+TEST_CASE("sampler ears: outside an FM lane a two-channel file plays its left channel in the left ear and its right in the right; a mono file is one signal in both, to the bit") {
+	const ToneFile both({ 320.0, 800.0 }); // whole numbers of cycles in the measured 3000 frames, so each is absent from the other exactly
+	const ToneFile one({ 320.0 });
+	for (const bool stereo : { true, false }) {
+		CAPTURE(stereo);
+		Osc o;
+		REQUIRE(fs::loadSample(o.storage, stereo ? both.path : one.path).ok);
+		o.set(P::SamplePlayStyle, 2.0f);
+		o.note(64.0f, true);
+		std::vector<float> out;
+		o.run(70, out);
+		const std::vector<float> l = ear(out, 0);
+		const std::vector<float> r = ear(out, 1);
+		CHECK(toneIn(l, 320.0) == doctest::Approx(0.5).epsilon(0.02));
+		CHECK(toneIn(l, 800.0) < 0.001);
+		if (stereo) {
+			CHECK(toneIn(r, 800.0) == doctest::Approx(0.5).epsilon(0.02));
+			CHECK(toneIn(r, 320.0) < 0.001);
+		}
+		else {
+			CHECK(l == r);
+		}
+	}
+}
+
+TEST_CASE("sampler ears: outside an FM lane a stack's Spread pans its copies, as the voice's own stereo render does, to the bit; at no Spread both ears are one signal") {
+	for (const float spread : { 1.0f, 0.0f }) {
+		CAPTURE(spread);
+		Osc o;
+		o.set(P::Kind, static_cast<float>(fs::Kind::Basic));
+		o.set(P::StackCount, 4.0f);
+		o.set(P::StackDetune, 25.0f);
+		o.set(P::StackSpread, spread);
+		o.note(57.0f, true);
+		std::vector<float> out;
+		o.run(40, out);
+		LaneVoice want;
+		want.voice.begin(LaneVoice::controls(o), 48000.0, LaneVoice::hz(57.0f), 7);
+		std::vector<float> ref;
+		want.run(40, ref);
+		CHECK(out == ref);
+		CHECK((ear(out, 0) == ear(out, 1)) == (spread == 0.0f));
+	}
+}
+
+TEST_CASE("sampler ears: a Spread turned up under a held note, between blocks that are no multiple of four, plays what was rendered ahead in both ears") {
+	Osc o;
+	o.set(P::Kind, static_cast<float>(fs::Kind::Basic));
+	o.set(P::StackCount, 4.0f);
+	o.set(P::StackDetune, 25.0f);
+	o.note(57.0f, true);
+	float l[64] = {};
+	float r[64] = {};
+	fs::kAudioOps.processStereo(o.storage, l, r, 61); // three samples are kept for the next call
+	o.set(P::StackSpread, 1.0f);
+	float l2[61] = {};
+	float r2[61] = {};
+	fs::kAudioOps.processStereo(o.storage, l2, r2, 61);
+	CHECK(std::fabs(l2[0]) > 0.01f);
+	for (int i = 0; i < 3; ++i) {
+		CHECK(r2[i] == l2[i]);
+	}
+	float apart = 0.0f;
+	for (int i = 40; i < 61; ++i) {
+		apart = std::max(apart, std::fabs(l2[i] - r2[i]));
+	}
+	CHECK(apart > 0.01f); // and then the ears do part
 }

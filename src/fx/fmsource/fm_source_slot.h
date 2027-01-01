@@ -358,6 +358,9 @@ private:
 		const int rest = frames - i;
 		if (rest > 0) {
 			renderGroup(aheadL_.data(), aheadR_.data(), 4);
+			if (!stereo) {
+				aheadR_ = aheadL_; // a call with the ears apart may be the next: what is kept for it is this signal in both
+			}
 			for (int k = 0; k < rest; ++k) {
 				left[i + k] += aheadL_[static_cast<size_t>(k)];
 				if (right != nullptr) {

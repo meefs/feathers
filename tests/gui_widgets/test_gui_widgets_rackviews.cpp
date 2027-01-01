@@ -6716,12 +6716,12 @@ TEST_CASE("pad choke: a pad's right-press menu sets its chain's choke group and 
 	CHECK(r.rack().chainChoke(1) == 0);
 }
 
-TEST_CASE("pad drop: the pad SOUNDS the file as it is — a short hit on a key far from the root plays every frame at the file's own speed, past the key's release") {
+TEST_CASE("pad drop: the pad SOUNDS the file as it is — a short hit on a key far from the root plays every frame at the file's own speed, past the key's release, its two channels in the two ears") {
 	constexpr int kBlock = 256;
 	constexpr int kKey = 41;
-	// A SMOOTH FILE, so the voice's own output filter leaves it as it is: 300 Hz, 3000 frames at 48 kHz, mono 32-bit float, from the format's own layout.
+	// A SMOOTH FILE, so the voice's own output filter leaves it as it is: 300 Hz left and 450 Hz right, 3000 frames at 48 kHz, 32-bit float, from the format's own layout.
 	constexpr size_t kFrames = 3000;
-	const auto fileAt = [](double frame) { return 0.5 * std::sin(2.0 * 3.14159265358979323846 * 300.0 * frame / 48000.0); };
+	const auto fileAt = [](int channel, double frame) { return 0.5 * std::sin(2.0 * 3.14159265358979323846 * (channel == 0 ? 300.0 : 450.0) * frame / 48000.0); };
 	const std::string path = (std::filesystem::temp_directory_path() / ("feathers-pad-tone-" + std::to_string(::getpid()) + ".wav")).string();
 	{
 		std::vector<uint8_t> b;
@@ -6732,30 +6732,32 @@ TEST_CASE("pad drop: the pad SOUNDS the file as it is — a short hit on a key f
 		};
 		const auto tag = [&b](const char* text) { b.insert(b.end(), text, text + 4); };
 		tag("RIFF");
-		put(36 + kFrames * 4, 4);
+		put(36 + kFrames * 8, 4);
 		tag("WAVE");
 		tag("fmt ");
 		put(16, 4);
 		put(3, 2);
-		put(1, 2);
+		put(2, 2);
 		put(48000, 4);
-		put(48000 * 4, 4);
-		put(4, 2);
+		put(48000 * 8, 4);
+		put(8, 2);
 		put(32, 2);
 		tag("data");
-		put(kFrames * 4, 4);
+		put(kFrames * 8, 4);
 		for (size_t i = 0; i < kFrames; ++i) {
-			const float v = static_cast<float>(fileAt(static_cast<double>(i)));
-			uint32_t bits = 0;
-			std::memcpy(&bits, &v, 4);
-			put(bits, 4);
+			for (const int channel : { 0, 1 }) {
+				const float v = static_cast<float>(fileAt(channel, static_cast<double>(i)));
+				uint32_t bits = 0;
+				std::memcpy(&bits, &v, 4);
+				put(bits, 4);
+			}
 		}
 		std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
 	}
 	feathers::rack::RackEngine engine { feathers::rack::kRackAxes, feathers::hostCatalogue() };
 	engine.prepare(48000.0, 4096);
 	feathers::rack::RackBridge top(engine, nullptr, feathers::rack::RackBridge::HostSlots::OwnPool);
-	std::vector<float> heard;
+	std::array<std::vector<float>, 2> heard;
 	const auto block = [&](const std::vector<feathers::device::NoteEvent>& notes) {
 		std::vector<float> left(kBlock, 0.0f);
 		std::vector<float> right(kBlock, 0.0f);
@@ -6764,7 +6766,8 @@ TEST_CASE("pad drop: the pad SOUNDS the file as it is — a short hit on a key f
 		engine.processStereo(left.data(), right.data(), kBlock, feathers::backplane::unknownBlock());
 		top.publish(engine);
 		top.reapRetired();
-		heard.insert(heard.end(), left.begin(), left.end());
+		heard[0].insert(heard[0].end(), left.begin(), left.end());
+		heard[1].insert(heard[1].end(), right.begin(), right.end());
 	};
 	const feathers::DeviceInstanceId id = top.addDevice(pr::kTraits.tag);
 	block({});
@@ -6776,11 +6779,14 @@ TEST_CASE("pad drop: the pad SOUNDS the file as it is — a short hit on a key f
 		block({});
 	}
 	float before = 0.0f;
-	for (const float v : heard) {
-		before = std::max(before, std::fabs(v));
+	for (const std::vector<float>& x : heard) {
+		for (const float v : x) {
+			before = std::max(before, std::fabs(v));
+		}
 	}
 	CHECK(before == 0.0f); // the drop itself plays nothing
-	heard.clear();
+	heard[0].clear();
+	heard[1].clear();
 	feathers::device::NoteEvent on {};
 	on.kind = feathers::device::NoteEvent::Kind::On;
 	on.key = kKey;
@@ -6795,41 +6801,45 @@ TEST_CASE("pad drop: the pad SOUNDS the file as it is — a short hit on a key f
 	}
 	std::filesystem::remove(path);
 	// THE FILE ITSELF, at one gain and one delay (the 64-sample control tick a note starts on, and the voice's output filter): the delay is the best of
-	// those less than half a period past the tick (half a period on, the tone fits again upside down), then every frame between the file's end fades is held to it. Any other speed drifts off within a few hundred frames.
+	// those less than half a period either side of it (half a period off, a tone fits again upside down), then every frame between the file's end fades is held to it. Any other speed drifts off within a few hundred frames.
 	constexpr size_t kFrom = 200;
 	constexpr size_t kTo = kFrames - 200;
 	static_assert(kTo > 2 * kBlock + 1000); // well past the key's release
-	double best = 1.0e9;
-	size_t delay = 0;
-	double gain = 0.0;
-	for (size_t lag = 0; lag < 120; ++lag) {
-		double cross = 0.0;
-		double power = 0.0;
-		for (size_t i = kFrom; i < kTo; ++i) {
-			const double w = fileAt(static_cast<double>(i));
-			cross += heard[i + lag] * w;
-			power += w * w;
+	for (const int channel : { 0, 1 }) {
+		CAPTURE(channel);
+		const std::vector<float>& x = heard[static_cast<size_t>(channel)];
+		double best = 1.0e9;
+		size_t delay = 0;
+		double gain = 0.0;
+		for (size_t lag = 40; lag < 110; ++lag) {
+			double cross = 0.0;
+			double power = 0.0;
+			for (size_t i = kFrom; i < kTo; ++i) {
+				const double w = fileAt(channel, static_cast<double>(i));
+				cross += x[i + lag] * w;
+				power += w * w;
+			}
+			double worst = 0.0;
+			for (size_t i = kFrom; i < kTo; ++i) {
+				worst = std::max(worst, std::fabs(x[i + lag] - cross / power * fileAt(channel, static_cast<double>(i))));
+			}
+			if (worst < best) {
+				best = worst;
+				delay = lag;
+				gain = cross / power;
+			}
 		}
-		double worst = 0.0;
-		for (size_t i = kFrom; i < kTo; ++i) {
-			worst = std::max(worst, std::fabs(heard[i + lag] - cross / power * fileAt(static_cast<double>(i))));
+		CHECK(delay >= 64);
+		CHECK(delay <= 72);
+		CHECK(std::fabs(gain - 1.0) < 0.05);
+		CHECK(best < 0.02); // of a tone of 0.5: under a sample of slip
+		// (Past the release proves the pad rings on, not that One-shot is what does it: a rack's chain has no voice envelope, so Gated rings on here too. The
+		// One-shot setting itself is held by value in the empty-pad case.)
+		// IT ENDS WITH THE FILE: silence once the output filter has rung out.
+		float after = 0.0f;
+		for (size_t i = kFrames + 64 + 400; i < x.size(); ++i) {
+			after = std::max(after, std::fabs(x[i]));
 		}
-		if (worst < best) {
-			best = worst;
-			delay = lag;
-			gain = cross / power;
-		}
+		CHECK(after == 0.0f);
 	}
-	CHECK(delay >= 64);
-	CHECK(delay <= 72);
-	CHECK(std::fabs(gain - 1.0) < 0.05);
-	CHECK(best < 0.02); // of a tone of 0.5: under a sample of slip
-	// (Past the release proves the pad rings on, not that One-shot is what does it: a rack's chain has no voice envelope, so Gated rings on here too. The
-	// One-shot setting itself is held by value in the empty-pad case.)
-	// IT ENDS WITH THE FILE: silence once the output filter has rung out.
-	float after = 0.0f;
-	for (size_t i = kFrames + 64 + 400; i < heard.size(); ++i) {
-		after = std::max(after, std::fabs(heard[i]));
-	}
-	CHECK(after == 0.0f);
 }

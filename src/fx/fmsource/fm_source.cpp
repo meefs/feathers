@@ -97,8 +97,21 @@ struct OpsFmSource : wavetable::UserHolder {
 		return c;
 	}
 
+	/// THE VOICE'S TWO EARS ARE RENDERED APART: a two-channel file (its second channel is the right ear's), or a stack that Spread pans. Nothing else here
+	/// differs between the ears, so anything else is one signal to both, as cheap as it was. Once on it stays on until the next note begins: a Spread turned
+	/// to nothing ramps there, and a file swapped for a mono one leaves no step.
+	bool stereo = false;
+	/// THE CONTROLS FOR THE VOICE (`controlsOf`), noting whether they need the two ears.
+	[[nodiscard]] fmx::Controls controlsForVoice() {
+		const fmx::Controls c = controlsOf();
+		const fmx::SlotControls& own = c.slot[0];
+		stereo = stereo || (own.kind == fmx::Kind::Sample && own.sample.usable() && own.sample.channels == 2) || (own.parts > 1 && own.spread > 0.0f);
+		return c;
+	}
+
 	void begin() {
-		voice.begin(controlsOf(), sampleRate, noteHz, noiseSeedFor(voiceSlot, notePitch));
+		stereo = false;
+		voice.begin(controlsForVoice(), sampleRate, noteHz, noiseSeedFor(voiceSlot, notePitch));
 		startPending = false;
 	}
 
@@ -123,7 +136,7 @@ struct OpsFmSource : wavetable::UserHolder {
 		if (serial != adoptedSerial) {
 			adoptedSerial = serial;
 			if (voice.started()) {
-				voice.setControls(controlsOf());
+				voice.setControls(controlsForVoice());
 			}
 		}
 		if (sampleBus()) {
@@ -139,7 +152,7 @@ struct OpsFmSource : wavetable::UserHolder {
 		else if (startPending || !voice.started()) {
 			begin();
 		}
-		voice.renderAdd(left, right, frames, false);
+		voice.renderAdd(left, right, frames, stereo && right != nullptr);
 	}
 };
 
@@ -348,7 +361,7 @@ const device::AudioOps kAudioOps {
 		        ops.dropKey(); // a new kind starts nothing: a read the old one had is not the new one's
 	        }
 	        if (ops.voice.started()) {
-		        ops.voice.setControls(ops.controlsOf());
+		        ops.voice.setControls(ops.controlsForVoice());
 	        }
         },
     // THE NOTE'S PITCH: a new note starts here, a held one follows it (glide and bend are folded in).
