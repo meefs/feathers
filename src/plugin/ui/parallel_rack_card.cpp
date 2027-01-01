@@ -844,13 +844,14 @@ ParallelRackCard::ParallelRackCard(backplane::DeviceHost& host, WidgetRegistry& 
 	list_->setSummaryFn([this](size_t slot) { return summaryOfChain(slot, true); }); // the name and its role: what it holds is the cards'
 	tabs_->setContextHandler([this](size_t slot, const visage::Bounds& anchor) { chainRename_->showMenu(slot, *tabs_, anchor); });
 	tabs_->setRenameHandler([this](size_t slot, const visage::Bounds& anchor) { chainRename_->begin(slot, *tabs_, anchor); });
-	pads_->gridForTest().setContextHandler([this](size_t slot, const visage::Bounds& anchor) { chainRename_->showMenu(slot, pads_->gridForTest(), anchor); });
+	pads_->gridForTest().setContextHandler([this](size_t slot, const visage::Bounds& anchor) { chainRename_->showMenu(slot, pads_->gridForTest(), anchor, true); });
 	padAdd_ = std::make_unique<RackPadAdd>(*model_, notifier_);
 	// THE SAME "+" AS THE WINDOW'S: asks which device; the pick makes the chain on that pad and the card follows it on the spot.
 	padAdd_->onAdded([this](size_t) {
 		(void)updateContent();
 		redraw();
 	});
+	pads_->gridForTest().setDropHandler([this](int key, const std::string& path) { (void)padAdd_->dropSample(key, path); });
 	pads_->gridForTest().setAddHandler([this](int key) {
 		const int index = key - padKey(model_->page(), 0);
 		RackPadGrid& grid = pads_->gridForTest();

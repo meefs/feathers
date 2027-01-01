@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 
 // THE "+" OF AN EMPTY PAD: WHICH DEVICE, ASKED BEFORE ANYTHING IS MADE.
 //
@@ -48,6 +49,8 @@ public:
 
 	/// OPEN THE MENU FOR THE PAD ON `key`, hung off `anchor` (in `frame`'s coordinates).
 	void open(int key, visage::Frame& frame, const visage::Bounds& anchor);
+	/// A SAMPLE FILE DROPPED ON THE PAD OF `key` (`RackViewAdapter::dropSampleOnKey`): its chain is brought forward and the outcome said.
+	size_t dropSample(int key, const std::string& path);
 	/// THE MENU AS BUILT, and a pick as the menu's selection delivers it (the id is the menu row's): the chain's slot, or `kNoChain` when the
 	/// pick named nothing or the chain refused the device.
 	[[nodiscard]] visage::PopupMenu menuForTest(int key);
@@ -78,19 +81,21 @@ public:
 
 	void setHistory(EditHistory* history) noexcept { history_ = history; }
 	/// THE MENU for chain `slot`, hung off `anchor` in `source`'s coordinates.
-	void showMenu(size_t slot, visage::Frame& source, const visage::Bounds& anchor);
+	/// `choke` adds the chain's choke group to it (a pad's menu: pads cut each other by group).
+	void showMenu(size_t slot, visage::Frame& source, const visage::Bounds& anchor, bool choke = false);
 	/// THE FIELD over `anchor` (in `source`'s coordinates), holding the chain's current label.
 	void begin(size_t slot, visage::Frame& source, const visage::Bounds& anchor);
 	[[nodiscard]] bool renaming() const;
 	[[nodiscard]] TextField& field() const noexcept { return *field_; }
-	[[nodiscard]] visage::PopupMenu menuForTest(size_t slot);
+	[[nodiscard]] visage::PopupMenu menuForTest(size_t slot, bool choke = false);
 	/// A commit as the field's Enter makes it, for the chain the field was opened on.
 	bool commitForTest(const std::string& text) { return commit(text); }
 	/// The chain id the open field belongs to (0xFFFF: none).
 	[[nodiscard]] uint16_t chainForTest() const noexcept { return chain_; }
 
 private:
-	[[nodiscard]] visage::PopupMenu build(size_t slot, visage::Frame* source, visage::Bounds anchor);
+	[[nodiscard]] visage::PopupMenu build(size_t slot, visage::Frame* source, visage::Bounds anchor, bool choke);
+	static constexpr int kChokeRow = 100; ///< + the group: the choke submenu's rows
 	bool commit(const std::string& text);
 
 	RackViewAdapter& model_;

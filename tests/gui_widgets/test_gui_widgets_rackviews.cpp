@@ -26,7 +26,12 @@
 #include "hosting/plugin_directory.h"
 #include "plugin/ui/plugin_offer.h"
 #include "plugin/ui/rack_pad_add.h"
+#include "../sampler_fixture.h"
+#include "fx/fmsource/fm_source_types.h"
+#include "rack/inner_chain.h"
+#include "rack/rack_bridge.h"
 #include <fstream>
+#include <regex>
 #include "header_preset_check.h"
 #include "mod/lfo/lfo_types.h"
 #include "menu_placement_check.h"
@@ -6407,4 +6412,424 @@ TEST_CASE("PHOTO: the synth's mod row from its top, 340 px (writes only under FE
 	shot.save((std::string(keep) + "/mod-row.png").c_str());
 	const visage::Point o = f.panel->positionInWindow();
 	std::ofstream(std::string(keep) + "/mod-row.crop") << static_cast<int>(o.x) << " " << static_cast<int>(o.y) << " " << static_cast<int>(f.panel->width()) << " 340\n";
+}
+
+//--------------------------------------------------------------------------------------------------//
+// A SAMPLE DROPPED ON A PAD, and the pad's choke group                                                //
+//--------------------------------------------------------------------------------------------------//
+
+namespace {
+
+namespace fsrc = feathers::fx::fmsource;
+
+/// A FILE DRAG AS THE WINDOW DELIVERS ONE (visage's `handleFileDrag` and `handleFileDrop`, restated): the frame under the point or the nearest ancestor
+/// that takes files is the target; going from one to another says "exit" to the old, then "enter" to the new; a drop finds its frame afresh.
+struct FileDrag {
+	visage::Frame& top;
+	std::vector<std::string> files;
+	visage::Frame* target = nullptr;
+
+	visage::Frame* find(visage::Point at) const {
+		const std::string& path = files.front();
+		for (visage::Frame* f = top.frameAtPoint(at); f != nullptr; f = f == &top ? nullptr : f->parent()) {
+			if (f->receivesDragDropFiles() && std::regex_search(path.substr(path.find_last_of('.')), std::regex(f->dragDropFileExtensionRegex()))) {
+				return f;
+			}
+		}
+		return nullptr;
+	}
+	void move(visage::Point at) {
+		visage::Frame* now = find(at);
+		if (now != target) {
+			if (target != nullptr) {
+				target->dragFilesExit();
+			}
+			if (now != nullptr) {
+				now->dragFilesEnter(files);
+			}
+			target = now;
+		}
+	}
+	void leave() {
+		if (target != nullptr) {
+			target->dragFilesExit();
+		}
+		target = nullptr;
+	}
+	bool drop(visage::Point at) {
+		visage::Frame* now = find(at);
+		if (target != nullptr && target != now) {
+			target->dragFilesExit();
+		}
+		target = nullptr;
+		if (now != nullptr) {
+			now->dropFiles(files);
+		}
+		return now != nullptr;
+	}
+};
+
+/// The one device a pad's chain holds, and its value of `p`.
+float leadField(pr::Rack& rack, size_t slot, fsrc::Param p) {
+	feathers::rack::RackBridge& b = *rack.chainAt(slot)->bridge();
+	return b.fieldAt(b.deviceAtPosition(0), static_cast<size_t>(p));
+}
+std::string leadTag(pr::Rack& rack, size_t slot) {
+	feathers::rack::RackBridge& b = *rack.chainAt(slot)->bridge();
+	return b.chainLength() == 0 ? std::string() : std::string(b.descriptorOf(b.deviceAtPosition(0))->traits.tag);
+}
+std::string leadSample(pr::Rack& rack, size_t slot) {
+	feathers::rack::RackBridge& b = *rack.chainAt(slot)->bridge();
+	const void* storage = b.containerSurfaceOf(b.deviceAtPosition(0));
+	return storage != nullptr && fsrc::hasSample(storage) ? fsrc::sampleName(storage) : std::string();
+}
+size_t chainOn(pr::Rack& rack, int key) {
+	size_t found = ui::kNoChain;
+	for (size_t i = 0; i < rack.chainCount(); ++i) {
+		if (rack.chainKey(i) == key) {
+			REQUIRE(found == ui::kNoChain); // never two chains on a pad
+			found = i;
+		}
+	}
+	return found;
+}
+/// A second audio file, a copy of the fixture under another name, gone with the case.
+struct SecondFile {
+	std::string path = (std::filesystem::temp_directory_path() / ("feathers-second-snare-" + std::to_string(::getpid()) + ".wav")).string();
+	SecondFile() { std::filesystem::copy_file(feathers::test::fixtureSamplePath(), path, std::filesystem::copy_options::overwrite_existing); }
+	~SecondFile() { std::filesystem::remove(path); }
+};
+
+} // namespace
+
+TEST_CASE("pad drop: a sample dropped on an empty pad makes a Raw one-shot sampler on that pad's key, named after the file, as one undo step, on the card and in the window") {
+	for (const bool onCard : { true, false }) {
+		CAPTURE(onCard);
+		RealRack r;
+		r.chains(2, 2, true); // keys 0 and 1
+		r.view_(2);
+		r.set(pr::Param::PadsPage, 2.0f); // keys 32..47: the page counts
+		r.refresh();
+		ui::EditHistory history;
+		r.panel->modulationBound(nullptr, &history);
+		r.card->setModulation(nullptr, &history);
+		ui::RackPadGrid& grid = onCard ? r.card->padsForTest().gridForTest() : r.panel->padsForTest().gridForTest();
+		const std::string path = feathers::test::fixtureSamplePath();
+		const size_t before = r.rack().chainCount();
+		const size_t steps = history.length();
+		FileDrag drag { grid, { path } };
+		// OVER ONE PAD, THEN ANOTHER: the mark follows the file, to the pad it is over.
+		drag.move(grid.padCentre(2));
+		drag.move(grid.padCentre(2));
+		CHECK(grid.dropPadForTest() == 2);
+		drag.move(grid.padCentre(9));
+		drag.move(grid.padCentre(9));
+		CHECK(grid.dropPadForTest() == 9);
+		REQUIRE(drag.drop(grid.padCentre(9)));
+		CHECK(grid.dropPadForTest() == -1);
+		r.refresh();
+		REQUIRE(r.rack().chainCount() == before + 1);
+		const size_t at = chainOn(r.rack(), 32 + 9);
+		REQUIRE(at != ui::kNoChain);
+		CHECK(leadTag(r.rack(), at) == "fmsrc");
+		CHECK(leadField(r.rack(), at, fsrc::Param::Kind) == static_cast<float>(fsrc::Kind::Sample));
+		CHECK(std::string(fsrc::kSamplePlayStyleNames[static_cast<size_t>(leadField(r.rack(), at, fsrc::Param::SamplePlayStyle))]) == "Raw");
+		CHECK(std::string(fsrc::kSamplePlayNames[static_cast<size_t>(leadField(r.rack(), at, fsrc::Param::SamplePlay))]) == "One-shot");
+		CHECK(leadSample(r.rack(), at) == std::filesystem::path(path).filename().string());
+		CHECK(std::string(r.rack().chainName(at)) == std::filesystem::path(path).stem().string().substr(0, 24));
+		CHECK(r.field(pr::Param::ViewedChain) == static_cast<float>(at));
+		// ONE STEP, both ways, by value.
+		CHECK(history.length() == steps + 1);
+		history.undo();
+		CHECK(r.rack().chainCount() == before);
+		CHECK(chainOn(r.rack(), 41) == ui::kNoChain);
+		history.redo();
+		const size_t again = chainOn(r.rack(), 41);
+		REQUIRE(again != ui::kNoChain);
+		CHECK(leadField(r.rack(), again, fsrc::Param::SamplePlayStyle) == 2.0f);
+		CHECK(leadSample(r.rack(), again) == std::filesystem::path(path).filename().string());
+	}
+}
+
+TEST_CASE("pad drop: a pad holding something else has its chain replaced and keeps its choke group; one undo brings the old chain back whole") {
+	RealRack r;
+	r.chains(3, 2, true); // keys 0, 1, 2
+	r.view_(2);
+	r.set(pr::Param::PadsPage, 0.0f);
+	r.rack().setChainChoke(1, 5);
+	r.refresh();
+	ui::EditHistory history;
+	r.panel->modulationBound(nullptr, &history);
+	ui::RackPadGrid& grid = r.panel->padsForTest().gridForTest();
+	const uint16_t oldId = r.rack().chainIdAt(1);
+	REQUIRE(leadTag(r.rack(), 1) == "DRUM");
+	FileDrag drag { grid, { feathers::test::fixtureSamplePath() } };
+	drag.move(grid.padCentre(1));
+	REQUIRE(drag.drop(grid.padCentre(1)));
+	r.refresh();
+	CHECK(r.rack().chainCount() == 3);
+	const size_t at = chainOn(r.rack(), 1);
+	REQUIRE(at != ui::kNoChain);
+	CHECK(leadTag(r.rack(), at) == "fmsrc");
+	CHECK(r.rack().chainChoke(at) == 5);
+	CHECK(r.rack().indexOfChain(oldId) == SIZE_MAX);
+	CHECK(history.length() == 1);
+	history.undo();
+	r.refresh();
+	CHECK(r.rack().chainCount() == 3);
+	const size_t back = chainOn(r.rack(), 1);
+	CHECK(back == 1);
+	CHECK(r.rack().chainIdAt(back) == oldId);
+	CHECK(leadTag(r.rack(), back) == "DRUM");
+	CHECK(r.rack().chainAt(back)->bridge()->chainLength() == 2); // its Delay too
+	CHECK(r.rack().chainChoke(back) == 5);
+}
+
+TEST_CASE("pad drop: a pad led by a sampler takes the new file and keeps its settings, and one undo brings the old file back") {
+	RealRack r;
+	r.chains(1, 1, true);
+	r.view_(2);
+	r.set(pr::Param::PadsPage, 0.0f);
+	r.refresh();
+	ui::EditHistory history;
+	r.panel->modulationBound(nullptr, &history);
+	const SecondFile second;
+	const std::string first = feathers::test::fixtureSamplePath();
+	const auto nameOf = [](const std::string& p) { return std::filesystem::path(p).filename().string(); };
+	REQUIRE(r.panel->padAddForTest().dropSample(4, first) != ui::kNoChain);
+	const size_t at = chainOn(r.rack(), 4);
+	feathers::rack::RackBridge& b = *r.rack().chainAt(at)->bridge();
+	b.setField(b.deviceAtPosition(0), static_cast<size_t>(fsrc::Param::SampleStart), 0.25f);
+	b.setField(b.deviceAtPosition(0), static_cast<size_t>(fsrc::Param::SamplePlayStyle), 1.0f); // Fixed: a hand's own choice
+	const uint16_t id = r.rack().chainIdAt(at);
+	const size_t steps = history.length();
+	REQUIRE(r.panel->padAddForTest().dropSample(4, second.path) == at);
+	CHECK(r.rack().chainIdAt(at) == id);
+	CHECK(leadSample(r.rack(), at) == nameOf(second.path));
+	CHECK(leadField(r.rack(), at, fsrc::Param::SampleStart) == 0.25f);
+	CHECK(leadField(r.rack(), at, fsrc::Param::SamplePlayStyle) == 1.0f);
+	CHECK(history.length() == steps + 1);
+	history.undo();
+	REQUIRE(chainOn(r.rack(), 4) == at);
+	CHECK(leadSample(r.rack(), at) == nameOf(first));
+	CHECK(leadField(r.rack(), at, fsrc::Param::SampleStart) == 0.25f);
+	history.redo();
+	REQUIRE(chainOn(r.rack(), 4) == at);
+	CHECK(leadSample(r.rack(), at) == nameOf(second.path));
+}
+
+TEST_CASE("pad drop: a file that cannot be read changes nothing and says why, and a file that is not audio finds no pad") {
+	RealRack r;
+	r.chains(2, 2, true);
+	r.view_(2);
+	r.set(pr::Param::PadsPage, 0.0f);
+	r.refresh();
+	ui::EditHistory history;
+	r.panel->modulationBound(nullptr, &history);
+	const std::string missing = (std::filesystem::temp_directory_path() / "feathers-no-such-file.wav").string();
+	for (const int key : { 1, 6 }) { // a used pad and an empty one
+		CAPTURE(key);
+		const ui::RackViewAdapter::SampleDrop drop = r.panel->viewModelForTest().dropSampleOnKey(key, missing, &history);
+		CHECK(drop.slot == ui::kNoChain);
+		CHECK(drop.says.rfind("Not loaded: ", 0) == 0);
+		CHECK(drop.says.size() > std::string("Not loaded: ").size());
+	}
+	CHECK(r.rack().chainCount() == 2);
+	CHECK(leadTag(r.rack(), 1) == "DRUM");
+	CHECK(history.length() == 0);
+	ui::RackPadGrid& grid = r.panel->padsForTest().gridForTest();
+	FileDrag text { grid, { "/tmp/notes.txt" } };
+	text.move(grid.padCentre(6));
+	CHECK(grid.dropPadForTest() == -1);
+	CHECK_FALSE(text.drop(grid.padCentre(6)));
+}
+
+TEST_CASE("pad drop: the pads' drop frames are there only during a file drag — before it, after it leaves and after a drop a press reaches the grid") {
+	RealRack r;
+	r.chains(2, 2, true);
+	r.view_(2);
+	r.refresh();
+	ui::RackPadGrid& grid = r.panel->padsForTest().gridForTest();
+	const auto pressReachesGrid = [&] {
+		for (int i = 0; i < ui::kPadsPerPage; ++i) {
+			if (grid.frameAtPoint(grid.padCentre(i)) != &grid) {
+				return false;
+			}
+		}
+		return true;
+	};
+	CHECK(pressReachesGrid());
+	FileDrag drag { grid, { feathers::test::fixtureSamplePath() } };
+	drag.move(grid.padCentre(3));
+	drag.move(grid.padCentre(3));
+	CHECK_FALSE(pressReachesGrid()); // non-vacuity: they do take the pointer while a file is held
+	drag.leave();
+	CHECK(grid.dropPadForTest() == -1);
+	CHECK(pressReachesGrid());
+	drag.move(grid.padCentre(12));
+	REQUIRE(drag.drop(grid.padCentre(12)));
+	CHECK(pressReachesGrid());
+}
+
+TEST_CASE("pad choke: a pad's right-press menu sets its chain's choke group and marks the one it has, one undo step each; a tab's menu has no such row") {
+	RealRack r;
+	r.chains(3, 2, true);
+	r.view_(2);
+	ui::EditHistory history;
+	r.panel->modulationBound(nullptr, &history);
+	ui::RackChainRename& menus = r.panel->chainRenameForTest();
+	CHECK(menus.menuForTest(1).options().size() == 2);
+	const auto groupsOf = [&](size_t slot) -> visage::PopupMenu {
+		visage::PopupMenu menu = menus.menuForTest(slot, true);
+		REQUIRE(menu.options().size() == 3);
+		CHECK(menu.options()[2].name().toUtf8() == "Choke group");
+		return menu.options()[2];
+	};
+	const auto marked = [&](size_t slot) {
+		std::vector<std::string> out;
+		const visage::PopupMenu groups = groupsOf(slot);
+		for (const visage::PopupMenu& o : groups.options()) {
+			if (o.selected()) {
+				out.push_back(o.name().toUtf8());
+			}
+		}
+		return out;
+	};
+	const visage::PopupMenu groups = groupsOf(1);
+	REQUIRE(groups.options().size() == 9);
+	CHECK(groups.options()[0].name().toUtf8() == "None");
+	CHECK(groups.options()[8].name().toUtf8() == "8");
+	CHECK(marked(1) == std::vector<std::string> { "None" });
+	// A PICK, as the menu delivers it: the row's id, to the root menu's callback.
+	menus.menuForTest(1, true).onSelection().callback(groups.options()[3].id());
+	CHECK(r.rack().chainChoke(1) == 3);
+	CHECK(r.rack().chainChoke(0) == 0);
+	CHECK(r.rack().chainChoke(2) == 0);
+	CHECK(marked(1) == std::vector<std::string> { "3" });
+	CHECK(history.length() == 1);
+	menus.menuForTest(1, true).onSelection().callback(groups.options()[0].id());
+	CHECK(r.rack().chainChoke(1) == 0);
+	CHECK(history.length() == 2);
+	history.undo();
+	CHECK(r.rack().chainChoke(1) == 3);
+	history.undo();
+	CHECK(r.rack().chainChoke(1) == 0);
+}
+
+TEST_CASE("pad drop: the pad SOUNDS the file as it is — a short hit on a key far from the root plays every frame at the file's own speed, past the key's release") {
+	constexpr int kBlock = 256;
+	constexpr int kKey = 41;
+	// A SMOOTH FILE, so the voice's own output filter leaves it as it is: 300 Hz, 3000 frames at 48 kHz, mono 32-bit float, from the format's own layout.
+	constexpr size_t kFrames = 3000;
+	const auto fileAt = [](double frame) { return 0.5 * std::sin(2.0 * 3.14159265358979323846 * 300.0 * frame / 48000.0); };
+	const std::string path = (std::filesystem::temp_directory_path() / ("feathers-pad-tone-" + std::to_string(::getpid()) + ".wav")).string();
+	{
+		std::vector<uint8_t> b;
+		const auto put = [&b](uint32_t v, int n) {
+			for (int i = 0; i < n; ++i) {
+				b.push_back(static_cast<uint8_t>(v >> (8 * i)));
+			}
+		};
+		const auto tag = [&b](const char* text) { b.insert(b.end(), text, text + 4); };
+		tag("RIFF");
+		put(36 + kFrames * 4, 4);
+		tag("WAVE");
+		tag("fmt ");
+		put(16, 4);
+		put(3, 2);
+		put(1, 2);
+		put(48000, 4);
+		put(48000 * 4, 4);
+		put(4, 2);
+		put(32, 2);
+		tag("data");
+		put(kFrames * 4, 4);
+		for (size_t i = 0; i < kFrames; ++i) {
+			const float v = static_cast<float>(fileAt(static_cast<double>(i)));
+			uint32_t bits = 0;
+			std::memcpy(&bits, &v, 4);
+			put(bits, 4);
+		}
+		std::ofstream(path, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+	}
+	feathers::rack::RackEngine engine { feathers::rack::kRackAxes, feathers::hostCatalogue() };
+	engine.prepare(48000.0, 4096);
+	feathers::rack::RackBridge top(engine, nullptr, feathers::rack::RackBridge::HostSlots::OwnPool);
+	std::vector<float> heard;
+	const auto block = [&](const std::vector<feathers::device::NoteEvent>& notes) {
+		std::vector<float> left(kBlock, 0.0f);
+		std::vector<float> right(kBlock, 0.0f);
+		top.drain();
+		engine.setBlockNotes(notes.data(), notes.size());
+		engine.processStereo(left.data(), right.data(), kBlock, feathers::backplane::unknownBlock());
+		top.publish(engine);
+		top.reapRetired();
+		heard.insert(heard.end(), left.begin(), left.end());
+	};
+	const feathers::DeviceInstanceId id = top.addDevice(pr::kTraits.tag);
+	block({});
+	block({});
+	top.setField(id, static_cast<size_t>(pr::Param::Mode), static_cast<float>(pr::Mode::Keyed));
+	ui::RackViewAdapter model(top, id, {});
+	REQUIRE(model.dropSampleOnKey(kKey, path, nullptr).slot != ui::kNoChain);
+	for (int i = 0; i < 8; ++i) {
+		block({});
+	}
+	float before = 0.0f;
+	for (const float v : heard) {
+		before = std::max(before, std::fabs(v));
+	}
+	CHECK(before == 0.0f); // the drop itself plays nothing
+	heard.clear();
+	feathers::device::NoteEvent on {};
+	on.kind = feathers::device::NoteEvent::Kind::On;
+	on.key = kKey;
+	on.noteId = 7;
+	on.velocity = 1.0;
+	feathers::device::NoteEvent off = on;
+	off.kind = feathers::device::NoteEvent::Kind::Off;
+	block({ on });
+	block({ off });
+	for (int i = 0; i < 14; ++i) {
+		block({});
+	}
+	std::filesystem::remove(path);
+	// THE FILE ITSELF, at one gain and one delay (the 64-sample control tick a note starts on, and the voice's output filter): the delay is the best of
+	// those less than half a period past the tick (half a period on, the tone fits again upside down), then every frame between the file's end fades is held to it. Any other speed drifts off within a few hundred frames.
+	constexpr size_t kFrom = 200;
+	constexpr size_t kTo = kFrames - 200;
+	static_assert(kTo > 2 * kBlock + 1000); // well past the key's release
+	double best = 1.0e9;
+	size_t delay = 0;
+	double gain = 0.0;
+	for (size_t lag = 0; lag < 120; ++lag) {
+		double cross = 0.0;
+		double power = 0.0;
+		for (size_t i = kFrom; i < kTo; ++i) {
+			const double w = fileAt(static_cast<double>(i));
+			cross += heard[i + lag] * w;
+			power += w * w;
+		}
+		double worst = 0.0;
+		for (size_t i = kFrom; i < kTo; ++i) {
+			worst = std::max(worst, std::fabs(heard[i + lag] - cross / power * fileAt(static_cast<double>(i))));
+		}
+		if (worst < best) {
+			best = worst;
+			delay = lag;
+			gain = cross / power;
+		}
+	}
+	CHECK(delay >= 64);
+	CHECK(delay <= 72);
+	CHECK(std::fabs(gain - 1.0) < 0.05);
+	CHECK(best < 0.02); // of a tone of 0.5: under a sample of slip
+	// (Past the release proves the pad rings on, not that One-shot is what does it: a rack's chain has no voice envelope, so Gated rings on here too. The
+	// One-shot setting itself is held by value in the empty-pad case.)
+	// IT ENDS WITH THE FILE: silence once the output filter has rung out.
+	float after = 0.0f;
+	for (size_t i = kFrames + 64 + 400; i < heard.size(); ++i) {
+		after = std::max(after, std::fabs(heard[i]));
+	}
+	CHECK(after == 0.0f);
 }

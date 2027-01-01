@@ -229,7 +229,7 @@ ParallelRackExpanded::ParallelRackExpanded(backplane::DeviceHost& host, WidgetRe
 	list_->setSummaryFn([this](size_t slot) { return model_->chainLabel(slot); });
 	addChild(list_.get());
 	list_->setVisible(false);
-	pads_->gridForTest().setContextHandler([this](size_t slot, const visage::Bounds& anchor) { chainRename_->showMenu(slot, pads_->gridForTest(), anchor); });
+	pads_->gridForTest().setContextHandler([this](size_t slot, const visage::Bounds& anchor) { chainRename_->showMenu(slot, pads_->gridForTest(), anchor, true); });
 	padAdd_ = std::make_unique<RackPadAdd>(*model_, notifier_);
 	padAdd_->onAdded([this](size_t) {
 		if (follow()) {
@@ -237,6 +237,7 @@ ParallelRackExpanded::ParallelRackExpanded(backplane::DeviceHost& host, WidgetRe
 			redraw();
 		}
 	});
+	pads_->gridForTest().setDropHandler([this](int key, const std::string& path) { (void)padAdd_->dropSample(key, path); });
 	pads_->gridForTest().setAddHandler([this](int key) {
 		const int index = key - padKey(model_->page(), 0);
 		RackPadGrid& grid = pads_->gridForTest();

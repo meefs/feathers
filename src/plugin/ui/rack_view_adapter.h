@@ -123,6 +123,17 @@ public:
 	/// **THE ONE LABEL OF CHAIN `slot`** (`Rack::chainLabel`), and the rename: one undo step through `history` (may be null); false when nothing changed.
 	[[nodiscard]] std::string chainLabel(size_t slot) const;
 	bool renameChain(size_t slot, std::string_view name, EditHistory* history);
+	/// CHAIN `slot`'S CHOKE GROUP (0 none, 1..8), by the window's choke box's own road: one undo step through `history` (may be null).
+	void setChainChoke(size_t slot, int group, EditHistory* history);
+	/// WHAT A SAMPLE DROPPED ON A PAD DID: the chain it is on (`kNoChain`: refused, nothing changed) and the line to say.
+	struct SampleDrop {
+		size_t slot = kNoChain;
+		std::string says;
+	};
+	/// **A SAMPLE FILE DROPPED ON THE PAD OF `key`**, one undo step. An empty pad gets a chain holding an Oscillator set to Sample, Raw and One-shot,
+	/// named after the file. A pad led by a Sample oscillator takes the file and keeps its settings. Any other pad's chain is replaced by the first
+	/// case's, and the pad keeps its choke group. A file that cannot be read changes nothing.
+	SampleDrop dropSampleOnKey(int key, const std::string& path, EditHistory* history);
 	/// A chain's stable id and where that id stands now (`kNoChain` if it has gone): an open rename keeps the id, never the place.
 	[[nodiscard]] uint16_t chainIdAt(size_t slot) const;
 	[[nodiscard]] size_t slotOfChainId(uint16_t id) const;
