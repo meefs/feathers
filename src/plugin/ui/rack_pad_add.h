@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <vector>
 
 // THE "+" OF AN EMPTY PAD: WHICH DEVICE, ASKED BEFORE ANYTHING IS MADE.
 //
@@ -49,8 +50,8 @@ public:
 
 	/// OPEN THE MENU FOR THE PAD ON `key`, hung off `anchor` (in `frame`'s coordinates).
 	void open(int key, visage::Frame& frame, const visage::Bounds& anchor);
-	/// A SAMPLE FILE DROPPED ON THE PAD OF `key` (`RackViewAdapter::dropSampleOnKey`): its chain is brought forward and the outcome said.
-	size_t dropSample(int key, const std::string& path);
+	/// SAMPLE FILES DROPPED ON THE PAD OF `key` (`RackViewAdapter::dropSampleOnKey`): its chain is brought forward and the outcome said.
+	size_t dropSample(int key, const std::vector<std::string>& paths, SampleDropAs as = SampleDropAs::Replace);
 	/// THE MENU AS BUILT, and a pick as the menu's selection delivers it (the id is the menu row's): the chain's slot, or `kNoChain` when the
 	/// pick named nothing or the chain refused the device.
 	[[nodiscard]] visage::PopupMenu menuForTest(int key);

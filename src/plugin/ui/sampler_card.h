@@ -27,6 +27,7 @@
 #include "plugin/ui/generic_expanded.h"
 #include "plugin/ui/mod_handle.h"
 #include "plugin/ui/type_in.h"
+#include "plugin/ui/sample_drop.h"
 #include "plugin/ui/tooltip.h"
 
 #include <visage/ui.h>
@@ -68,6 +69,8 @@ public:
 		std::function<std::string()> label;            ///< the file's name and what is wrong with it
 		std::function<void(const std::string&)> load;  ///< a dropped file
 		std::function<void()> open;                    ///< a click away from every marker
+		/// WHERE A DROP CAN ADD A LAYER (the FM Oscillator's Sample row): what the plot offers while a file is held over it; `load` is filled in from above.
+		SampleDropZones::Roads layers;
 		/// THE LOOP'S MARKERS AS SHARES OF START .. END (the FM Oscillator's Sample kind), not of the file (the Sampler's): drawn and dragged against the live Start .. End.
 		bool loopOfRegion = false;
 		/// WITH NO FILE, NO START AND END HANDLES (nothing to point at); the plot stays a drop target. Off: the Sampler's strip draws them always.
@@ -102,8 +105,13 @@ public:
 
 	void draw(visage::Canvas& canvas) override;
 	bool receivesDragDropFiles() override { return true; }
+	bool receivesMultipleDragDropFiles() override { return zones_.takesSeveral(); }
 	std::string dragDropFileExtensionRegex() override { return fx::sampler::kAudioDropRegex; }
-	void dropFiles(const std::vector<std::string>& paths) override;
+	void dragFilesEnter(const std::vector<std::string>& paths) override { zones_.enter(paths.size()); }
+	void dragFilesExit() override { zones_.exit(); }
+	void dropFiles(const std::vector<std::string>& paths) override { zones_.drop(paths); }
+	void resized() override { zones_.setBounds(0.0f, 0.0f, width(), height()); }
+	[[nodiscard]] SampleDropZones& dropZonesForTest() noexcept { return zones_; }
 	void offeredControls(std::vector<Offered>& out) const override;
 	/// OVER A MARKER, ITS CONTROL'S OWN DECLARATION; elsewhere nothing (a picture says nothing at a point).
 	const char* tooltipAt(visage::Point local) const override;
@@ -181,6 +189,7 @@ private:
 	[[nodiscard]] double fractionOfValue(int m, double value) const;
 
 	Roads roads_;
+	SampleDropZones zones_;
 	DeviceControl* start_;
 	DeviceControl* end_;
 	DeviceControl* loopStart_;

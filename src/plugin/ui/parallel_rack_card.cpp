@@ -851,7 +851,8 @@ ParallelRackCard::ParallelRackCard(backplane::DeviceHost& host, WidgetRegistry& 
 		(void)updateContent();
 		redraw();
 	});
-	pads_->gridForTest().setDropHandler([this](int key, const std::string& path) { (void)padAdd_->dropSample(key, path); });
+	pads_->gridForTest().setDropHandler([this](int key, const std::vector<std::string>& paths, SampleDropAs as) { (void)padAdd_->dropSample(key, paths, as); },
+	                                     [this](int key) { return model_->samplerOnKey(key); });
 	pads_->gridForTest().setAddHandler([this](int key) {
 		const int index = key - padKey(model_->page(), 0);
 		RackPadGrid& grid = pads_->gridForTest();

@@ -29,6 +29,7 @@
 #include "plugin/ui/fm_wave_picture.h"
 #include "plugin/ui/fx_card.h"
 #include "plugin/ui/knob.h"
+#include "plugin/ui/sample_drop.h"
 #include "plugin/ui/switch_chip.h"
 #include "plugin/ui/value_box.h"
 #include "plugin/ui/widget_registry.h"
@@ -103,16 +104,23 @@ class SwitchChip;
 
 /// **A FRAME A SAMPLE FILE IS DROPPED ON**: the first dropped file whose name is audio (`fx::sampler::kAudioDropRegex`, the rule the open plot takes
 /// one by) goes to `load` (the card's `loadSampleFile`, the picker's own road). The Sample kind's name line and its folded mini wave are both one, so
-/// every state of the card has a drop target.
+/// every state of the card has a drop target. With `setLayers` it offers a layer as well (`SampleDropZones`).
 class FmSampleDropFrame : public visage::Frame {
 public:
-	explicit FmSampleDropFrame(std::function<void(const std::string&)> load) : load_(std::move(load)) {}
+	explicit FmSampleDropFrame(std::function<void(const std::string&)> load);
+	void setLayers(SampleDropZones::Roads roads);
 	bool receivesDragDropFiles() override { return true; }
+	bool receivesMultipleDragDropFiles() override { return zones_.takesSeveral(); }
 	std::string dragDropFileExtensionRegex() override;
-	void dropFiles(const std::vector<std::string>& paths) override;
+	void dragFilesEnter(const std::vector<std::string>& paths) override { zones_.enter(paths.size()); }
+	void dragFilesExit() override { zones_.exit(); }
+	void dropFiles(const std::vector<std::string>& paths) override { zones_.drop(paths); }
+	void resized() override { zones_.setBounds(0.0f, 0.0f, width(), height()); }
+	[[nodiscard]] SampleDropZones& dropZonesForTest() noexcept { return zones_; }
 
 private:
 	std::function<void(const std::string&)> load_;
+	SampleDropZones zones_;
 };
 
 /// **THE SAMPLE KIND'S LINE**: the file's name, or (until the next good load) "Not loaded: <reason> (<path>)", or why the oscillator is silent;
@@ -254,6 +262,8 @@ public:
 	bool loadSampleFile(const std::string& path);
 	/// A FILE DROPPED ON THE CARD (its name line, its mini wave, its plot): loaded by `loadSampleFile`, the outcome said in the drag trace.
 	void loadDroppedSample(const std::string& path);
+	/// FILES DROPPED ON "New layer": each a layer after the ones there (`addSampleLayers`), one undo step together.
+	void addDroppedLayers(const std::vector<std::string>& paths);
 	[[nodiscard]] FmSampleChip* loadChipForTest() const { return load_.get(); }
 	/// THE SAMPLE KIND'S PLOT (the file with Start, End and the loop's two handles on it) and its boxes, by the control each drives.
 	[[nodiscard]] SampleStrip* sampleStripForTest() const { return sampleStrip_.get(); }

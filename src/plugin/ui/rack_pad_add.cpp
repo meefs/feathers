@@ -90,10 +90,10 @@ void RackPadAdd::open(int key, visage::Frame& frame, const visage::Bounds& ancho
 	showMenuAt(build(key, std::move(offered)), frame, anchor);
 }
 
-size_t RackPadAdd::dropSample(int key, const std::string& path) {
-	const RackViewAdapter::SampleDrop drop = model_.dropSampleOnKey(key, path, history_);
+size_t RackPadAdd::dropSample(int key, const std::vector<std::string>& paths, SampleDropAs as) {
+	const RackViewAdapter::SampleDrop drop = model_.dropSampleOnKey(key, paths, as, history_);
 	// THE OUTCOME IN THE DRAG TRACE, as the sample plot's own drop says it.
-	visage::traceDragDrop(("xdnd dropped file " + path + " on pad " + std::to_string(key) + ": " + drop.says).c_str());
+	visage::traceDragDrop(("xdnd dropped " + std::to_string(paths.size()) + " file(s), the first " + (paths.empty() ? std::string("none") : paths.front()) + ", on pad " + std::to_string(key) + ": " + drop.says).c_str());
 	if (drop.slot != kNoChain) {
 		model_.viewChain(drop.slot);
 		if (added_) {

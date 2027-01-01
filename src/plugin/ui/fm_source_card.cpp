@@ -20,6 +20,9 @@
 
 #include "plugin/ui/theme.h"
 
+#include "plugin/ui/edit_history.h"
+#include "plugin/ui/stored_edit.h"
+
 #include "device/utf8_path.h"
 #include "fx/sampler/sample_file.h"
 #include "fx/wavetable/wavetable_user.h"
@@ -349,6 +352,12 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 			    return s != nullptr ? fsrc::samplePeaks(s, shownLayer()) : std::vector<float> {};
 		    },
 		    controlAt(smpStartAt_), controlAt(smpEndAt_), controlAt(smpLoopAt_), [this](const std::string& path) { loadDroppedSample(path); });
+		// A FILE HELD OVER THE PICTURE OR THE PLOT, where there is a sample: replace the one shown, or add a layer.
+		SampleDropZones::Roads layers;
+		layers.add = [this](const std::vector<std::string>& paths) { addDroppedLayers(paths); };
+		layers.layered = [this] { return layerCount() > 0; };
+		layers.replaces = [this] { return layerCount() > 1 ? "Replace layer " + std::to_string(shownLayer() + 1) : std::string("Replace"); };
+		samplePicture_->setLayers(layers);
 		addChild(samplePicture_.get());
 		portal::installHostPathMapper();
 		// THE PLOT: the file, Start and End, and the loop's two handles (shares of the live Start .. End) while Loop is on; a drop or a click away from the handles is the file road.
@@ -391,6 +400,7 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		};
 		roads.hint = [this] { return load_ != nullptr ? std::string(load_->tooltipAt(visage::Point {})) : std::string(); };
 		roads.load = [this](const std::string& path) { loadDroppedSample(path); };
+		roads.layers = std::move(layers);
 		roads.open = [this] { chooseSample(); };
 		roads.loopOfRegion = true;
 		roads.pointsNeedFile = true;
@@ -1103,7 +1113,7 @@ FmSamplePicture::FmSamplePicture(std::function<std::vector<float>()> peaks, Devi
 }
 
 const char* FmSamplePicture::tooltipAt(visage::Point) const {
-	return "The sample: the part Start and End play is bright, shaded while Loop is on. Drop a WAV, AIFF or FLAC file here, or press Load.";
+	return "The sample: the part Start and End play is bright, shaded while Loop is on. Drop a WAV, AIFF or FLAC file here to load it or add it as a layer, or press Load.";
 }
 
 void FmSamplePicture::draw(visage::Canvas& canvas) {
@@ -1139,10 +1149,14 @@ void FmSamplePicture::draw(visage::Canvas& canvas) {
 
 std::string FmSampleDropFrame::dragDropFileExtensionRegex() { return fx::sampler::kAudioDropRegex; }
 
-void FmSampleDropFrame::dropFiles(const std::vector<std::string>& paths) {
-	if (!paths.empty() && load_) {
-		load_(paths.front());
-	}
+FmSampleDropFrame::FmSampleDropFrame(std::function<void(const std::string&)> load) : load_(std::move(load)) {
+	setLayers({});
+	addChild(&zones_);
+}
+
+void FmSampleDropFrame::setLayers(SampleDropZones::Roads roads) {
+	roads.load = load_;
+	zones_.setRoads(std::move(roads));
 }
 
 FmSampleLine::FmSampleLine(std::function<void(const std::string&)> load) : FmSampleDropFrame(std::move(load)) { installTooltipHover(*this, *this); }
@@ -1282,6 +1296,43 @@ void FmSourceCard::loadDroppedSample(const std::string& path) {
 		line += "not loaded: " + (storage != nullptr ? fsrc::sampleLoadFailure(storage) : std::string("no sample slot"));
 	}
 	visage::traceDragDrop(line.c_str());
+}
+
+void FmSourceCard::addDroppedLayers(const std::vector<std::string>& paths) {
+	void* storage = tableStorage();
+	if (storage == nullptr) {
+		return;
+	}
+	const int before = fsrc::sampleLayerCount(storage);
+	const AddedLayers added = addSampleLayers(storage, paths);
+	visage::traceDragDrop(("xdnd dropped " + std::to_string(paths.size()) + " file(s) as layers: " + added.says).c_str());
+	if (!added.taken.empty()) {
+		host_.bodyEdited(device_);
+		if (history_ != nullptr) {
+			// BACK: the layers it added go, if they are still the last ones. FORWARD: the files are read again.
+			const auto write = [host = &host_, device = device_, before, count = static_cast<int>(added.taken.size())](const std::vector<std::string>& files) {
+				void* to = host->containerSurfaceOf(device);
+				if (to == nullptr) {
+					return;
+				}
+				if (!files.empty()) {
+					(void)addSampleLayers(to, files);
+				}
+				else if (fsrc::sampleLayerCount(to) == before + count) {
+					for (int i = 0; i < count; ++i) {
+						(void)fsrc::removeSampleLayer(to, before + count - 1 - i);
+					}
+				}
+				host->bodyEdited(device);
+			};
+			history_->record(std::make_unique<StoredEdit<std::vector<std::string>>>(write, std::vector<std::string> {}, added.taken, added.taken.size() > 1 ? "Add layers" : "Add layer"));
+		}
+	}
+	if (notifier_ != nullptr) {
+		notifier_->say(added.says);
+	}
+	(void)updateContent();
+	redraw();
 }
 
 bool FmSourceCard::loadSampleFile(const std::string& path) {

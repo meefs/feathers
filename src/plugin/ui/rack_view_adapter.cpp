@@ -333,42 +333,79 @@ std::string stemOf(const std::string& path) {
 
 } // namespace
 
-RackViewAdapter::SampleDrop RackViewAdapter::dropSampleOnKey(int key, const std::string& path, EditHistory* history) {
+namespace {
+
+/// THE SAMPLE OSCILLATOR LEADING A CHAIN: its bridge, its id and its storage; no storage where something else leads, or nothing.
+struct LeadSampler {
+	rack::RackBridge* bridge = nullptr;
+	DeviceInstanceId id = kNoInstance;
+	void* storage = nullptr;
+};
+
+LeadSampler leadSampler(rack::RackBridge* bridge) {
 	namespace fsrc = fx::fmsource;
-	pr::Rack* r = rack();
-	if (r == nullptr || key < 0 || key > 127) {
+	const DeviceInstanceId lead = bridge != nullptr && bridge->chainLength() > 0 ? bridge->deviceAtPosition(0) : kNoInstance;
+	const device::Descriptor* d = lead != kNoInstance ? bridge->descriptorOf(lead) : nullptr;
+	if (d == nullptr || std::strcmp(d->traits.tag, fsrc::kTraits.tag) != 0
+	    || std::lround(bridge->fieldAt(lead, static_cast<size_t>(fsrc::Param::Kind))) != static_cast<long>(fsrc::Kind::Sample)) {
 		return {};
 	}
-	// THE FILE FIRST: one that cannot be read leaves the pad as it is.
-	const LooseOscillator loose;
-	if (const fsrc::SampleLoad read = fsrc::loadSample(loose.storage(), path); !read.ok) {
-		return { kNoChain, "Not loaded: " + read.reason };
+	return { bridge, lead, bridge->containerSurfaceOf(lead) };
+}
+
+} // namespace
+
+bool RackViewAdapter::samplerOnKey(int key) const {
+	pr::Rack* r = rack();
+	const size_t slot = r != nullptr ? chainForKey(*this, key) : kNoChain;
+	const LeadSampler lead = slot != kNoChain ? leadSampler(r->chainAt(slot)->bridge()) : LeadSampler {};
+	return lead.storage != nullptr && fx::fmsource::sampleLayerCount(lead.storage) > 0;
+}
+
+RackViewAdapter::SampleDrop RackViewAdapter::dropSampleOnKey(int key, const std::vector<std::string>& paths, SampleDropAs as, EditHistory* history) {
+	namespace fsrc = fx::fmsource;
+	pr::Rack* r = rack();
+	if (r == nullptr || key < 0 || key > 127 || paths.empty()) {
+		return {};
 	}
-	const std::string loaded = "Loaded " + fsrc::sampleName(loose.storage());
 	const size_t old = chainForKey(*this, key);
 
-	// A PAD LED BY A SAMPLE OSCILLATOR takes the file. The step is the chain before and after, whole.
-	if (old != kNoChain) {
-		rack::RackBridge* bridge = r->chainAt(old)->bridge();
-		const DeviceInstanceId lead = bridge != nullptr && bridge->chainLength() > 0 ? bridge->deviceAtPosition(0) : kNoInstance;
-		const device::Descriptor* d = lead != kNoInstance ? bridge->descriptorOf(lead) : nullptr;
-		if (d != nullptr && std::strcmp(d->traits.tag, fsrc::kTraits.tag) == 0
-		    && std::lround(bridge->fieldAt(lead, static_cast<size_t>(fsrc::Param::Kind))) == static_cast<long>(fsrc::Kind::Sample)) {
-			void* storage = bridge->containerSurfaceOf(lead);
-			pr::Rack::ChainSnapshot before = r->snapshotChain(old);
-			if (storage == nullptr || !fsrc::loadSample(storage, path).ok) {
-				return { kNoChain, "Not loaded" };
+	// A PAD LED BY A SAMPLE OSCILLATOR takes the files. The step is the chain before and after, whole.
+	if (const LeadSampler lead = old != kNoChain ? leadSampler(r->chainAt(old)->bridge()) : LeadSampler {}; lead.storage != nullptr) {
+		pr::Rack::ChainSnapshot before = r->snapshotChain(old);
+		std::string says;
+		const int count = fsrc::sampleLayerCount(lead.storage);
+		if (as == SampleDropAs::NewLayer) {
+			const AddedLayers added = addSampleLayers(lead.storage, paths);
+			if (added.taken.empty()) {
+				return { kNoChain, added.says };
 			}
-			bridge->bodyEdited(lead);
-			if (history != nullptr) {
-				history->beginGroup("Load sample");
-				history->record(std::make_unique<ChainPresenceEdit>(host_, id_, old, std::move(before), false));
-				history->record(std::make_unique<ChainPresenceEdit>(host_, id_, old, r->snapshotChain(old), true));
-				history->endGroup();
-			}
-			return { old, loaded };
+			says = added.says;
 		}
+		else {
+			const int layer = fsrc::layerAtShare(lead.bridge->fieldAt(lead.id, static_cast<size_t>(fsrc::Param::SampleLayer)), count);
+			if (const fsrc::SampleLoad read = fsrc::loadSample(lead.storage, paths.front(), layer); !read.ok) {
+				return { kNoChain, "Not loaded: " + read.reason };
+			}
+			says = "Loaded " + fsrc::sampleName(lead.storage, layer);
+		}
+		lead.bridge->bodyEdited(lead.id);
+		if (history != nullptr) {
+			history->beginGroup(as == SampleDropAs::NewLayer ? "Add layer" : "Load sample");
+			history->record(std::make_unique<ChainPresenceEdit>(host_, id_, old, std::move(before), false));
+			history->record(std::make_unique<ChainPresenceEdit>(host_, id_, old, r->snapshotChain(old), true));
+			history->endGroup();
+		}
+		return { old, says };
 	}
+
+	// THE FILES FIRST: where none can be read the pad stays as it is.
+	const LooseOscillator loose;
+	const AddedLayers read = addSampleLayers(loose.storage(), paths);
+	if (read.taken.empty()) {
+		return { kNoChain, read.says };
+	}
+	const std::string loaded = paths.size() > 1 ? read.says : "Loaded " + fsrc::sampleName(loose.storage());
 
 	// A NEW CHAIN FOR THE PAD, in the place of the one it had.
 	pr::Rack::ChainSnapshot before;
@@ -383,7 +420,7 @@ RackViewAdapter::SampleDrop RackViewAdapter::dropSampleOnKey(int key, const std:
 	setFirstDeviceField(made, static_cast<size_t>(fsrc::Param::Kind), static_cast<float>(fsrc::Kind::Sample));
 	setFirstDeviceField(made, static_cast<size_t>(fsrc::Param::SamplePlayStyle), 2.0f); // Raw
 	setFirstDeviceField(made, static_cast<size_t>(fsrc::Param::SamplePlay), 1.0f);      // One-shot
-	(void)r->setChainName(made, stemOf(path));
+	(void)r->setChainName(made, stemOf(read.taken.front()));
 	r->setChainChoke(made, before.choke);
 	const uint16_t id = r->chainIdAt(made);
 	if (history != nullptr) {

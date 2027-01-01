@@ -555,11 +555,16 @@ RackPadGrid::RackPadGrid(RackViewModel& model, RackStrikePulse& pulse) : model_(
 	for (int i = 0; i < kPadsPerPage; ++i) {
 		RackPadDropCell& cell = dropCells_[static_cast<size_t>(i)];
 		cell.over = [this, i](bool in) { armDrop(in, in ? i : -1); };
-		cell.dropped = [this, i](const std::string& path) {
+		const auto drop = [this, i](const std::vector<std::string>& paths, SampleDropAs as) {
 			if (onDrop_) {
-				onDrop_(padKey(model_.page(), i), path);
+				onDrop_(padKey(model_.page(), i), paths, as);
 			}
 		};
+		cell.zones.setRoads({ .load = [drop](const std::string& path) { drop({ path }, SampleDropAs::Replace); },
+		                      .add = [drop](const std::vector<std::string>& paths) { drop(paths, SampleDropAs::NewLayer); },
+		                      .layered = [this, i] { return layered_ && layered_(padKey(model_.page(), i)); },
+		                      .replaces = nullptr,
+		                      .over = cell.over });
 		cell.setIgnoresMouseEvents(true, false);
 		addChild(&cell);
 	}
@@ -570,6 +575,12 @@ std::string RackPadDropCell::dragDropFileExtensionRegex() {
 	return fx::sampler::kAudioDropRegex;
 }
 
+void RackPadDropCell::resized() {
+	// ON THE PAD AS DRAWN, not over the gap between pads.
+	constexpr float kIn = RackPadGrid::kInset;
+	zones.setBounds(kIn, kIn, std::max(0.0f, width() - 2.0f * kIn), std::max(0.0f, height() - 2.0f * kIn));
+}
+
 std::string RackPadGrid::dragDropFileExtensionRegex() {
 	return fx::sampler::kAudioDropRegex;
 }
@@ -577,8 +588,15 @@ std::string RackPadGrid::dragDropFileExtensionRegex() {
 // THE PADS' FRAMES GO LIVE AND THE PAD UNDER THE FILE IS MARKED. Going from one to the next the toolkit says "exit" to the old and then "enter" to the
 // new, so the last word is the new one's.
 void RackPadGrid::armDrop(bool live, int pad) {
-	for (RackPadDropCell& cell : dropCells_) {
-		cell.setIgnoresMouseEvents(!live, false);
+	for (int i = 0; i < kPadsPerPage; ++i) {
+		RackPadDropCell& cell = dropCells_[static_cast<size_t>(i)];
+		cell.setIgnoresMouseEvents(!live, live);
+		if (live) {
+			cell.zones.arm(heldFiles_, i == pad);
+		}
+		else {
+			cell.zones.exit();
+		}
 	}
 	dropPad_ = pad;
 	redraw();

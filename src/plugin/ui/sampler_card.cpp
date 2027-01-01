@@ -38,6 +38,14 @@ namespace smp = fx::sampler;
 SampleStrip::SampleStrip(Roads roads, DeviceControl& start, DeviceControl& end, DeviceControl& loopStart, DeviceControl& loopEnd,
                          DeviceControl& loop)
     : roads_(std::move(roads)), start_(&start), end_(&end), loopStart_(&loopStart), loopEnd_(&loopEnd), loop_(&loop) {
+	SampleDropZones::Roads drop = roads_.layers;
+	drop.load = [this](const std::string& path) {
+		if (roads_.load) {
+			roads_.load(path);
+		}
+	};
+	zones_.setRoads(std::move(drop));
+	addChild(&zones_);
 	for (int m = 0; m < kMarkerCount; ++m) {
 		DeviceControl* control = m < 4 ? &marker(m) : m == 4 ? roads_.fadeIn : m == 5 ? roads_.fadeOut : m == 6 ? roads_.crossfade : roads_.offset;
 		if (control != nullptr) {
@@ -473,12 +481,6 @@ void SampleStrip::dragForTest(int m, visage::Point from, visage::Point to) {
 	}
 	move(to.x);
 	release();
-}
-
-void SampleStrip::dropFiles(const std::vector<std::string>& paths) {
-	if (!paths.empty() && roads_.load) {
-		roads_.load(paths.front());
-	}
 }
 
 const char* SampleStrip::tooltipAt(visage::Point local) const {

@@ -4791,6 +4791,94 @@ TEST_CASE("fm card: Layer — no knob for one layer; from two up it stands besid
 	}
 }
 
+TEST_CASE("fm card: one file held over a Sample's plot, or its folded picture, is offered Replace or New layer; several are layers; an empty Sample offers no choice; an added layer is one undo step") {
+	using feathers::ui::SampleDropAs;
+	using Names = std::vector<std::string>;
+	for (const bool folded : { false, true }) {
+		CAPTURE(folded);
+		SamplePictureRig r;
+		const std::string a = SamplePictureRig::fileIn("fm_drop_layers", "a.wav", 3.0);
+		const std::string b = SamplePictureRig::fileIn("fm_drop_layers", "b.wav", 5.0);
+		const std::string c = SamplePictureRig::fileIn("fm_drop_layers", "c.wav", 7.0);
+		if (folded) {
+			r.card->setFolded(true);
+			r.card->setBounds(r.card->x(), r.card->y(), 300.0f, r.card->laneHeightAt(300.0f));
+		}
+		visage::Frame& surface = folded ? static_cast<visage::Frame&>(*r.card->samplePictureForTest()) : *r.card->sampleStripForTest();
+		feathers::ui::SampleDropZones& zones = folded ? r.card->samplePictureForTest()->dropZonesForTest() : r.card->sampleStripForTest()->dropZonesForTest();
+		const auto names = [&] {
+			Names out;
+			for (int i = 0; i < fs::sampleLayerCount(r.storage); ++i) {
+				out.push_back(fs::sampleName(r.storage, i));
+			}
+			return out;
+		};
+		const visage::Point middle { surface.x() + 0.5f * surface.width(), surface.y() + 0.5f * surface.height() };
+		const auto on = [&](SampleDropAs as) {
+			const visage::Bounds z = zones.choiceForTest(as).bounds();
+			return visage::Point { surface.x() + z.x() + 0.5f * z.width(), surface.y() + z.y() + 0.5f * z.height() };
+		};
+		// THE WINDOW'S OWN ORDER: the surface is told first; then the frame under the file, found afresh.
+		const auto drag = [&](const Names& files, visage::Point at) {
+			visage::Frame* now = dropTargetAt(*r.card, at, files);
+			REQUIRE(now == &surface);
+			now->dragFilesEnter(files);
+			visage::Frame* next = dropTargetAt(*r.card, at, files);
+			REQUIRE(next != nullptr);
+			if (next != now) {
+				now->dragFilesExit();
+				next->dragFilesEnter(files);
+			}
+			return next;
+		};
+		// NOTHING LOADED: no choice; the drop loads.
+		visage::Frame* target = drag({ a }, middle);
+		CHECK(target == &surface);
+		CHECK(zones.offeredForTest().empty());
+		target->dropFiles({ a });
+		CHECK(names() == Names { "a.wav" });
+		CHECK(zones.offeredForTest().empty());
+		CHECK(r.card->frameAtPoint(middle) == &surface); // with no file held, a press is the surface's
+		// A FILE THERE: two places, both on the surface and apart.
+		const size_t steps = r.f.history.length();
+		target = drag({ b }, on(SampleDropAs::NewLayer));
+		CHECK(target == &zones.choiceForTest(SampleDropAs::NewLayer));
+		CHECK(zones.offeredForTest() == Names { "Replace", "New layer" });
+		CHECK(zones.overForTest() == 1);
+		target->dragFilesExit(); // the file goes away
+		CHECK(zones.offeredForTest().empty());
+		CHECK(names() == Names { "a.wav" });
+		drag({ b }, on(SampleDropAs::NewLayer))->dropFiles({ b });
+		CHECK(names() == Names { "a.wav", "b.wav" });
+		CHECK(r.card->frameAtPoint(middle) == &surface);
+		CHECK(r.f.history.length() == steps + 1);
+		r.f.history.undo();
+		CHECK(names() == Names { "a.wav" });
+		r.f.history.redo();
+		CHECK(names() == Names { "a.wav", "b.wav" });
+		// REPLACE names the layer shown and takes that one.
+		r.f.head.setSource(0, fs::Param::SampleLayer, 1.0);
+		target = drag({ c }, on(SampleDropAs::Replace));
+		CHECK(zones.offeredForTest() == Names { "Replace layer 2", "New layer" });
+		target->dropFiles({ c });
+		CHECK(names() == Names { "a.wav", "c.wav" });
+		// SEVERAL: layers, wherever they are let go, as one step; the one that is not there is named on the line.
+		target = drag({ b, "/nonexistent/gone.wav", a }, middle);
+		CHECK(target == &surface);
+		CHECK(zones.offeredForTest() == Names { "Add 3 layers" });
+		target->dropFiles({ b, "/nonexistent/gone.wav", a });
+		CHECK(names() == Names { "a.wav", "c.wav", "b.wav", "a.wav" });
+		CHECK(fs::sampleLoadFailure(r.storage).find("/nonexistent/gone.wav") != std::string::npos);
+		r.f.history.undo();
+		CHECK(names() == Names { "a.wav", "c.wav" });
+		// A FILE THAT IS NOT THERE adds nothing and no step.
+		const size_t before = r.f.history.length();
+		drag({ "/nonexistent/gone.wav" }, on(SampleDropAs::NewLayer))->dropFiles({ "/nonexistent/gone.wav" });
+		CHECK(names() == Names { "a.wav", "c.wav" });
+		CHECK(r.f.history.length() == before);
+	}
+}
+
 TEST_CASE("fm card: a scale change re-lays a Sample oscillator's card: the plot and its boxes are their logical widths times the scale natively, at 1x and 1.75x") {
 	visage::ApplicationEditor editor;
 	editor.setBounds(0.0f, 0.0f, 400.0f, 700.0f);
@@ -4838,12 +4926,21 @@ TEST_CASE("fm card: captures of a Sample oscillator's card: open with a file in 
 		double fadeIn = -11.0;
 		double fadeOut = -8.97;
 		int layers = 1;
+		size_t held = 0; ///< files held over the plot
 	};
 	Shot layered { "fm_sample_layers", true, 2, false, false };
 	layered.layers = 5;
 	Shot layeredRack { "fm_sample_layers_rack", true, 2, false, true };
 	layeredRack.layers = 5;
-	for (const Shot& s : { layered, layeredRack, Shot { "fm_sample_loop_off", true, 0, false, false }, Shot { "fm_sample_loop_forward", true, 1, false, false }, Shot { "fm_sample_loop_pingpong", true, 2, false, false },
+	Shot heldOne = layered;
+	heldOne.name = "fm_sample_held_one";
+	heldOne.held = 1;
+	Shot heldRack = layeredRack;
+	heldRack.name = "fm_sample_held_rack";
+	heldRack.held = 3;
+	Shot heldFolded { "fm_sample_held_folded", true, 1, true, false };
+	heldFolded.held = 1;
+	for (const Shot& s : { layered, layeredRack, heldOne, heldRack, heldFolded, Shot { "fm_sample_loop_off", true, 0, false, false }, Shot { "fm_sample_loop_forward", true, 1, false, false }, Shot { "fm_sample_loop_pingpong", true, 2, false, false },
 	                      Shot { "fm_sample_folded", true, 1, true, false }, Shot { "fm_sample_rack", true, 1, false, true }, Shot { "fm_sample_nofile", false, 0, false, false },
 	                      Shot { "fm_sample_rack_raw", true, 1, false, true, 2 }, Shot { "fm_sample_rack_fixed", true, 1, false, true, 1 }, Shot { "fm_sample_rack_keyed_stack4", true, 1, false, true, 0, 4 }, Shot { "fm_sample_rack_handles_at_edges", true, 0, false, true, 0, 1, 0.0, 1.0 }, Shot { "fm_sample_rack_ramps_offset", true, 1, false, true, 0, 1, 0.2, 0.7, 0.1, -6.0, -6.5 } }) {
 		visage::ApplicationEditor editor;
@@ -4907,6 +5004,13 @@ TEST_CASE("fm card: captures of a Sample oscillator's card: open with a file in 
 		}
 		card->resized();
 		(void)card->updateContent();
+		if (s.held > 0) {
+			visage::Frame& surface = s.folded ? static_cast<visage::Frame&>(*card->samplePictureForTest()) : *card->sampleStripForTest();
+			surface.dragFilesEnter(std::vector<std::string>(s.held, "a.wav"));
+			if (s.held == 1) {
+				(s.folded ? card->samplePictureForTest()->dropZonesForTest() : card->sampleStripForTest()->dropZonesForTest()).choiceForTest(feathers::ui::SampleDropAs::NewLayer).dragFilesEnter({ "a.wav" });
+			}
+		}
 		for (int i = 0; i < 6; ++i) {
 			editor.redrawAll();
 			editor.drawWindow();

@@ -25,13 +25,16 @@ something that bends its neighbours.
 - **Layer picks which one a note plays:** its travel is shared out evenly among the layers, and a note
   takes its layer as it starts and keeps it, so a modulated Layer gives each new note its own. It appears
   from two layers up; the plot and the file's name show the layer it is set to, and a load replaces that one.
+- **A file held over a sample offers two places, Replace and New layer**, on the plot, the folded card's
+  picture and a Rack pad that has a sampler. Replace takes the layer Layer is set to; New layer adds one at
+  the end, with settings of its own. Several files at once are always layers. Adding is one undo step.
 - **The hero:** the picture of what the kind plays: the wave mix, the table's surface, or the file's
   waveform with its markers. Controls sit on or under it.
 
 ## Main usage story
 
 1. Add an oscillator to a lane (it makes sound as soon as it is on).
-2. Pick its kind (the add menu's "Sampler" is this Oscillator already set to Sample). For a sample, drop a file on the plot or press Load.
+2. Pick its kind (the add menu's "Sampler" is this Oscillator already set to Sample). For a sample, drop a file on the plot or press Load; drop more to layer them.
 3. Set the part of the file that plays (Start, End: a handle cannot be dragged past the other) and, if wanted, a loop; hear it at the played key. A struck key starts the file again from Start, a re-strike on a voice still ringing included.
 4. Choose how the key treats it: keep it keyed, play every key at one pitch (Fixed), or play the file
    as it is (Raw), then tune it with the pitch cells where they apply.

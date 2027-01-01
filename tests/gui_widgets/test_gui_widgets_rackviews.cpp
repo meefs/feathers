@@ -4622,6 +4622,57 @@ TEST_CASE("PHOTO: the Rack window in Tabs and in Pads, the chain in front runnin
 	}
 }
 
+TEST_CASE("PHOTO: a file held over a sampler's pad, in the Rack window and on its card (writes only under FEATHERS_LIST_VIEW_SHOTS)") {
+	const char* keep = std::getenv("FEATHERS_LIST_VIEW_SHOTS");
+	if (keep == nullptr) {
+		return;
+	}
+	for (const bool onCard : { false, true }) {
+		CAPTURE(onCard);
+		RealRack r;
+		r.chains(3, 1, true);
+		r.view_(2);
+		r.set(pr::Param::PadsPage, 0.0f);
+		REQUIRE(r.panel->padAddForTest().dropSample(5, { feathers::test::fixtureSamplePath() }) != ui::kNoChain);
+		r.refresh();
+		auto* editor = dynamic_cast<visage::ApplicationEditor*>(r.f.root);
+		REQUIRE(editor != nullptr);
+		visage::Frame backdrop;
+		backdrop.onDraw() = [](visage::Canvas& canvas) {
+			canvas.setColor(0xff101014);
+			canvas.fill(0.0f, 0.0f, 4000.0f, 4000.0f);
+		};
+		backdrop.setBounds(0.0f, 0.0f, r.f.root->width(), r.f.root->height());
+		r.f.root->addChild(&backdrop);
+		visage::Frame& shown = onCard ? static_cast<visage::Frame&>(*r.card) : *r.panel;
+		visage::Frame* home = shown.parent();
+		if (!onCard) {
+			shown.setBounds(0.0f, 0.0f, 1000.0f, std::max(r.panel->minimumSize().y, 560.0f));
+		}
+		r.f.root->addChild(&shown);
+		shown.resized();
+		r.refresh();
+		ui::RackPadGrid& grid = onCard ? r.card->padsForTest().gridForTest() : r.panel->padsForTest().gridForTest();
+		grid.dragFilesEnter({ "a.wav" });
+		grid.dropZonesForTest(5).choiceForTest(ui::SampleDropAs::NewLayer).dragFilesEnter({ "a.wav" });
+		editor->setWindowless(static_cast<int>(r.f.root->width()), static_cast<int>(r.f.root->height()));
+		if (!visage::Renderer::instance().supported()) {
+			return;
+		}
+		r.f.root->redrawAll();
+		editor->drawWindow();
+		editor->drawWindow();
+		const visage::Point at = grid.positionInWindow();
+		MESSAGE("grid at ", at.x, " ", at.y, " size ", grid.width(), " ", grid.height());
+		editor->takeScreenshot().save((std::string(keep) + (onCard ? "/pads-held-card.png" : "/pads-held-window.png")).c_str());
+		r.f.root->removeChild(&shown);
+		if (home != nullptr && home != r.f.root) {
+			home->addChild(&shown);
+		}
+		r.f.root->removeChild(&backdrop);
+	}
+}
+
 TEST_CASE("PHOTO: the Rack window with a modulator lane holding an LFO and a Macros 8 card (writes only under FEATHERS_LANE_SHOTS)") {
 	const char* keep = std::getenv("FEATHERS_LANE_SHOTS");
 	if (keep == nullptr) {
@@ -6432,7 +6483,7 @@ struct FileDrag {
 	visage::Frame* find(visage::Point at) const {
 		const std::string& path = files.front();
 		for (visage::Frame* f = top.frameAtPoint(at); f != nullptr; f = f == &top ? nullptr : f->parent()) {
-			if (f->receivesDragDropFiles() && std::regex_search(path.substr(path.find_last_of('.')), std::regex(f->dragDropFileExtensionRegex()))) {
+			if (f->receivesDragDropFiles() && (files.size() < 2 || f->receivesMultipleDragDropFiles()) && std::regex_search(path.substr(path.find_last_of('.')), std::regex(f->dragDropFileExtensionRegex()))) {
 				return f;
 			}
 		}
@@ -6596,14 +6647,14 @@ TEST_CASE("pad drop: a pad led by a sampler takes the new file and keeps its set
 	const SecondFile second;
 	const std::string first = feathers::test::fixtureSamplePath();
 	const auto nameOf = [](const std::string& p) { return std::filesystem::path(p).filename().string(); };
-	REQUIRE(r.panel->padAddForTest().dropSample(4, first) != ui::kNoChain);
+	REQUIRE(r.panel->padAddForTest().dropSample(4, { first }) != ui::kNoChain);
 	const size_t at = chainOn(r.rack(), 4);
 	feathers::rack::RackBridge& b = *r.rack().chainAt(at)->bridge();
 	b.setField(b.deviceAtPosition(0), static_cast<size_t>(fsrc::Param::SampleStart), 0.25f);
 	b.setField(b.deviceAtPosition(0), static_cast<size_t>(fsrc::Param::SamplePlayStyle), 1.0f); // Fixed: a hand's own choice
 	const uint16_t id = r.rack().chainIdAt(at);
 	const size_t steps = history.length();
-	REQUIRE(r.panel->padAddForTest().dropSample(4, second.path) == at);
+	REQUIRE(r.panel->padAddForTest().dropSample(4, { second.path }) == at);
 	CHECK(r.rack().chainIdAt(at) == id);
 	CHECK(leadSample(r.rack(), at) == nameOf(second.path));
 	CHECK(leadField(r.rack(), at, fsrc::Param::SampleStart) == 0.25f);
@@ -6618,6 +6669,120 @@ TEST_CASE("pad drop: a pad led by a sampler takes the new file and keeps its set
 	CHECK(leadSample(r.rack(), at) == nameOf(second.path));
 }
 
+TEST_CASE("pad drop: over a pad that has a sampler one file is offered Replace or New layer — a new layer comes after the ones there, Replace takes the layer Layer stands on, one undo step each; any other pad offers no choice") {
+	for (const bool onCard : { true, false }) {
+		CAPTURE(onCard);
+		RealRack r;
+		r.chains(2, 1, true); // keys 0 and 1, no samplers
+		r.view_(2);
+		r.set(pr::Param::PadsPage, 0.0f);
+		r.refresh();
+		ui::EditHistory history;
+		r.panel->modulationBound(nullptr, &history);
+		r.card->setModulation(nullptr, &history);
+		const SecondFile second;
+		const std::string first = feathers::test::fixtureSamplePath();
+		const auto nameOf = [](const std::string& p) { return std::filesystem::path(p).filename().string(); };
+		REQUIRE(r.panel->padAddForTest().dropSample(4, { first }) != ui::kNoChain);
+		r.refresh();
+		const auto names = [&] {
+			feathers::rack::RackBridge& b = *r.rack().chainAt(chainOn(r.rack(), 4))->bridge();
+			const void* storage = b.containerSurfaceOf(b.deviceAtPosition(0));
+			std::vector<std::string> out;
+			for (int i = 0; i < fsrc::sampleLayerCount(storage); ++i) {
+				out.push_back(fsrc::sampleName(storage, i));
+			}
+			return out;
+		};
+		using Names = std::vector<std::string>;
+		ui::RackPadGrid& grid = onCard ? r.card->padsForTest().gridForTest() : r.panel->padsForTest().gridForTest();
+		const auto choice = [&](ui::SampleDropAs as) {
+			visage::Frame& f = grid.dropZonesForTest(4).choiceForTest(as);
+			const visage::Point at = f.positionInWindow() - grid.positionInWindow();
+			return visage::Point { at.x + 0.5f * f.width(), at.y + 0.5f * f.height() };
+		};
+		// THE CHOICE, on this pad alone; each of its two places on the pad and the one under the file marked.
+		FileDrag drag { grid, { second.path } };
+		drag.move(grid.padCentre(1));
+		drag.move(grid.padCentre(1));
+		for (int i = 0; i < ui::kPadsPerPage; ++i) {
+			CHECK(grid.dropZonesForTest(i).offeredForTest().empty());
+		}
+		drag.move(choice(ui::SampleDropAs::Replace));
+		CHECK(grid.padAt(choice(ui::SampleDropAs::Replace)) == 4);
+		CHECK(grid.padAt(choice(ui::SampleDropAs::NewLayer)) == 4);
+		CHECK(grid.dropZonesForTest(4).offeredForTest() == Names { "Replace", "New layer" });
+		CHECK(grid.dropZonesForTest(4).overForTest() == 0);
+		drag.move(choice(ui::SampleDropAs::NewLayer));
+		CHECK(grid.dropZonesForTest(4).overForTest() == 1);
+		CHECK(grid.dropPadForTest() == 4);
+		const size_t steps = history.length();
+		REQUIRE(drag.drop(choice(ui::SampleDropAs::NewLayer)));
+		CHECK(grid.dropPadForTest() == -1);
+		CHECK(grid.dropZonesForTest(4).offeredForTest().empty());
+		CHECK(grid.frameAtPoint(grid.padCentre(4)) == &grid);
+		CHECK(names() == Names { nameOf(first), nameOf(second.path) });
+		CHECK(history.length() == steps + 1);
+		history.undo();
+		CHECK(names() == Names { nameOf(first) });
+		history.redo();
+		CHECK(names() == Names { nameOf(first), nameOf(second.path) });
+		// REPLACE: the layer Layer stands on, the second here. The file is let go on the first event after it came over the grid.
+		feathers::rack::RackBridge& b = *r.rack().chainAt(chainOn(r.rack(), 4))->bridge();
+		b.setField(b.deviceAtPosition(0), static_cast<size_t>(fsrc::Param::SampleLayer), 1.0f);
+		r.refresh();
+		FileDrag again { grid, { first } };
+		again.move(grid.padCentre(0));
+		REQUIRE(again.drop(choice(ui::SampleDropAs::Replace)));
+		CHECK(names() == Names { nameOf(first), nameOf(first) });
+		history.undo();
+		CHECK(names() == Names { nameOf(first), nameOf(second.path) });
+	}
+}
+
+TEST_CASE("pad drop: several files at once — on an empty pad one sampler with a layer each, on a sampler's pad layers after its own; one that cannot be read is named and the rest are taken") {
+	RealRack r;
+	r.chains(1, 1, true);
+	r.view_(2);
+	r.set(pr::Param::PadsPage, 0.0f);
+	r.refresh();
+	ui::EditHistory history;
+	r.panel->modulationBound(nullptr, &history);
+	const SecondFile second;
+	const std::string first = feathers::test::fixtureSamplePath();
+	const std::string missing = (std::filesystem::temp_directory_path() / "feathers-no-such-file.wav").string();
+	const auto layers = [&] {
+		feathers::rack::RackBridge& b = *r.rack().chainAt(chainOn(r.rack(), 6))->bridge();
+		return fsrc::sampleLayerCount(b.containerSurfaceOf(b.deviceAtPosition(0)));
+	};
+	ui::RackPadGrid& grid = r.panel->padsForTest().gridForTest();
+	FileDrag drag { grid, { second.path, first } };
+	drag.move(grid.padCentre(6));
+	drag.move(grid.padCentre(6));
+	CHECK(grid.dropZonesForTest(6).offeredForTest() == std::vector<std::string> { "2 layers" });
+	REQUIRE(drag.drop(grid.padCentre(6)));
+	r.refresh();
+	REQUIRE(chainOn(r.rack(), 6) != ui::kNoChain);
+	CHECK(r.rack().chainCount() == 2);
+	CHECK(layers() == 2);
+	CHECK(leadSample(r.rack(), chainOn(r.rack(), 6)) == std::filesystem::path(second.path).filename().string());
+	CHECK(leadField(r.rack(), chainOn(r.rack(), 6), fsrc::Param::SamplePlayStyle) == 2.0f);
+	CHECK(history.length() == 1);
+	drag.move(grid.padCentre(6));
+	drag.move(grid.padCentre(6));
+	CHECK(grid.dropZonesForTest(6).offeredForTest() == std::vector<std::string> { "Add 2 layers" });
+	REQUIRE(drag.drop(grid.padCentre(6)));
+	CHECK(layers() == 4);
+	const ui::RackViewAdapter::SampleDrop mixed = r.panel->viewModelForTest().dropSampleOnKey(6, { missing, first }, ui::SampleDropAs::NewLayer, &history);
+	CHECK(layers() == 5);
+	CHECK(mixed.says.rfind("Added layer 5: ", 0) == 0);
+	CHECK(mixed.says.find("feathers-no-such-file.wav") != std::string::npos);
+	const size_t steps = history.length();
+	CHECK(r.panel->viewModelForTest().dropSampleOnKey(6, { missing }, ui::SampleDropAs::NewLayer, &history).slot == ui::kNoChain);
+	CHECK(layers() == 5);
+	CHECK(history.length() == steps);
+}
+
 TEST_CASE("pad drop: a file that cannot be read changes nothing and says why, and a file that is not audio finds no pad") {
 	RealRack r;
 	r.chains(2, 2, true);
@@ -6629,7 +6794,7 @@ TEST_CASE("pad drop: a file that cannot be read changes nothing and says why, an
 	const std::string missing = (std::filesystem::temp_directory_path() / "feathers-no-such-file.wav").string();
 	for (const int key : { 1, 6 }) { // a used pad and an empty one
 		CAPTURE(key);
-		const ui::RackViewAdapter::SampleDrop drop = r.panel->viewModelForTest().dropSampleOnKey(key, missing, &history);
+		const ui::RackViewAdapter::SampleDrop drop = r.panel->viewModelForTest().dropSampleOnKey(key, { missing }, ui::SampleDropAs::Replace, &history);
 		CHECK(drop.slot == ui::kNoChain);
 		CHECK(drop.says.rfind("Not loaded: ", 0) == 0);
 		CHECK(drop.says.size() > std::string("Not loaded: ").size());
@@ -6774,7 +6939,7 @@ TEST_CASE("pad drop: the pad SOUNDS the file as it is — a short hit on a key f
 	block({});
 	top.setField(id, static_cast<size_t>(pr::Param::Mode), static_cast<float>(pr::Mode::Keyed));
 	ui::RackViewAdapter model(top, id, {});
-	REQUIRE(model.dropSampleOnKey(kKey, path, nullptr).slot != ui::kNoChain);
+	REQUIRE(model.dropSampleOnKey(kKey, { path }, ui::SampleDropAs::Replace, nullptr).slot != ui::kNoChain);
 	for (int i = 0; i < 8; ++i) {
 		block({});
 	}
