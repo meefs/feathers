@@ -223,8 +223,8 @@ sampler::LayerSettings settingsFrom(const std::array<float, kLayerFields>& f) {
 	l.cents = at(3, -100.0f, 100.0f);
 	l.gainDb = at(4, -60.0f, 24.0f);
 	l.speed = at(5, -4.0f, 4.0f);
-	l.fadeIn = at(6, -8.0f, 8.0f);
-	l.fadeOut = at(7, -8.0f, 8.0f);
+	l.fadeIn = at(6, 0.0f, sampler::LayerSettings::kMaxFade);
+	l.fadeOut = at(7, 0.0f, sampler::LayerSettings::kMaxFade);
 	l.loop = static_cast<int>(std::lround(at(8, -1.0f, 2.0f)));
 	l.loopStart = at(9, 0.0f, 1.0f);
 	l.loopEnd = at(10, 0.0f, 1.0f);

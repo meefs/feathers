@@ -88,9 +88,9 @@ public:
 		std::function<std::string()> hint;
 		/// **THE FADES AS RAMPS** (the FM Oscillator's Sample row): Fade In rises from Start to a dot, Fade Out falls from a dot to End, and the Crossfade is a dot on the loop's seam window; each dot is
 		/// dragged along x and is a modulation target like the flags. Null where the device has none. `seconds` is the file's length (0 with none): a fade's width on the plot is its time over it.
-		DeviceControl* fadeIn = nullptr;
-		DeviceControl* fadeOut = nullptr;
-		DeviceControl* crossfade = nullptr;
+		device::Modulatable* fadeIn = nullptr;
+		device::Modulatable* fadeOut = nullptr;
+		device::Modulatable* crossfade = nullptr;
 		std::function<double()> seconds;
 		/// **ZOOM** (the FM Oscillator's Sample row): the peaks of a span of the file (fractions `lo` .. `hi`) in `columns` buckets, and the sample's serial (a swap invalidates what was cached).
 		std::function<std::vector<float>(double lo, double hi, int columns)> peaksIn;
@@ -98,10 +98,10 @@ public:
 		bool zoomable = false;
 		/// **THE OFFSET** (the FM Oscillator's Sample row): the control that slides the region, and the shift it makes of the live Start, End and Offset (the device's own function, so the plot draws what plays).
 		/// The bar along the plot's bottom edge IS the region: dragging it writes the Offset; the flags and dots stand at their effective places, a ghost line marks the base.
-		DeviceControl* offset = nullptr;
+		device::Modulatable* offset = nullptr;
 		std::function<double(double start, double end, double offset)> shiftOf;
 	};
-	SampleStrip(Roads roads, DeviceControl& start, DeviceControl& end, DeviceControl& loopStart, DeviceControl& loopEnd, DeviceControl& loop);
+	SampleStrip(Roads roads, device::Modulatable& start, device::Modulatable& end, device::Modulatable& loopStart, device::Modulatable& loopEnd, device::Modulatable& loop);
 
 	void draw(visage::Canvas& canvas) override;
 	bool receivesDragDropFiles() override { return true; }
@@ -173,7 +173,7 @@ public:
 
 private:
 	[[nodiscard]] bool loopShown() const;
-	[[nodiscard]] DeviceControl& marker(int m) const;
+	[[nodiscard]] device::Modulatable& marker(int m) const;
 	void press(float x);
 	void press(visage::Point p);
 	void wheel(float x, float deltaX, float deltaY);
@@ -190,11 +190,11 @@ private:
 
 	Roads roads_;
 	SampleDropZones zones_;
-	DeviceControl* start_;
-	DeviceControl* end_;
-	DeviceControl* loopStart_;
-	DeviceControl* loopEnd_;
-	DeviceControl* loop_;
+	device::Modulatable* start_;
+	device::Modulatable* end_;
+	device::Modulatable* loopStart_;
+	device::Modulatable* loopEnd_;
+	device::Modulatable* loop_;
 	int dragging_ = -1;
 	mutable std::string hint_;
 	std::array<ModHandle, kMarkerCount> mods_;

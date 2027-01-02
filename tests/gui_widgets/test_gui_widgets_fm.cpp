@@ -28,6 +28,7 @@
 #include "plugin/device_registry.h"
 #include "plugin/ui/chain_column.h"
 #include "plugin/ui/fm_source_card.h"
+#include "plugin/ui/fm_source_expanded.h"
 #include "plugin/ui/sampler_card.h"
 #include "plugin/ui/fm_stage.h"
 #include "plugin/ui/param_edit.h"
@@ -5370,4 +5371,314 @@ TEST_CASE("fm card: the list of layers over the plot picks which one is shown an
 	CHECK(fs::sampleLayerCount(r.storage) == 1);
 	CHECK_FALSE(list->isVisible());
 	CHECK(r.card->sampleLineFrameForTest()->isVisible());
+}
+
+//--------------------------------------------------------------------------------------------------//
+// THE OSCILLATOR'S WINDOW                                                                           //
+//--------------------------------------------------------------------------------------------------//
+
+namespace {
+
+using LayerField = feathers::ui::SampleLayerControl::Field;
+using WindowView = feathers::ui::FmSourceExpanded::View;
+
+/// THE WINDOW AS THE LANE OPENS IT, at the size it asks for.
+struct WindowRig {
+	SamplePictureRig r;
+	std::unique_ptr<feathers::ui::ExpandedView> held;
+	feathers::ui::FmSourceExpanded* window = nullptr;
+	explicit WindowRig(int layers = 0) {
+		for (int i = 0; i < layers; ++i) {
+			const std::string file = SamplePictureRig::fileIn("fm_window", std::string(1, static_cast<char>('a' + i)) + ".wav", 3.0 + 2.0 * i);
+			REQUIRE(fs::loadSample(r.storage, file, i).ok);
+		}
+		fs::adoptSample(r.storage);
+		held = r.f.stage.columnForTest(0)->buildWindowContent(r.f.head.source(0));
+		window = dynamic_cast<feathers::ui::FmSourceExpanded*>(held.get());
+		REQUIRE(window != nullptr);
+		settle();
+	}
+	void settle() {
+		(void)window->update();
+		const visage::Point min = window->minimumSize();
+		window->setBounds(0.0f, 0.0f, min.x, min.y);
+		(void)window->update();
+	}
+	void kind(int k) {
+		r.f.head.setSource(0, fs::Param::Kind, k);
+		settle();
+	}
+};
+
+/// THE LAYOUT CHECK, of the window's own frames and of its body's, each set against the other and against the headings.
+void checkWindowGeometry(feathers::ui::FmSourceExpanded& w) {
+	feathers::ui::FmSourceCard& body = w.bodyForTest();
+	layout_check::Stacked onBody;
+	std::vector<visage::Bounds> others = w.captionsForTest();
+	size_t shown = 0;
+	for (const visage::Frame* f : w.children()) {
+		if (f != &body && f->isVisible()) {
+			onBody.emplace_back(f, &body);
+			if (f->width() < w.width()) { // a tooltip's layer covers the window
+				others.push_back(f->bounds());
+			}
+			++shown;
+		}
+	}
+	for (const std::string& fault : layout_check::faults(w, onBody)) {
+		FAIL_CHECK("window: " << fault);
+	}
+	const visage::Frame* strip = body.sampleStripForTest();
+	for (const std::string& fault : layout_check::faults(body, { { body.loadChipForTest(), strip }, { body.sampleLineFrameForTest(), strip }, { body.importChipForTest(), body.tablePictureForTest() } }, others)) {
+		FAIL_CHECK("body: " << fault);
+	}
+	size_t inBody = 0;
+	for (const visage::Frame* f : body.children()) {
+		inBody += f->isVisible() ? 1 : 0;
+	}
+	CHECK(shown + inBody >= 5); // it looked at something
+}
+
+} // namespace
+
+TEST_CASE("fm window: every kind, a Sample with no file, one and several, in both views, fits the size it asks for with nothing crossing, and a larger window gives the room to the picture") {
+	for (const int layers : { 0, 1, 3 }) {
+		WindowRig w(layers);
+		for (int kind = 0; kind < static_cast<int>(fs::Kind::kCount); ++kind) {
+			w.kind(kind);
+			for (const WindowView v : { WindowView::AllLayers, WindowView::EditLayers }) {
+				CAPTURE(layers);
+				CAPTURE(kind);
+				CAPTURE(static_cast<int>(v));
+				w.window->setView(v);
+				w.settle();
+				checkWindowGeometry(*w.window);
+				const bool editable = kind == static_cast<int>(fs::Kind::Sample) && layers > 0;
+				CHECK(w.window->view() == (editable ? v : WindowView::AllLayers)); // with no layer there is nothing to edit
+				CHECK(w.window->tabForTest(WindowView::EditLayers).isVisible() == editable);
+			}
+		}
+		// NOISE AND SUB HAVE NO PICTURE: a shorter window, and no larger one.
+		w.kind(static_cast<int>(fs::Kind::Noise));
+		const visage::Point plain = w.window->minimumSize();
+		CHECK(w.window->maximumSize().y == plain.y);
+		w.window->setView(WindowView::AllLayers);
+		w.kind(static_cast<int>(fs::Kind::Sample));
+		const visage::Point min = w.window->minimumSize();
+		CHECK(min.y > plain.y + 150.0f);
+		visage::Frame* plot = w.window->bodyForTest().sampleStripForTest();
+		const visage::Bounds was = plot->bounds();
+		w.window->setBounds(0.0f, 0.0f, min.x + 200.0f, min.y + 120.0f);
+		CHECK(plot->width() == was.width() + 200.0f);
+		CHECK(plot->height() == was.height() + 120.0f);
+		checkWindowGeometry(*w.window);
+	}
+}
+
+TEST_CASE("fm window: Edit layers sets the one in the list and no other, no control of the device moves, no modulation reaches it, and each gesture is one undo step") {
+	WindowRig w(3);
+	const auto settingsOf = [&](int at) { return fs::sampleLayerSettings(w.r.storage, at); };
+	const auto row = [&] {
+		std::vector<float> out;
+		for (size_t i = 0; i < fs::kDescriptor.params.size(); ++i) {
+			out.push_back(w.r.f.head.lane(0)->fieldAt(w.r.f.head.source(0), i));
+		}
+		return out;
+	};
+	const std::vector<float> device = row();
+	w.window->tabForTest(WindowView::EditLayers).press();
+	REQUIRE(w.window->view() == WindowView::EditLayers);
+	CHECK(w.window->layerStripForTest().isVisible());
+	CHECK_FALSE(w.window->bodyForTest().sampleStripForTest()->isVisible());
+	w.window->bodyForTest().layerStepperForTest()->step(1);
+	(void)w.window->update();
+	CHECK(w.window->layerStripForTest().peaksForTest() == fs::samplePeaks(w.r.storage, 1));
+	const feathers::fx::sampler::LayerSettings plain;
+	const auto turn = [&](LayerField f, double to) {
+		auto& c = w.window->layerControlForTest(f);
+		c.beginGesture();
+		c.setValue(0.5 * (to + c.value()));
+		c.setValue(to);
+		c.endGesture();
+	};
+	size_t steps = w.r.f.history.length();
+	feathers::fx::sampler::LayerSettings want;
+	const auto is = [&] {
+		CHECK(settingsOf(1) == want);
+		CHECK(settingsOf(0) == plain);
+		CHECK(settingsOf(2) == plain);
+		CHECK(w.r.f.history.length() == ++steps);
+	};
+	turn(LayerField::Level, -6.0);
+	want.gainDb = -6.0f;
+	is();
+	turn(LayerField::Semitones, 7.0);
+	want.semitones = 7.0f;
+	is();
+	turn(LayerField::Cents, -25.0);
+	want.cents = -25.0f;
+	is();
+	turn(LayerField::Speed, 0.5);
+	want.speed = 0.5f;
+	is();
+	turn(LayerField::Reverse, 1.0);
+	want.reverse = true;
+	is();
+	CHECK_FALSE(w.window->layerStripForTest().markerShown(2)); // it follows the card's loop: no points of its own
+	turn(LayerField::Loop, 1.0);
+	want.loop = 0;
+	is();
+	CHECK_FALSE(w.window->layerStripForTest().markerShown(2)); // Off
+	turn(LayerField::Loop, 2.0);
+	want.loop = 1;
+	is();
+	CHECK(w.window->layerStripForTest().markerShown(2));
+	// THE HANDLES, by a hand on the plot: the flags, then a fade from nothing (a dot standing on Start).
+	auto& strip = w.window->layerStripForTest();
+	strip.dragForTest(0, strip.xOf(0.0), strip.xOf(0.25));
+	want.start = settingsOf(1).start;
+	CHECK(std::fabs(want.start - 0.25f) < 0.005f);
+	is();
+	const double seconds = fs::sampleSeconds(w.r.storage, 1);
+	const visage::Point dot = strip.markerCentre(4);
+	strip.dragForTest(4, dot, visage::Point { strip.xOf(0.5), dot.y });
+	want.fadeIn = settingsOf(1).fadeIn;
+	CHECK(std::fabs(want.fadeIn - 0.25 * seconds) < 0.005 * seconds);
+	is();
+	CHECK(row() == device);
+	for (int f = 0; f < static_cast<int>(LayerField::kCount); ++f) {
+		CHECK_FALSE(w.window->layerControlForTest(static_cast<LayerField>(f)).display().isDestination);
+	}
+	// A GESTURE KEEPS THE LAYER IT BEGAN ON, and a click that changed nothing is no step.
+	auto& level = w.window->layerControlForTest(LayerField::Level);
+	level.beginGesture();
+	w.window->bodyForTest().layerStepperForTest()->step(1);
+	level.setValue(3.0);
+	level.endGesture();
+	want.gainDb = 3.0f;
+	is();
+	level.beginGesture();
+	level.endGesture();
+	CHECK(w.r.f.history.length() == steps);
+	// RAW HAS NO PITCH: the tune greys.
+	auto& semi = dynamic_cast<feathers::ui::ValueBox&>(w.window->layerWidgetForTest(LayerField::Semitones));
+	(void)w.window->update();
+	CHECK(semi.enabled());
+	w.r.f.head.setSource(0, fs::Param::SamplePlayStyle, 2.0);
+	(void)w.window->update();
+	CHECK_FALSE(semi.enabled());
+}
+
+TEST_CASE("fm window: an undo after the window has closed still lands, for a layer's setting, a removal and a move") {
+	WindowRig w(3);
+	w.window->setView(WindowView::EditLayers);
+	auto& semi = w.window->layerControlForTest(LayerField::Semitones);
+	semi.beginGesture();
+	semi.setValue(5.0);
+	semi.endGesture();
+	auto* list = w.window->bodyForTest().layerStepperForTest();
+	list->choose(feathers::ui::ItemStepper::kActionBase + feathers::ui::SampleLayerList::kMoveDown);
+	list->choose(feathers::ui::ItemStepper::kActionBase + feathers::ui::SampleLayerList::kRemove);
+	REQUIRE(fs::sampleLayerCount(w.r.storage) == 2);
+	w.held.reset();
+	w.window = nullptr;
+	w.r.f.history.undo();
+	REQUIRE(fs::sampleLayerCount(w.r.storage) == 3);
+	CHECK(fs::sampleLayerSettings(w.r.storage, 1).semitones == 5.0f);
+	w.r.f.history.undo();
+	CHECK(fs::sampleLayerSettings(w.r.storage, 0).semitones == 5.0f);
+	CHECK(fs::sampleName(w.r.storage, 0) == "a.wav");
+	w.r.f.history.undo();
+	CHECK(fs::sampleLayerSettings(w.r.storage, 0).semitones == 0.0f);
+	w.r.f.history.redo();
+	CHECK(fs::sampleLayerSettings(w.r.storage, 0).semitones == 5.0f);
+}
+
+TEST_CASE("fm window: opened from an FM lane it knows its lane, so a warp fed by another lane is live in it as on the card, and follows when that lane stops sending") {
+	WindowRig w(0);
+	w.kind(0);
+	w.r.f.kind(1, 1); // lane B sounds
+	w.r.f.head.lane(1)->drain();
+	w.r.f.stage.update();
+	int pm = -1;
+	for (int t = 0; t < fs::kWarpTypeCount; ++t) {
+		if (fs::kWarpTypes[t].route == fs::WarpRoute::Pm) {
+			pm = t;
+			break;
+		}
+	}
+	REQUIRE(pm > 0);
+	w.r.f.head.setSource(0, fs::Param::Warp1Type, pm);
+	const auto both = [&](bool live) {
+		w.r.f.stage.update();
+		feathers::ui::FmSourceCard* card = w.r.f.card(0);
+		(void)card->updateContent();
+		(void)w.window->update();
+		CHECK(w.window->bodyForTest().laneForTest() == 0);
+		CHECK(card->warpAmountLiveForTest(0) == live);
+		CHECK(w.window->bodyForTest().warpAmountLiveForTest(0) == live);
+	};
+	both(true);
+	w.r.f.head.setSource(1, fs::Param::Enabled, 0.0);
+	both(false);
+}
+
+TEST_CASE("fm window: captures of each kind and of both views (FEATHERS_FM_WINDOW_CAPTURE_DIR names where; with none nothing is written)") {
+	const char* dir = std::getenv("FEATHERS_FM_WINDOW_CAPTURE_DIR");
+	if (dir == nullptr || *dir == 0) {
+		return;
+	}
+	struct Shot {
+		const char* name;
+		int kind;
+		int layers;
+		WindowView view;
+	};
+	const int sample = static_cast<int>(fs::Kind::Sample);
+	for (const Shot& s : { Shot { "basic", 0, 0, WindowView::AllLayers }, Shot { "noise", 1, 0, WindowView::AllLayers }, Shot { "sub", 2, 0, WindowView::AllLayers }, Shot { "wavetable", 3, 0, WindowView::AllLayers },
+	                       Shot { "sample_nofile", sample, 0, WindowView::AllLayers }, Shot { "sample_one", sample, 1, WindowView::AllLayers }, Shot { "sample_all", sample, 4, WindowView::AllLayers }, Shot { "sample_edit", sample, 4, WindowView::EditLayers } }) {
+		WindowRig w(s.layers);
+		w.kind(s.kind);
+		w.window->setView(s.view);
+		if (s.view == WindowView::EditLayers) {
+			w.window->bodyForTest().layerStepperForTest()->step(1);
+			w.window->bodyForTest().layerStepperForTest()->step(1);
+			feathers::fx::sampler::LayerSettings l;
+			l.start = 0.15f;
+			l.end = 0.85f;
+			l.fadeIn = 0.015f;
+			l.fadeOut = 0.02f;
+			l.loop = 1;
+			l.loopStart = 0.4f;
+			l.loopEnd = 0.7f;
+			l.semitones = -12.0f;
+			l.cents = -100.0f;
+			l.gainDb = -4.5f;
+			REQUIRE(fs::setSampleLayerSettings(w.r.storage, 2, l));
+		}
+		w.settle();
+		visage::ApplicationEditor editor;
+		const char* asked = std::getenv("CAP_SCALE");
+		editor.setDpiScale(asked != nullptr ? static_cast<float>(std::atof(asked)) : 1.0f);
+		const float width = w.window->width(), height = w.window->height();
+		editor.setBounds(0.0f, 0.0f, width, height);
+		editor.setWindowless(static_cast<int>(width), static_cast<int>(height));
+		if (!visage::Renderer::instance().supported()) {
+			MESSAGE("SKIP no renderer");
+			return;
+		}
+		editor.onDraw() = [&editor](visage::Canvas& canvas) {
+			canvas.setColor(ui::kSurface);
+			canvas.fill(0.0f, 0.0f, editor.width(), editor.height());
+		};
+		editor.addChild(w.window);
+		w.window->setBounds(0.0f, 0.0f, width, height);
+		(void)w.window->update();
+		for (int i = 0; i < 6; ++i) {
+			editor.redrawAll();
+			editor.drawWindow();
+		}
+		editor.takeScreenshot().save(std::string(dir) + "/window_" + s.name + ".png");
+		editor.removeChild(w.window);
+	}
 }

@@ -238,7 +238,7 @@ inline constexpr device::Traits kTraits {
 	.tag = "fmsrc",
 	.name = "Oscillator",
 	.hasCard = true,
-	.hasExpanded = false,
+	.hasExpanded = true,
 	.perVoiceControl = static_cast<int>(Param::Poly),
 	.enableControl = static_cast<int>(Param::Enabled),
 	.tags = kTags,

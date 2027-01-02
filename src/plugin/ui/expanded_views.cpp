@@ -19,6 +19,7 @@
 #include "plugin/ui/expanded_views.h"
 #include "plugin/ui/generic_expanded.h"
 #include "plugin/ui/sampler_card.h"
+#include "plugin/ui/fm_source_expanded.h"
 #include "plugin/ui/sklitter_expanded.h"
 #include "fx/sklitter/sklitter_types.h"
 
@@ -278,6 +279,12 @@ const Entry* entryFor(const device::Descriptor& desc) {
 		  [](backplane::DeviceHost& h, ParamBridge*, WidgetRegistry& r, DeviceInstanceId s, Notifier* n)
 		      -> std::unique_ptr<ExpandedView> {
 			  return std::make_unique<SamplerExpanded>(h, r, s, n);
+		  } },
+		// THE OSCILLATOR'S WINDOW (`FmSourceExpanded`): the card's controls laid out for a window, and for a Sample each layer's own settings.
+		{ fx::fmsource::kTraits.tag,
+		  [](backplane::DeviceHost& h, ParamBridge*, WidgetRegistry& r, DeviceInstanceId s, Notifier* n)
+		      -> std::unique_ptr<ExpandedView> {
+			  return std::make_unique<FmSourceExpanded>(h, r, s, n);
 		  } },
 		// THE PATTERN DEVICE'S WINDOW (`PatternExpanded`): the tabs, the focused pattern's terrain and lane, over
 		// `GenericExpanded`'s grid of every control — so the window ⊇ the card at every focus by construction.

@@ -17,8 +17,13 @@
 
 #pragma once
 
+#include "backplane/device_host.h"
+#include "device/modulatable.h"
+#include "plugin/ui/edit_history.h"
 #include "plugin/ui/item_stepper.h"
 #include "plugin/ui/tooltip.h"
+
+#include "fx/sampler/sample_data.h"
 
 #include <cstdint>
 #include <functional>
@@ -30,16 +35,14 @@
 
 namespace feathers::ui {
 
-class EditHistory;
-
 /// THE LIST'S CONTENT (`ItemSource`). MESSAGE THREAD.
 class SampleLayerList final : public ItemSource {
 public:
 	struct Roads {
-		std::function<void*()> storage;       ///< the Oscillator's own storage, or null
+		backplane::DeviceHost* host = nullptr; ///< where the Oscillator is, which an undo step keeps (never the surface: it may be gone by then)
+		DeviceInstanceId device = kNoInstance;
 		std::function<int()> shown;           ///< the layer shown now
-		std::function<void(int)> show;        ///< show another
-		std::function<void()> edited;         ///< the layers changed: tell the host, and lay out again
+		std::function<void(int)> show;        ///< show another (and look again at what there is)
 		std::function<EditHistory*()> history;
 	};
 	enum Action : int { kMoveUp, kMoveDown, kRemove };
@@ -55,7 +58,45 @@ public:
 	void itemAct(int id) override;
 
 private:
+	[[nodiscard]] void* storage() const { return roads_.host->containerSurfaceOf(roads_.device); }
 	Roads roads_;
+};
+
+/// **ONE OF A LAYER'S OWN SETTINGS, AS A CONTROL** (`sampler::LayerSettings`). It is no parameter of the device: no modulation reaches it and no DAW sees it. A gesture is one undo step,
+/// and goes back to the layer it began on.
+class SampleLayerControl final : public device::Modulatable, public RecordsEdits {
+public:
+	enum class Field : uint8_t {
+		Start, End, LoopStart, LoopEnd,
+		FadeIn, FadeOut, ///< log2 seconds, the range's bottom none, as the device's are
+		Level, Semitones, Cents, Speed,
+		Loop,     ///< Card (the device's), then Off, Forward, Ping-pong
+		LoopMode, ///< the loop the layer has itself (Off while it follows the card), for the plot
+		Reverse,
+		kCount
+	};
+	struct Roads {
+		backplane::DeviceHost* host = nullptr;
+		DeviceInstanceId device = kNoInstance;
+		std::function<int()> layer; ///< the one edited
+		std::function<EditHistory*()> history;
+	};
+	SampleLayerControl(const Roads& roads, Field field) : roads_(roads), field_(field) {}
+	[[nodiscard]] const device::ParamDesc& desc() const override;
+	[[nodiscard]] double value() const override;
+	void setValue(double value) override;
+	[[nodiscard]] device::ModDisplay display() const override;
+	void setAmount(float) override {}
+	void beginGesture() override;
+	void endGesture() override;
+	[[nodiscard]] std::string text() const override;
+	[[nodiscard]] EditHistory* recordsInto() const override { return roads_.history ? roads_.history() : nullptr; }
+
+private:
+	Roads roads_;
+	Field field_;
+	int held_ = -1; ///< the layer a gesture is on
+	fx::sampler::LayerSettings before_;
 };
 
 /// ITS FACE, sized to the room it is given; a long name is cut from its start, as the file's name line is, and its number is kept.

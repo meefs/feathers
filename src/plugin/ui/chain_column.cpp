@@ -450,8 +450,8 @@ void ChainColumn::syncCards() {
 			// folded. Order matters by one line: `setHeadMarks` reads `card->folded()`.
 			card->setFolded(bridge_.deviceFolded(i));
 			wireCard(*card, i);
-			if (cardHook_) {
-				cardHook_(*card);
+			if (*cardHook_) {
+				(*cardHook_)(*card);
 			}
 			addChild(card.get());
 		}
@@ -774,6 +774,7 @@ void ChainColumn::expandDevice(DeviceInstanceId device) {
 			// key, and opening the second RETIRES the first. It is also what makes the panel's tint
 			// the card's tint, since both read `instanceTintFor(device, nest)`.
 			view->setNest(nest_);
+			view->followPlace(cardHook_);
 			view->onDeviceMenu = [this, device](const SlotMenuOrigin& origin) { showSlotMenu(device, &origin); };
 		}
 	}
@@ -1562,6 +1563,7 @@ std::unique_ptr<ExpandedView> ChainColumn::buildWindowContent(DeviceInstanceId d
 	if (view != nullptr) {
 		view->setModulation(&mod_, &history_);
 		view->setNest(nest_);
+		view->followPlace(cardHook_);
 		view->onDeviceMenu = [this, device](const SlotMenuOrigin& origin) { showSlotMenu(device, &origin); };
 	}
 	return view;

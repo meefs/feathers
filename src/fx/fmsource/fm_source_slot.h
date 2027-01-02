@@ -159,12 +159,12 @@ inline void applyLayer(fmx::SlotControls& a, const sampler::LayerSettings& l, in
 	}
 	a.sampleSpeed *= static_cast<double>(l.speed);
 	a.sampleReverse = a.sampleReverse != l.reverse;
-	if (l.fadeIn != 0.0f) {
-		a.sampleFadeIn *= std::exp2(static_cast<double>(l.fadeIn)); // no fade stays none
+	// A LAYER'S FADE IS A LENGTH OF ITS OWN, and the device's makes it longer.
+	if (l.fadeIn > 0.0f) {
+		a.sampleFadeIn += static_cast<double>(l.fadeIn) * a.sample.rate;
 	}
-	if (l.fadeOut != 0.0f) {
-		const double own = a.sampleFadeOut < 0.0 ? std::max(1.0, 0.002 * a.sample.rate) : a.sampleFadeOut; // below 0: the voice's own 2 ms end fade
-		a.sampleFadeOut = own * std::exp2(static_cast<double>(l.fadeOut));
+	if (l.fadeOut > 0.0f) {
+		a.sampleFadeOut = std::max(a.sampleFadeOut, 0.0) + static_cast<double>(l.fadeOut) * a.sample.rate; // below 0: the voice's own 2 ms end fade, which a layer's replaces
 	}
 	if (l.loop >= 0) {
 		a.sampleLoopMode = static_cast<fmx::SampleLoop>(std::min(l.loop, 2));

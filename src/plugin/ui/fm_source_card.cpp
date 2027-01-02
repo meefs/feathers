@@ -199,7 +199,12 @@ public:
 	void offeredControls(std::vector<Offered>&) const override {} // the box beside it offers the table
 	void draw(visage::Canvas& canvas) override {
 		canvas.setColor(kMuted);
-		canvas.text(direction_ < 0 ? "\xe2\x97\x80" : "\xe2\x96\xb6", font(kControlSize), visage::Font::kCenter, 0.0f, 0.0f, width(), height());
+		// IN STROKES: as characters the triangles can come from a picture font.
+		const float side = static_cast<float>(direction_);
+		const float tip = 0.5f * width() + side * 2.0f;
+		const float middle = 0.5f * height();
+		canvas.segment(tip, middle, tip - side * 4.0f, middle - 4.0f, 1.5f, true);
+		canvas.segment(tip, middle, tip - side * 4.0f, middle + 4.0f, 1.5f, true);
 	}
 
 private:
@@ -209,8 +214,13 @@ private:
 
 FmSourceCard::~FmSourceCard() = default;
 
-FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier)
+visage::Frame* FmSourceCard::tableArrow(bool next) const { return next ? nextTable_.get() : prevTable_.get(); }
+
+FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier, Form form)
     : host_(host), device_(id), notifier_(notifier) {
+	if (form == Form::Window) {
+		setHeadless();
+	}
 	desc_ = &fsrc::kDescriptor;
 	enabledAt_ = static_cast<size_t>(desc_->traits.enableControl);
 	// THE WAVETABLE KIND'S OWN CONTROLS, found by key: the table, Position, and the two switches.
@@ -426,12 +436,7 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		addChild(sampleLineFrame_.get());
 		// FROM TWO LAYERS UP THE NAME IS THEIR LIST: which one the plot shows (a marker under it is still taken below it, anywhere down its line).
 		layerList_ = std::make_unique<SampleLayerList>(SampleLayerList::Roads {
-		    [this] { return tableStorage(); }, [this] { return shownLayer(); }, [this](int at) { showLayer(at); },
-		    [this] {
-			    host_.bodyEdited(device_);
-			    (void)updateContent();
-			    redraw();
-		    },
+		    &host_, device_, [this] { return shownLayer(); }, [this](int at) { showLayer(at); },
 		    [this] { return history_; } });
 		layerStepper_ = std::make_unique<SampleLayerStepper>(*layerList_);
 		layerStepper_->setDropSurface(sampleStrip_.get());
@@ -489,6 +494,9 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 
 	// THE HEAD'S OCCUPANTS — `BalanceCard`'s, word for word.
 	onMouseDown() = [this](const visage::MouseEvent& e) {
+		if (headless()) {
+			return; // a window's ground
+		}
 		noteCardPress(e);
 		if (slotMenuAt(e.position)) {
 			pressSlotMenu();
@@ -612,12 +620,9 @@ uint32_t FmSourceCard::warpSignature() const {
 	return out;
 }
 
-void FmSourceCard::layOutWarps(bool open, float rackY) {
+void FmSourceCard::layOutWarps(bool open, float x, float y, float width) {
 	const int kind = kindNow();
 	const bool inLane = lane_ >= 0; // only for what the warps can hear: a routed type needs a later lane
-	const float rackX = bodyLeft() + kPad;
-	const float rackW = std::max(0.0f, bodyWidth() - 2.0f * kPad);
-	float y = rackY;
 	laidWarps_ = warpSignature();
 	for (size_t w = 0; w < fsrc::kWarpSlots; ++w) {
 		const auto at = warpAt_ + 4 * w;
@@ -631,7 +636,7 @@ void FmSourceCard::layOutWarps(bool open, float rackY) {
 		const bool drawnOff = type == 0 || (kind == kSampleKind && fsrc::kWarpTypes[type].route == fsrc::WarpRoute::Phase);
 		warpCell_[w]->setVariationShown(help != nullptr && !drawnOff);
 		warpAmount_[w]->setVisible(!(kind == kSampleKind && drawnOff));
-		warpCell_[w]->setBounds(rackX, y, rackW, kWarpCellHeight);
+		warpCell_[w]->setBounds(x, y, width, kWarpCellHeight);
 		warpCell_[w]->setVisible(open);
 		y += kWarpCellHeight + kBoxGap;
 		// AN AMOUNT IS LIVE ONLY WHERE THE ENGINE HEARS IT: a shaping warp bends the oscillator's own read, in a lane or in the rack, and only where there is a phase (not a Noise); a routed one needs a later lane that can send, and not PM into a Noise.
@@ -719,6 +724,10 @@ void FmSourceCard::layOut() {
 	laidOutKind_ = kind;
 	const bool layered = kind == kSampleKind && layerCount() > 1;
 	laidOutLayered_ = layered;
+	if (windowLayout_) {
+		windowLayout_();
+		return;
+	}
 	const bool table = kind == 3;
 	const bool sample = kind == kSampleKind && load_ != nullptr;
 	const bool surface = kind == 0 || table; // the kinds with a picture and a pitch
@@ -906,7 +915,7 @@ void FmSourceCard::layOut() {
 		}
 		y += kBoxHeight;
 	}
-	layOutWarps(open, y + kRowGap);
+	layOutWarps(open, left, y + kRowGap, width);
 }
 
 bool FmSourceCard::updateContent() {
@@ -1272,6 +1281,12 @@ void FmSourceCard::placeSampleOverlay() {
 	load_->setVisible(show);
 	const float room = std::max(0.0f, w - FmSampleChip::kWidth - 8.0f);
 	sampleLineFrame_->setBounds(x + 2.0f, y, std::min(sampleLineFrame_->wantedWidth(), room), FmSampleLine::kHeight);
+	if (headless()) {
+		// THE WINDOW'S LIST STANDS IN ITS TOP ROW: over the plot is only what the list does not say (no file, or why there is no sound).
+		const void* storage = tableStorage();
+		sampleLineFrame_->setVisible(show && (layerCount() == 0 || storage == nullptr || sampleLine_ != fsrc::sampleName(storage, shownLayer())));
+		return;
+	}
 	const bool layered = layerCount() > 1;
 	sampleLineFrame_->setVisible(show && !layered);
 	layerStepper_->setBounds(x + 2.0f, y, std::min(layerStepper_->wantedWidth(), room), SampleLayerStepper::kHeight);

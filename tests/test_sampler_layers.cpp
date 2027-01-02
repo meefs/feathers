@@ -403,8 +403,8 @@ LayerSettings odd() {
 	l.cents = 31.0f;
 	l.gainDb = -4.5f;
 	l.speed = 1.5f;
-	l.fadeIn = 2.0f;
-	l.fadeOut = -1.0f;
+	l.fadeIn = 0.03125f;
+	l.fadeOut = 0.0625f;
 	l.loop = 2;
 	l.loopStart = 0.2f;
 	l.loopEnd = 0.7f;
@@ -420,7 +420,7 @@ feathers::fmx::SlotControls slotOf(const Osc& o, int layer) {
 
 } // namespace
 
-TEST_CASE("sampler layers: the device's controls apply on top of a layer's own â€” shares of its part of the file, tunes added, gains and speeds multiplied, directions turned, fades longer by its octaves") {
+TEST_CASE("sampler layers: the device's controls apply on top of a layer's own â€” shares of its part of the file, tunes added, gains and speeds multiplied, directions turned, fades added") {
 	const ToneFile file({ 320.0, 800.0 }); // 6000 frames
 	Osc o;
 	REQUIRE(fs::loadSample(o.storage, file.path).ok);
@@ -444,8 +444,8 @@ TEST_CASE("sampler layers: the device's controls apply on top of a layer's own â
 	CHECK(std::fabs(a.sampleGain - 0.5956621f) < 1.0e-5f); // 10^(-4.5 / 20)
 	CHECK(a.sampleSpeed == 0.75);
 	CHECK_FALSE(a.sampleReverse); // turned round twice
-	CHECK(std::fabs(a.sampleFadeIn - 1500.0) < 1.0e-6); // four times 375
-	CHECK(std::fabs(a.sampleFadeOut - 48.0) < 1.0e-6); // half of the voice's own 2 ms
+	CHECK(std::fabs(a.sampleFadeIn - 1875.0) < 1.0e-6); // 375, and the layer's 1500
+	CHECK(std::fabs(a.sampleFadeOut - 3000.0) < 1.0e-6); // the layer's alone: the device's is the voice's own 2 ms, which it replaces
 	CHECK(a.sampleLoopMode == feathers::fmx::SampleLoop::PingPong);
 	CHECK(std::fabs(a.sampleLoopStart - 0.2) < 1.0e-6);
 	CHECK(std::fabs(a.sampleLoopEnd - 0.7) < 1.0e-6);
@@ -462,9 +462,11 @@ TEST_CASE("sampler layers: the device's controls apply on top of a layer's own â
 	a = slotOf(o, 0);
 	CHECK(a.coarseSemitones == 0.0f);
 	CHECK(a.fineCents == 0.0f);
-	// NO FADE STAYS NONE.
+	// A LAYER FADES ON ITS OWN where the device has none.
 	o.set(P::SampleFadeIn, static_cast<float>(fs::kParamDescs[static_cast<size_t>(P::SampleFadeIn)].min));
-	CHECK(slotOf(o, 0).sampleFadeIn == 0.0);
+	CHECK(std::fabs(slotOf(o, 0).sampleFadeIn - 1500.0) < 1.0e-6);
+	o.set(P::SampleFadeOut, static_cast<float>(fs::kParamDescs[static_cast<size_t>(P::SampleFadeOut)].min));
+	CHECK(std::fabs(slotOf(o, 0).sampleFadeOut - 3000.0) < 1.0e-6);
 }
 
 TEST_CASE("sampler layers, by ear: a trimmed layer plays its part of the file and never past it, whatever Start and End do; its gain is heard in both ears") {

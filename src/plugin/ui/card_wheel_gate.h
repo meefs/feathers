@@ -36,7 +36,7 @@ namespace feathers::ui {
 [[nodiscard]] inline bool cardTakesWheel(const visage::Frame& frame, const visage::MouseEvent&) {
 	bool onCard = false;
 	for (const visage::Frame* at = &frame; at != nullptr; at = at->parent()) {
-		if (const auto* card = dynamic_cast<const FxCard*>(at); card != nullptr) {
+		if (const auto* card = dynamic_cast<const FxCard*>(at); card != nullptr && !card->headless()) { // a headless one is a window's body
 			onCard = true;
 			if (card->headFocused()) {
 				return true;

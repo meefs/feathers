@@ -17,12 +17,16 @@
 
 #include "plugin/ui/sample_layers.h"
 
+#include "device/format_value.h"
 #include "fx/fmsource/fm_source_types.h"
 #include "plugin/ui/stored_edit.h"
 #include "plugin/ui/theme.h"
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 #include <memory>
+#include <utility>
 
 namespace feathers::ui {
 
@@ -62,12 +66,12 @@ std::string cutFromStart(const std::string& text, const visage::Font& face, floa
 }
 
 size_t SampleLayerList::itemCount() const {
-	const void* s = roads_.storage();
+	const void* s = storage();
 	return s != nullptr ? static_cast<size_t>(fsrc::sampleLayerCount(s)) : 0;
 }
 
 std::string SampleLayerList::itemLabel(size_t index) const {
-	const void* s = roads_.storage();
+	const void* s = storage();
 	if (s == nullptr) {
 		return {};
 	}
@@ -97,7 +101,7 @@ std::vector<ItemAction> SampleLayerList::itemActions() const {
 }
 
 void SampleLayerList::itemAct(int id) {
-	void* s = roads_.storage();
+	void* s = storage();
 	const int at = currentItem();
 	if (s == nullptr || at < 0) {
 		return;
@@ -117,16 +121,161 @@ void SampleLayerList::itemAct(int id) {
 		return;
 	}
 	if (EditHistory* history = roads_.history(); history != nullptr && !before.empty()) {
-		const auto write = [storage = roads_.storage, edited = roads_.edited](const Body& body) {
-			if (void* to = storage(); to != nullptr) {
+		const auto write = [host = roads_.host, device = roads_.device](const Body& body) {
+			if (void* to = host->containerSurfaceOf(device); to != nullptr) {
 				(void)fsrc::kBodyOps.loadState(to, body.data(), body.size());
-				edited();
+				host->bodyEdited(device);
 			}
 		};
 		history->record(std::make_unique<StoredEdit<Body>>(write, std::move(before), bodyOf(s), id == kRemove ? "Remove layer" : "Move layer"));
 	}
+	roads_.host->bodyEdited(roads_.device);
 	roads_.show(std::max(next, 0));
-	roads_.edited();
+}
+
+namespace {
+
+using Field = SampleLayerControl::Field;
+constexpr const char* kLoopNames[] { "Card", "Off", "Forward", "Ping-pong" };
+constexpr const char* kSwitchNames[] { "Off", "On" };
+constexpr double kNoFade = -11.0; ///< the device's own "none"
+
+const device::ParamDesc& descOf(Field f) {
+	using device::Unit;
+	static constexpr device::ParamDesc kDescs[] {
+		{ .key = "start", .name = "Layer Start", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = Unit::Percent, .names = {}, .modulatable = false,
+		  .tooltip = "Where this layer begins in its file. The card's Start and End are shares of the part between here and End." },
+		{ .key = "end", .name = "Layer End", .min = 0.0, .max = 1.0, .def = 1.0, .stepped = false, .unit = Unit::Percent, .names = {}, .modulatable = false,
+		  .tooltip = "Where this layer ends in its file. The card's Start and End are shares of the part between Start and here." },
+		{ .key = "loop_start", .name = "Layer Loop Start", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false, .unit = Unit::Percent, .names = {}, .modulatable = false,
+		  .tooltip = "Where this layer's own loop begins, as a share of what plays." },
+		{ .key = "loop_end", .name = "Layer Loop End", .min = 0.0, .max = 1.0, .def = 1.0, .stepped = false, .unit = Unit::Percent, .names = {}, .modulatable = false,
+		  .tooltip = "Where this layer's own loop turns back, as a share of what plays." },
+		{ .key = "fade_in", .name = "Layer Fade In", .min = kNoFade, .max = 1.0, .def = kNoFade, .stepped = false, .unit = Unit::LogSeconds, .names = {}, .modulatable = false,
+		  .tooltip = "This layer's own fade in; the card's Fade In is added to it. At its lowest there is none." },
+		{ .key = "fade_out", .name = "Layer Fade Out", .min = kNoFade, .max = 1.0, .def = kNoFade, .stepped = false, .unit = Unit::LogSeconds, .names = {}, .modulatable = false,
+		  .tooltip = "This layer's own fade out; the card's Fade Out is added to it. At its lowest there is none." },
+		{ .key = "level", .name = "Layer Level", .min = -60.0, .max = 24.0, .def = 0.0, .stepped = false, .unit = Unit::Decibel, .names = {}, .modulatable = false,
+		  .tooltip = "How loud this layer is against the others. Level on the card turns them all." },
+		{ .key = "semitones", .name = "Layer Semitones", .min = -48.0, .max = 48.0, .def = 0.0, .stepped = true, .unit = Unit::Number, .names = {}, .modulatable = false,
+		  .tooltip = "This layer's own tune, in semitones, added to the card's pitch.", .centred = true },
+		{ .key = "cents", .name = "Layer Cents", .min = -100.0, .max = 100.0, .def = 0.0, .stepped = false, .unit = Unit::Number, .names = {}, .modulatable = false,
+		  .tooltip = "This layer's own fine tune, in cents, added to the card's pitch.", .centred = true },
+		{ .key = "speed", .name = "Layer Speed", .min = -4.0, .max = 4.0, .def = 1.0, .stepped = false, .unit = Unit::Number, .names = {}, .modulatable = false,
+		  .tooltip = "How fast this layer is read: the card's Speed is multiplied by it. Below 0 it reads backwards." },
+		{ .key = "loop", .name = "Layer Loop", .min = 0.0, .max = 3.0, .def = 0.0, .stepped = true, .unit = Unit::Choice, .names = kLoopNames, .modulatable = false,
+		  .tooltip = "Card: this layer loops as the card says. Off, Forward and Ping-pong give it a loop of its own, its two points on the plot." },
+		{ .key = "loop_mode", .name = "Layer Loop Mode", .min = 0.0, .max = 2.0, .def = 0.0, .stepped = true, .unit = Unit::Number, .names = {}, .modulatable = false, .tooltip = "" },
+		{ .key = "reverse", .name = "Layer Reverse", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true, .unit = Unit::Choice, .names = kSwitchNames, .modulatable = false,
+		  .tooltip = "Plays this layer the other way round from the card." },
+	};
+	static_assert(std::size(kDescs) == static_cast<size_t>(Field::kCount));
+	return kDescs[static_cast<size_t>(f)];
+}
+
+double fadeShown(float seconds) { return seconds > 0.0f ? std::max(std::log2(static_cast<double>(seconds)), kNoFade) : kNoFade; }
+float fadeStored(double shown) { return shown > kNoFade ? static_cast<float>(std::exp2(shown)) : 0.0f; }
+
+double readField(const fx::sampler::LayerSettings& l, Field f) {
+	switch (f) {
+	case Field::Start: return l.start;
+	case Field::End: return l.end;
+	case Field::LoopStart: return l.loopStart;
+	case Field::LoopEnd: return l.loopEnd;
+	case Field::FadeIn: return fadeShown(l.fadeIn);
+	case Field::FadeOut: return fadeShown(l.fadeOut);
+	case Field::Level: return l.gainDb;
+	case Field::Semitones: return l.semitones;
+	case Field::Cents: return l.cents;
+	case Field::Speed: return l.speed;
+	case Field::Loop: return l.loop + 1;
+	case Field::LoopMode: return std::max(l.loop, 0);
+	case Field::Reverse: return l.reverse ? 1.0 : 0.0;
+	case Field::kCount: break;
+	}
+	return 0.0;
+}
+
+void writeField(fx::sampler::LayerSettings& l, Field f, double v) {
+	const auto x = static_cast<float>(v);
+	switch (f) {
+	case Field::Start: l.start = x; break;
+	case Field::End: l.end = x; break;
+	case Field::LoopStart: l.loopStart = x; break;
+	case Field::LoopEnd: l.loopEnd = x; break;
+	case Field::FadeIn: l.fadeIn = fadeStored(v); break;
+	case Field::FadeOut: l.fadeOut = fadeStored(v); break;
+	case Field::Level: l.gainDb = x; break;
+	case Field::Semitones: l.semitones = x; break;
+	case Field::Cents: l.cents = x; break;
+	case Field::Speed: l.speed = x; break;
+	case Field::Loop: l.loop = static_cast<int>(std::lround(v)) - 1; break;
+	case Field::Reverse: l.reverse = v >= 0.5; break;
+	case Field::LoopMode:
+	case Field::kCount: break; // read only
+	}
+}
+
+} // namespace
+
+const device::ParamDesc& SampleLayerControl::desc() const { return descOf(field_); }
+
+double SampleLayerControl::value() const {
+	const void* s = roads_.host->containerSurfaceOf(roads_.device);
+	const int at = held_ >= 0 ? held_ : roads_.layer();
+	return s != nullptr && at >= 0 && at < fsrc::sampleLayerCount(s) ? readField(fsrc::sampleLayerSettings(s, at), field_) : desc().def;
+}
+
+void SampleLayerControl::setValue(double value) {
+	void* s = roads_.host->containerSurfaceOf(roads_.device);
+	const int at = held_ >= 0 ? held_ : roads_.layer();
+	if (s == nullptr || at < 0 || at >= fsrc::sampleLayerCount(s) || !std::isfinite(value)) {
+		return;
+	}
+	const fx::sampler::LayerSettings was = fsrc::sampleLayerSettings(s, at);
+	fx::sampler::LayerSettings now = was;
+	writeField(now, field_, std::clamp(value, desc().min, desc().max));
+	if (now != was && fsrc::setSampleLayerSettings(s, at, now)) {
+		roads_.host->bodyEdited(roads_.device);
+	}
+}
+
+device::ModDisplay SampleLayerControl::display() const {
+	device::ModDisplay out; // no destination
+	out.base = value();
+	out.modulated = out.base;
+	return out;
+}
+
+std::string SampleLayerControl::text() const {
+	if ((field_ == Field::FadeIn || field_ == Field::FadeOut) && value() <= kNoFade) {
+		return "none";
+	}
+	return device::formatValue(desc(), value());
+}
+
+void SampleLayerControl::beginGesture() {
+	const void* s = roads_.host->containerSurfaceOf(roads_.device);
+	held_ = roads_.layer();
+	before_ = s != nullptr && held_ >= 0 && held_ < fsrc::sampleLayerCount(s) ? fsrc::sampleLayerSettings(s, held_) : fx::sampler::LayerSettings {};
+}
+
+void SampleLayerControl::endGesture() {
+	const int at = std::exchange(held_, -1);
+	const void* s = roads_.host->containerSurfaceOf(roads_.device);
+	EditHistory* history = recordsInto();
+	if (s == nullptr || history == nullptr || at < 0 || at >= fsrc::sampleLayerCount(s)) {
+		return;
+	}
+	if (const fx::sampler::LayerSettings now = fsrc::sampleLayerSettings(s, at); now != before_) {
+		// BY PLACE: the history runs back through every move and removal in order, so the layer stands there again when this step is walked.
+		const auto write = [host = roads_.host, device = roads_.device, at](const fx::sampler::LayerSettings& l) {
+			if (void* to = host->containerSurfaceOf(device); to != nullptr && fsrc::setSampleLayerSettings(to, at, l)) {
+				host->bodyEdited(device);
+			}
+		};
+		history->record(std::make_unique<StoredEdit<fx::sampler::LayerSettings>>(write, before_, now, "Set layer"));
+	}
 }
 
 SampleLayerStepper::SampleLayerStepper(SampleLayerList& list) : ItemStepper(list, Style { kHeight, 0.0f, kArrowWidth }) { installTooltipHover(*this, *this); }

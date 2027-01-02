@@ -84,8 +84,9 @@ struct LayerSettings {
 	float cents = 0.0f;
 	float gainDb = 0.0f;
 	float speed = 1.0f; ///< multiplies the device's Speed
-	float fadeIn = 0.0f; ///< octaves of time the device's fade is longer by (below 0: shorter)
+	float fadeIn = 0.0f; ///< seconds of the file, added to the device's fade (0: none of its own)
 	float fadeOut = 0.0f;
+	static constexpr float kMaxFade = 2.0f; ///< the device's own longest
 	int loop = -1; ///< -1: the device's loop and its points. 0..2 (off, forward, ping-pong): this layer's own, with the points below
 	float loopStart = 0.0f; ///< shares of what plays, as the device's are
 	float loopEnd = 1.0f;

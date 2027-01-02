@@ -181,7 +181,9 @@ private:
 class FmSourceCard final : public FxCard {
 public:
 	~FmSourceCard() override; // out of line: the list and arrows are complete in the .cpp
-	FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier = nullptr);
+	/// `Window`: the same controls as the body of the device's own window (`FmSourceExpanded`, which lays them out): no head, no fold.
+	enum class Form { Card, Window };
+	FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier = nullptr, Form form = Form::Card);
 	/// **A LANE OR A SLOT IS NOT AN ID** — see `GenericCard`.
 	FmSourceCard(backplane::DeviceHost&, WidgetRegistry&, size_t, Notifier* = nullptr) = delete;
 
@@ -291,6 +293,8 @@ public:
 	[[nodiscard]] SegmentedControl* sampleStyleForTest() const { return sampleStyle_.get(); }
 
 private:
+	friend class FmSourceExpanded; ///< lays this card's controls out as the window's
+	std::function<void()> windowLayout_; ///< the window's layout, in place of the card's
 	device::Modulatable* enableModulatable() override;
 	[[nodiscard]] DeviceControl& control(fx::fmsource::Param p) const { return controlAt(static_cast<size_t>(p)); }
 	[[nodiscard]] DeviceControl& controlAt(size_t index) const;
@@ -298,7 +302,8 @@ private:
 	void layOut();
 	/// THE FILE'S NAME AND LOAD, over the plot's top corners.
 	void placeSampleOverlay();
-	void layOutWarps(bool open, float rackY);
+	/// THE TWO WARP CELLS, one under the other in the column at (x, y) of width `w`, and which of their Amounts are live.
+	void layOutWarps(bool open, float x, float y, float w);
 	[[nodiscard]] uint32_t warpSignature() const;
 	/// The phase warps the picture draws its cycle through, slot 1 then slot 2.
 	[[nodiscard]] std::array<fmwarp::Prepared, 2> pictureWarps() const;
@@ -323,6 +328,7 @@ private:
 	std::unique_ptr<TableSource> tables_;
 	std::unique_ptr<ItemStepper> tableSteps_; ///< never shown: the list, the walk and the failures; the box and the two arrows are its face
 	std::unique_ptr<StepArrow> prevTable_, nextTable_;
+	[[nodiscard]] visage::Frame* tableArrow(bool next) const; ///< the two, where their type is not known
 	std::string tablePath_; ///< the file last imported from here, to tell two of one name apart
 
 	FileDialog dialog_; ///< the card's own: gone with it, so an answer never reaches a card that has gone

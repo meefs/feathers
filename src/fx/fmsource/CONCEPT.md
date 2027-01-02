@@ -32,6 +32,11 @@ something that bends its neighbours.
   between two, at equal power, and moves while notes sound. Every layer keeps time from the start of the
   note, so one faded in late is where it would have been. Two are read at a time, whatever the number, and
   the plot shows the louder. A note keeps the mode it started in.
+- **The window has two views of a layered sample: All layers and Edit layers.** All layers is the card's controls,
+  which apply on top of every layer. Edit layers is the settings of the one in the list, on a plot of its own: the
+  trim, fades and loop as handles, and under it Level, Semi, Cents, Speed, Reverse and Loop ("Card" follows the
+  card's). A layer's fade is a length of its own, and the card's is added to it. Nothing there is modulated, and
+  each gesture is one undo step. Layers are always one list, never a tab each: there can be any number.
 - **A file held over a sample offers two places, Replace and New layer**, on the plot, the folded card's
   picture and a Rack pad that has a sampler. Replace takes the layer Layer is set to; New layer adds one at
   the end, with settings of its own. Several files at once are always layers. Adding is one undo step.
