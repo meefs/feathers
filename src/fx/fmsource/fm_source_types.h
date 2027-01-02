@@ -244,6 +244,8 @@ inline constexpr device::Traits kTraits {
 	.tags = kTags,
 	// A GENERATOR OFFERS A POST CHAIN AND NO FURNITURE: what it adds can be processed, not mixed.
 	.siteLanes = device::Traits::SiteLanes::PostOnly,
+	// A STEREO FILE KEEPS ITS TWO EARS IN A VOICE, AND SPREAD HAS TWO TO PAN ACROSS: the host renders this device's voices in stereo while it is Poly.
+	.perVoiceStereoOut = true,
 	// IT MAKES A VOICE'S SOUND: a chain that owns its voices begins its voice stage here (`RackEngine::enableChainVoices`).
 	.generator = true,
 };

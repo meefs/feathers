@@ -40,6 +40,7 @@
 #include "mod/lfo/lfo_types.h"
 #include "mod/mseg/mseg_types.h"
 #include "fx/chorus/chorus_types.h"
+#include "fx/fmsource/fm_source_types.h"
 #include "fx/phaser/phaser.h"
 #include "fx/spectral/spectral.h"
 #include "fx/spectral/spectral_types.h"
@@ -10774,6 +10775,53 @@ TEST_CASE("CHORUS Poly in a stereo voice chunk: Wide's wet is the same in opposi
 	const Out fan = play(true, true, chr::Mode::Chorus, 1.0f, true);
 	CHECK(fan.fanOut == 1u);
 	CHECK_FALSE(fan.stereoChunk);
+}
+
+TEST_CASE("OSCILLATOR Poly in the synth's voices: a stack's Spread is heard in the two ears, and at no Spread both ears are one signal") {
+	// WITHOUT THE DEVICE ASKING FOR TWO EARS (`Traits::perVoiceStereoOut`) a mono patch hands its voices one channel, and the Spread is lost.
+	namespace fsrc = feathers::fx::fmsource;
+	constexpr uint32_t kFrames = 8192;
+	struct Out {
+		std::vector<float> l;
+		std::vector<float> r;
+		bool stereoChunk = false;
+	};
+	const auto play = [&](bool withOscillator, float spread) {
+		Rig rig;
+		rig.expectMono = false; // the width is the point
+		rig.setFilter(feathers::fx::filter::Param::Enabled, 0.0);
+		if (withOscillator) {
+			REQUIRE(feathers::addFxDevice(&rig.chain, fsrc::kTraits.tag) == 1);
+			feathers::DeviceRow& row = rig.chain.device[1].row;
+			const auto set = [&](fsrc::Param p, float v) { row.field[static_cast<size_t>(p)] = v; };
+			set(fsrc::Param::Enabled, 1.0f);
+			set(fsrc::Param::Poly, 1.0f);
+			set(fsrc::Param::StackCount, 2.0f);
+			set(fsrc::Param::StackDetune, 30.0f);
+			set(fsrc::Param::StackSpread, spread);
+			rig.publishChain();
+		}
+		Out out;
+		out.l = rig.play({ noteOn(0, kKeyC4, 1) }, kFrames, 256);
+		out.r = rig.lastRight;
+		out.stereoChunk = rig.synth.lastChunkStereoForTest();
+		return out;
+	};
+	const auto apart = [](const std::vector<float>& a, const std::vector<float>& b) {
+		float p = 0.0f;
+		for (size_t i = 0; i < a.size(); ++i) {
+			p = std::max(p, std::abs(a[i] - b[i]));
+		}
+		return p;
+	};
+	const Out plain = play(false, 0.0f);
+	CHECK_FALSE(plain.stereoChunk);
+	const Out together = play(true, 0.0f);
+	CHECK(together.l == together.r);
+	CHECK(apart(together.l, plain.l) > 0.01f); // the Oscillator sounds in the voices
+	const Out spread = play(true, 1.0f);
+	CHECK(spread.stereoChunk);
+	CHECK(apart(spread.l, spread.r) > 0.01f);
 }
 
 TEST_CASE("a synth no record has provisioned builds its own lane at activate (the by-value fallback), and a second activate still does") {

@@ -1641,6 +1641,7 @@ TEST_CASE("EVERY device with a MONO road: it is the stereo road's left channel, 
 	std::vector<float> m(kFrames, 0.0f);
 
 	int swept = 0;
+	int foldsSeen = 0;
 	for (const device::Descriptor* desc : devices) {
 		if (desc->audio->processMono == nullptr) {
 			continue;
@@ -1684,6 +1685,11 @@ TEST_CASE("EVERY device with a MONO road: it is the stereo road's left channel, 
 
 				// NON-VACUITY: the device has to have DONE something, or "the two roads agree" is a
 				// statement about two copies of the input.
+				// **THE OSCILLATOR FOLDS ITS TWO EARS INTO ONE CHANNEL**: where a stack's Spread pans its copies apart, the mono road is the MEAN of the ears
+				// (`fm_voice`'s mono fold), since the left ear alone would lose the copies panned right. Summed per copy there and per ear here, so held within
+				// float rounding. One copy is the left to the bit, as everywhere (a two-channel file plays its left).
+				const bool folds = device::sameTag(desc->traits.tag, fx::fmsource::kTraits.tag) && row.field[static_cast<size_t>(fx::fmsource::Param::StackCount)] > 1.0f && sl != sr;
+				foldsSeen += folds ? 1 : 0;
 				int touched = 0;
 				int differed = 0;
 				float worst = 0.0f;
@@ -1691,7 +1697,7 @@ TEST_CASE("EVERY device with a MONO road: it is the stereo road's left channel, 
 					if (sl[i] != probe[i]) {
 						++touched;
 					}
-					if (m[i] != sl[i]) {
+					if (folds ? std::fabs(m[i] - 0.5f * (sl[i] + sr[i])) > 1.0e-6f : m[i] != sl[i]) {
 						++differed;
 						worst = std::max(worst, std::fabs(m[i] - sl[i]));
 					}
@@ -1710,6 +1716,7 @@ TEST_CASE("EVERY device with a MONO road: it is the stereo road's left channel, 
 		}
 	}
 	CHECK(swept >= 4);
+	CHECK(foldsSeen >= 7); // stacks of 2 to 8
 }
 
 
@@ -3518,6 +3525,10 @@ std::vector<std::string> honestyExpected() {
 	// a loop running). Asserted by value in test_fm_sample_voice ("a One-shot holds its voice past the key until it has run off End…") and through the real plugin in test_clap_render
 	// ("the FM engine with its editor open: a One-shot looping Sample holds its loop while the key is down, plays on to its End after the release…").
 	expected.push_back("Oscillator :: Oscillator Sample Play");
+	// **LAYER AND LAYER MODE CHOOSE BETWEEN FILES, AND THE FIXTURE LOADS ONE**: with one layer there is nothing to choose, and the card shows neither.
+	// Asserted by value in test_sampler_layers ("sampler Layer: …", "sampler Crossfade: …") and in test_fm_rack's two Layer cases.
+	expected.push_back("Oscillator :: Oscillator Sample Layer");
+	expected.push_back("Oscillator :: Oscillator Sample Layer Mode");
 	// **THE SAMPLER'S MODE IS HEARD ONLY AT A NOTE'S RELEASE, WHICH THIS SWEEP NEVER MAKES**: Gated and One-shot read the same while the note is
 	// held (a One-shot loops while the key is down, as a Gated note does), and the fixture holds its one note for the whole probe. A fixture limit, not
 	// a gate the code could drop. Asserted by value in test_sampler ("a one-shot outlives a short note, plays to its end by value, then frees its voice
