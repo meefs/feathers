@@ -27,6 +27,7 @@
 #include "device/device.h"
 #include "device/registry.h"
 #include "dsp/fm_sample_view.h"
+#include "fx/sampler/sample_data.h"
 
 #include <algorithm>
 #include <array>
@@ -115,6 +116,10 @@ enum class Param : int {
 	SamplePlayStyle,
 	/// OFFSET (appended): slides Start, End and the loop's points together by a share of the file (see `sampleOffsetShift`).
 	SampleOffset,
+	/// LAYER (appended): which of the file's layers a note plays, as a share of them all (see `layerAtShare`), taken when the note starts.
+	SampleLayer,
+	/// LAYER MODE (appended): Switch (a note plays one layer, taken as it starts) or Crossfade (Layer fades through them while a note sounds, two at a time). A note keeps the mode it started in.
+	SampleLayerMode,
 	kCount,
 };
 
@@ -135,6 +140,7 @@ inline constexpr const char* kSampleLoopNames[] = { "Off", "Forward", "Ping-pong
 inline constexpr device::ChoiceAlias kSampleLoopAliases[] = { { "On", "Forward" } };
 inline constexpr const char* kSamplePlayNames[] = { "Gated", "One-shot" };
 /// THE SAMPLE'S PLAY STYLE, stored by label: Keyed is how the sample has always played (the note's pitch, scaled by Key Follow), Fixed ignores the note and keeps the pitch cells, Raw plays the file as it is.
+inline constexpr const char* kSampleLayerModeNames[] = { "Switch", "Crossfade" };
 inline constexpr const char* kSamplePlayStyleNames[] = { "Keyed", "Fixed", "Raw" };
 
 /// THE RANGES, NAMED ONCE (the same numbers as the FM engine's slot controls).
@@ -210,6 +216,8 @@ struct Settings {
 	float sampleKeyFollow = 1.0f;
 	int samplePlayStyle = 0; ///< 0 Keyed, 1 Fixed, 2 Raw
 	float sampleOffset = 0.0f; ///< -1 .. 1, a share of the file the region slides by
+	float sampleLayer = 0.0f; ///< 0 .. 1, a share of the layers
+	int sampleLayerMode = 0; ///< 0 Switch, 1 Crossfade
 	std::array<Warp, kWarpSlots> warp {};
 
 	friend bool operator==(const Settings&, const Settings&) = default;
@@ -230,7 +238,7 @@ inline constexpr device::Traits kTraits {
 	.tag = "fmsrc",
 	.name = "Oscillator",
 	.hasCard = true,
-	.hasExpanded = false,
+	.hasExpanded = true,
 	.perVoiceControl = static_cast<int>(Param::Poly),
 	.enableControl = static_cast<int>(Param::Enabled),
 	.tags = kTags,
@@ -420,6 +428,14 @@ inline constexpr device::ParamDesc kParamDescs[] = {
      .unit = device::Unit::Percent, .names = {}, .modulatable = true,
      .tooltip = "Slides the whole region, Start, End and the loop's points together, by a share of the file. It stops where the region meets either end of the file: the region keeps its length.",
      .gateControl = kKindControl, .gateMask = kSampleOnly, .centred = true},
+    {.key = "fmsrc_smp_layer", .name = "Oscillator Sample Layer", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false,
+     .unit = device::Unit::Percent, .names = {}, .modulatable = true,
+     .tooltip = "Which layer a note plays, first to last. A note takes its layer when it starts and keeps it, so a sweep or a random modulation gives each new note its own. With Crossfade on it fades from each layer to the next instead, while notes sound.",
+     .gateControl = kKindControl, .gateMask = kSampleOnly},
+    {.key = "fmsrc_smp_layer_mode", .name = "Oscillator Sample Layer Mode", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true,
+     .unit = device::Unit::Choice, .names = kSampleLayerModeNames, .modulatable = false,
+     .tooltip = "Crossfade: Layer fades from each layer to the next while notes sound, two at a time, and every layer keeps time from the start of the note. Switch: each note plays one layer. A note keeps the mode it started in.",
+     .gateControl = kKindControl, .gateMask = kSampleOnly},
 };
 static_assert(std::size(kParamDescs) == static_cast<size_t>(Param::kCount));
 
@@ -429,6 +445,25 @@ static_assert(std::size(kParamDescs) == static_cast<size_t>(Param::kCount));
 	const double s = std::clamp(start, 0.0, 1.0);
 	const double e = end > s ? std::min(end, 1.0) : 1.0;
 	return std::clamp(offset, -s, std::max(1.0 - e, 0.0));
+}
+
+/// **THE LAYER A SHARE OF THE TRAVEL PICKS** among `count` (0 with none): equal parts, so an even modulation is even among the layers; the top is the last one's.
+[[nodiscard]] inline int layerAtShare(float share, int count) noexcept {
+	return count > 1 ? std::clamp(static_cast<int>(share * static_cast<float>(count)), 0, count - 1) : 0;
+}
+/// **WHERE A SHARE OF THE TRAVEL STANDS WHEN LAYERS ARE CROSSFADED**, in layers from the first: a whole number is that layer alone, and the top is the last one's.
+/// Within a ten-thousandth of a layer it is on it (a float's share of the travel cannot name most of them exactly): the other would be 76 dB down.
+[[nodiscard]] inline double layerPosition(float share, int count) noexcept {
+	if (count < 2) {
+		return 0.0;
+	}
+	const double at = std::clamp(static_cast<double>(share), 0.0, 1.0) * static_cast<double>(count - 1);
+	const double whole = std::round(at);
+	return std::fabs(at - whole) < 1.0e-4 ? whole : at;
+}
+/// THE ONE LAYER TO SHOW, AND TO LOAD INTO, for a share in either mode: the one a note plays, or the louder of two.
+[[nodiscard]] inline int layerShown(float share, int count, bool crossfade) noexcept {
+	return crossfade ? static_cast<int>(std::lround(layerPosition(share, count))) : layerAtShare(share, count);
 }
 
 extern const device::AudioOps kAudioOps;
@@ -443,30 +478,58 @@ struct SampleLoad {
 	bool ok = false;
 	std::string reason;
 };
-SampleLoad loadSample(void* storage, const std::string& path);
+///
+/// **LAYERS.** An Oscillator holds any number of files, in order, each with its own settings beneath the device's controls (`sampler::LayerSettings`). Every road that asks about a file takes the layer, the first
+/// where none is said: a patch with one file has one layer. A load into a layer keeps its settings; one at the count adds a layer. A layer whose file cannot be read keeps its place, silent.
+SampleLoad loadSample(void* storage, const std::string& path, int layer = 0);
+/// EVERY LAYER GONE.
 void clearSample(void* storage);
-[[nodiscard]] std::string sampleName(const void* storage);
-[[nodiscard]] bool hasSample(const void* storage);
-[[nodiscard]] std::string sampleUnavailableReason(const void* storage);
+[[nodiscard]] int sampleLayerCount(const void* storage);
+[[nodiscard]] sampler::LayerSettings sampleLayerSettings(const void* storage, int layer);
+/// Held to each setting's range. False (and nothing changed) for a layer that is not there.
+bool setSampleLayerSettings(void* storage, int layer, const sampler::LayerSettings& settings);
+bool removeSampleLayer(void* storage, int layer);
+/// THE LAYER AT `from` TO THE PLACE `to`, the ones between moving up or down.
+bool moveSampleLayer(void* storage, int from, int to);
+[[nodiscard]] std::string sampleName(const void* storage, int layer = 0);
+/// WHETHER THE LAYER'S FILE PLAYS.
+[[nodiscard]] bool hasSample(const void* storage, int layer = 0);
+[[nodiscard]] std::string sampleUnavailableReason(const void* storage, int layer = 0);
 /// THE LAST HAND LOAD'S FAILURE ("Not loaded: <reason> (<path>)"), "" after a good one; the road to set it for a failure before the file was reached
 /// (the file dialog's); and the note a pointer good for this session only carries ("" otherwise). MESSAGE THREAD.
 [[nodiscard]] std::string sampleLoadFailure(const void* storage);
 void noteSampleLoadFailure(void* storage, const std::string& line);
-[[nodiscard]] std::string sampleSessionNote(const void* storage);
+[[nodiscard]] std::string sampleSessionNote(const void* storage, int layer = 0);
 /// THE SAMPLE'S PICTURE: its peaks (the Sampler's buckets), empty with none. MESSAGE THREAD, a copy.
-[[nodiscard]] std::vector<float> samplePeaks(const void* storage);
+[[nodiscard]] std::vector<float> samplePeaks(const void* storage, int layer = 0);
 /// THE SAMPLE'S LENGTH IN SECONDS (0 with none), its serial (0 with none), and the peaks of the span `lo` .. `hi` (fractions of the file) in `columns` buckets, read from the file's own frames:
 /// what the plot draws when it is zoomed past the whole-file buckets. MESSAGE THREAD (the buffers are immutable once published).
-[[nodiscard]] double sampleSeconds(const void* storage);
-[[nodiscard]] uint64_t sampleSerial(const void* storage);
-[[nodiscard]] std::vector<float> samplePeaksSpan(const void* storage, double lo, double hi, int columns);
+[[nodiscard]] double sampleSeconds(const void* storage, int layer = 0);
+[[nodiscard]] uint64_t sampleSerial(const void* storage, int layer = 0);
+[[nodiscard]] std::vector<float> samplePeaksSpan(const void* storage, double lo, double hi, int columns, int layer = 0);
 /// THE AUDIO THREAD'S: take a posted sample into use (at the drain, before any voice renders: the FM Rack's holder calls it beside the table's), and the sample in use as the voice reads it, with its build
 /// serial (0 with none). Outside an FM lane a sample is silent, as an imported table is.
 void adoptSample(void* storage) noexcept;
 [[nodiscard]] fmx::SampleView adoptedSample(const void* storage, uint64_t* serial) noexcept;
+/// THE SAME, of layer `layer`, with its settings (null where there is no such layer); and the serial of the SET in use, which moves at every edit of any layer (0 with none).
+[[nodiscard]] fmx::SampleView adoptedLayer(const void* storage, int layer, uint64_t* serial, const sampler::LayerSettings** settings) noexcept;
+[[nodiscard]] uint64_t adoptedSetSerial(const void* storage) noexcept;
+/// **THE LAYER A NOTE HOLDS**, one for each voice and oscillator. `fresh` (the note has rendered nothing yet) takes the one `share` picks in the set in use; after that the note keeps that layer wherever it is
+/// moved to, and only where it is gone does it take the one `share` picks now. Returns its place. AUDIO THREAD; nothing allocated.
+struct LayerLatch {
+	uint64_t id = 0;
+	int at = 0;
+	bool crossfade = false; ///< the note started with layers to crossfade, and fades through them to its end
+	float share = 0.0f;     ///< where Layer stood at the last fresh taking
+};
+/// How many layers the set in use has, and the id of one of them (0 out of range).
+[[nodiscard]] int adoptedLayerCount(const void* storage) noexcept;
+[[nodiscard]] uint64_t adoptedLayerId(const void* storage, int layer) noexcept;
+int latchLayer(const void* storage, LayerLatch& latch, float share, bool crossfade, bool fresh) noexcept;
 
 /// THE OSCILLATOR'S BODY: the imported table's bytes exactly as before when it holds no sample (so a patch without one is unchanged), and with a sample both, behind a small header:
-/// a 4-byte magic, then each half led by its u32 length.
+/// a 4-byte magic, then each half led by its u32 length. ONE NEUTRAL LAYER IS THAT SAME BODY. More layers, or settings on one, take a second magic: the table's half, the count, then each layer's settings
+/// (led by their u32 length) and its pointer (likewise). A build from before layers refuses it, and the chain keeps a refused body's bytes for the next save.
 inline constexpr size_t kSampleBodyHeaderBytes = 4 + 4 + 4;
 extern const device::BodyOps kBodyOps;
 

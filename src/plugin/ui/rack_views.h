@@ -20,6 +20,7 @@
 #include "plugin/ui/fader_pill.h"
 #include "plugin/ui/frame_watchers.h"
 #include "plugin/ui/rack_view_model.h"
+#include "plugin/ui/sample_drop.h"
 #include "plugin/ui/tooltip.h"
 
 #include <visage/ui.h>
@@ -27,6 +28,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 // THE RACK'S TAB BAR AND PAD VIEW (widgets; the model is rack_view_model.h).
@@ -204,6 +206,26 @@ private:
 	std::function<void(size_t, const visage::Bounds&)> context_;
 };
 
+/// **ONE PAD AS THE TARGET OF A FILE DRAG.** The grid is one frame and a file drop carries no position, so each pad has a frame of its own that draws
+/// nothing and is there only while a file is over the grid: the rest of the time it ignores the mouse, and a press reaches the grid as ever. On a pad that
+/// has a sampler it offers Replace or New layer (`SampleDropZones`), live with every pad's and drawn on the one under the file.
+class RackPadDropCell final : public visage::Frame {
+public:
+	RackPadDropCell() { addChild(&zones); }
+	bool receivesDragDropFiles() override { return true; }
+	bool receivesMultipleDragDropFiles() override { return true; }
+	std::string dragDropFileExtensionRegex() override;
+	void dragFilesEnter(const std::vector<std::string>&) override { over(true); }
+	void dragFilesExit() override { over(false); }
+	void dropFiles(const std::vector<std::string>& paths) override {
+		over(false);
+		zones.drop(paths);
+	}
+	void resized() override;
+	std::function<void(bool)> over;
+	SampleDropZones zones;
+};
+
 class RackPadGrid final : public visage::Frame, public TooltipSource {
 public:
 	RackPadGrid(RackViewModel& model, RackStrikePulse& pulse);
@@ -229,6 +251,25 @@ public:
 		onAdd_ = std::move(onAdd);
 		redraw();
 	}
+	/// **AUDIO FILES DROPPED ON A PAD** go to the owner with the pad's key and what they are to be. `layered`: whether that pad has a sampler to add to.
+	/// Without a handler the grid takes no files.
+	void setDropHandler(std::function<void(int key, const std::vector<std::string>& paths, SampleDropAs as)> handler, std::function<bool(int key)> layered) {
+		onDrop_ = std::move(handler);
+		layered_ = std::move(layered);
+	}
+	bool receivesDragDropFiles() override { return onDrop_ != nullptr; }
+	bool receivesMultipleDragDropFiles() override { return true; }
+	std::string dragDropFileExtensionRegex() override;
+	/// A FILE CAME OVER THE GRID: the pads' own frames take it from here (`RackPadDropCell`).
+	void dragFilesEnter(const std::vector<std::string>& paths) override {
+		heldFiles_ = paths.size();
+		armDrop(true, -1);
+	}
+	void dragFilesExit() override { armDrop(false, -1); }
+	void resized() override { layoutDropCells(); }
+	/// The pad a held file is over, or -1.
+	[[nodiscard]] int dropPadForTest() const noexcept { return dropPad_; }
+	[[nodiscard]] SampleDropZones& dropZonesForTest(int index) { return dropCells_[static_cast<size_t>(index)].zones; }
 	/// The "+" of empty pad `index`, as drawn (logical), and the size of its press area.
 	[[nodiscard]] visage::Point plusCentre(int index) const;
 	static constexpr float kPlusArea = 16.0f;
@@ -268,6 +309,13 @@ private:
 	int held_ = -1;
 	size_t refreshes_ = 0;
 	std::function<void(int)> onAdd_;
+	void armDrop(bool live, int pad);
+	void layoutDropCells();
+	std::function<void(int, const std::vector<std::string>&, SampleDropAs)> onDrop_;
+	std::function<bool(int)> layered_;
+	size_t heldFiles_ = 0;
+	std::array<RackPadDropCell, kPadsPerPage> dropCells_;
+	int dropPad_ = -1;
 };
 
 class RackPadPages final : public visage::Frame, public TooltipSource {

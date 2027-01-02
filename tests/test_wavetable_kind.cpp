@@ -746,7 +746,7 @@ TEST_CASE("wavetable kind: an Oscillator with no table saves no body, so a patch
 	REQUIRE(fs::kDescriptor.body->saveState(h.deviceStorage(), ownSink));
 	CHECK(own.empty());
 	// THE CAP: the table's own, the header that leads a body holding a sample, and the sample pointer's own (the Sampler's body bound).
-	CHECK(fs::kDescriptor.body->maxBodyBytes == wtd::kMaxBodyBytes + fs::kSampleBodyHeaderBytes + feathers::fx::sampler::kMaxBodyBytes);
+	CHECK(fs::kDescriptor.body->maxBodyBytes == wtd::kMaxBodyBytes + fs::kSampleBodyHeaderBytes + 1024 * (4 + 48 + 4 + feathers::fx::sampler::kMaxBodyBytes)) /* 1024 layers: twelve numbers and a pointer each, either led by its length */;
 }
 
 TEST_CASE("wavetable kind: the instance's state starts with its table holder, so one body serves both devices (the storage cast is an identity)") {

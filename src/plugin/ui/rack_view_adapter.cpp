@@ -18,6 +18,8 @@
 #include "plugin/ui/rack_view_adapter.h"
 
 #include "fx/drum/drum_types.h"
+#include "fx/fmsource/fm_source_types.h"
+#include "fx/sampler/sample_file.h"
 #include "device/device_groups.h"
 #include "plugin/device_registry.h"
 #include "plugin/ui/edit_history.h"
@@ -28,6 +30,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <new>
 
 namespace feathers::ui {
 
@@ -159,6 +163,15 @@ bool RackViewAdapter::renameChain(size_t slot, std::string_view name, EditHistor
 	return true;
 }
 
+void RackViewAdapter::setChainChoke(size_t slot, int group, EditHistory* history) {
+	if (slot >= chainCount()) {
+		return;
+	}
+	ChainControl choke(host_, id_, chainIdAt(slot), ChainControl::Kind::Choke);
+	choke.setModulation(nullptr, history);
+	choke.setValue(static_cast<double>(group));
+}
+
 size_t RackViewAdapter::viewedChain() const {
 	const size_t n = chainCount();
 	return n == 0 ? 0 : std::min(static_cast<size_t>(std::max(0, fieldInt(pr::Param::ViewedChain))), n - 1);
@@ -278,6 +291,150 @@ size_t RackViewAdapter::addKeyedChain(int key, const char* tag, EditHistory* his
 		history->record(std::make_unique<ChainPresenceEdit>(host_, id_, at, r->snapshotChain(at), true));
 	}
 	return at;
+}
+
+namespace {
+
+/// AN OSCILLATOR OF NO CHAIN, holding a file: what reads the file and writes the body a chain's device is then made from. It is kept until the chain
+/// has its own copy, so the decoded audio is shared and not built twice.
+class LooseOscillator {
+public:
+	LooseOscillator() : storage_(::operator new(ops().stateBytes, std::align_val_t { ops().stateAlign })) { ops().construct(storage_); }
+	~LooseOscillator() {
+		ops().destruct(storage_);
+		::operator delete(storage_, std::align_val_t { ops().stateAlign });
+	}
+	LooseOscillator(const LooseOscillator&) = delete;
+	LooseOscillator& operator=(const LooseOscillator&) = delete;
+	[[nodiscard]] void* storage() const noexcept { return storage_; }
+	[[nodiscard]] std::vector<uint8_t> body() const {
+		std::vector<uint8_t> out;
+		const device::ByteSink sink { &out, [](void* ctx, const uint8_t* data, size_t bytes) {
+			                             auto* to = static_cast<std::vector<uint8_t>*>(ctx);
+			                             to->insert(to->end(), data, data + bytes);
+		                             } };
+		if (!fx::fmsource::kBodyOps.saveState(storage_, sink)) {
+			out.clear();
+		}
+		return out;
+	}
+
+private:
+	static const device::AudioOps& ops() noexcept { return fx::fmsource::kAudioOps; }
+	void* storage_;
+};
+
+/// The file's name without its extension: what a pad made from it is called.
+std::string stemOf(const std::string& path) {
+	const std::string name = fx::sampler::displayName(path);
+	const size_t dot = name.find_last_of('.');
+	return dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
+}
+
+} // namespace
+
+namespace {
+
+/// THE SAMPLE OSCILLATOR LEADING A CHAIN: its bridge, its id and its storage; no storage where something else leads, or nothing.
+struct LeadSampler {
+	rack::RackBridge* bridge = nullptr;
+	DeviceInstanceId id = kNoInstance;
+	void* storage = nullptr;
+};
+
+LeadSampler leadSampler(rack::RackBridge* bridge) {
+	namespace fsrc = fx::fmsource;
+	const DeviceInstanceId lead = bridge != nullptr && bridge->chainLength() > 0 ? bridge->deviceAtPosition(0) : kNoInstance;
+	const device::Descriptor* d = lead != kNoInstance ? bridge->descriptorOf(lead) : nullptr;
+	if (d == nullptr || std::strcmp(d->traits.tag, fsrc::kTraits.tag) != 0
+	    || std::lround(bridge->fieldAt(lead, static_cast<size_t>(fsrc::Param::Kind))) != static_cast<long>(fsrc::Kind::Sample)) {
+		return {};
+	}
+	return { bridge, lead, bridge->containerSurfaceOf(lead) };
+}
+
+} // namespace
+
+bool RackViewAdapter::samplerOnKey(int key) const {
+	pr::Rack* r = rack();
+	const size_t slot = r != nullptr ? chainForKey(*this, key) : kNoChain;
+	const LeadSampler lead = slot != kNoChain ? leadSampler(r->chainAt(slot)->bridge()) : LeadSampler {};
+	return lead.storage != nullptr && fx::fmsource::sampleLayerCount(lead.storage) > 0;
+}
+
+RackViewAdapter::SampleDrop RackViewAdapter::dropSampleOnKey(int key, const std::vector<std::string>& paths, SampleDropAs as, EditHistory* history) {
+	namespace fsrc = fx::fmsource;
+	pr::Rack* r = rack();
+	if (r == nullptr || key < 0 || key > 127 || paths.empty()) {
+		return {};
+	}
+	const size_t old = chainForKey(*this, key);
+
+	// A PAD LED BY A SAMPLE OSCILLATOR takes the files. The step is the chain before and after, whole.
+	if (const LeadSampler lead = old != kNoChain ? leadSampler(r->chainAt(old)->bridge()) : LeadSampler {}; lead.storage != nullptr) {
+		pr::Rack::ChainSnapshot before = r->snapshotChain(old);
+		std::string says;
+		const int count = fsrc::sampleLayerCount(lead.storage);
+		if (as == SampleDropAs::NewLayer) {
+			const AddedLayers added = addSampleLayers(lead.storage, paths);
+			if (added.taken.empty()) {
+				return { kNoChain, added.says };
+			}
+			says = added.says;
+		}
+		else {
+			const int layer = fsrc::layerShown(lead.bridge->fieldAt(lead.id, static_cast<size_t>(fsrc::Param::SampleLayer)), count, lead.bridge->fieldAt(lead.id, static_cast<size_t>(fsrc::Param::SampleLayerMode)) >= 0.5f);
+			if (const fsrc::SampleLoad read = fsrc::loadSample(lead.storage, paths.front(), layer); !read.ok) {
+				return { kNoChain, "Not loaded: " + read.reason };
+			}
+			says = "Loaded " + fsrc::sampleName(lead.storage, layer);
+		}
+		lead.bridge->bodyEdited(lead.id);
+		if (history != nullptr) {
+			history->beginGroup(as == SampleDropAs::NewLayer ? "Add layer" : "Load sample");
+			history->record(std::make_unique<ChainPresenceEdit>(host_, id_, old, std::move(before), false));
+			history->record(std::make_unique<ChainPresenceEdit>(host_, id_, old, r->snapshotChain(old), true));
+			history->endGroup();
+		}
+		return { old, says };
+	}
+
+	// THE FILES FIRST: where none can be read the pad stays as it is.
+	const LooseOscillator loose;
+	const AddedLayers read = addSampleLayers(loose.storage(), paths);
+	if (read.taken.empty()) {
+		return { kNoChain, read.says };
+	}
+	const std::string loaded = paths.size() > 1 ? read.says : "Loaded " + fsrc::sampleName(loose.storage());
+
+	// A NEW CHAIN FOR THE PAD, in the place of the one it had.
+	pr::Rack::ChainSnapshot before;
+	if (old != kNoChain) {
+		before = r->snapshotChain(old);
+	}
+	const std::vector<uint8_t> body = loose.body();
+	const size_t made = body.empty() ? kNoChain : addKeyedChain(key, fsrc::kTraits.tag, nullptr, &body);
+	if (made == kNoChain) {
+		return { kNoChain, "A sampler cannot go in a chain here; nothing added" };
+	}
+	setFirstDeviceField(made, static_cast<size_t>(fsrc::Param::Kind), static_cast<float>(fsrc::Kind::Sample));
+	setFirstDeviceField(made, static_cast<size_t>(fsrc::Param::SamplePlayStyle), 2.0f); // Raw
+	setFirstDeviceField(made, static_cast<size_t>(fsrc::Param::SamplePlay), 1.0f);      // One-shot
+	(void)r->setChainName(made, stemOf(read.taken.front()));
+	r->setChainChoke(made, before.choke);
+	const uint16_t id = r->chainIdAt(made);
+	if (history != nullptr) {
+		history->beginGroup("Drop sample");
+	}
+	if (old != kNoChain && r->removeChain(old) && history != nullptr) {
+		history->record(std::make_unique<ChainPresenceEdit>(host_, id_, old, std::move(before), false));
+	}
+	const size_t at = r->indexOfChain(id);
+	if (history != nullptr) {
+		history->record(std::make_unique<ChainPresenceEdit>(host_, id_, at, r->snapshotChain(at), true));
+		history->endGroup();
+	}
+	return { at, loaded };
 }
 
 } // namespace feathers::ui

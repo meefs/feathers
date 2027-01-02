@@ -18,6 +18,7 @@
 #include "plugin/ui/rack_views.h"
 
 #include "fx/eq/eq_readout.h"
+#include "fx/sampler/sample_file.h"
 #include "plugin/ui/celestial.h"
 #include "plugin/ui/theme.h"
 
@@ -548,9 +549,67 @@ RackPadGrid::RackPadGrid(RackViewModel& model, RackStrikePulse& pulse) : model_(
 	onMouseUp() = [this](const visage::MouseEvent&) { release(); };
 	onDpiChange() += [this] {
 		setBounds(bounds());
+		layoutDropCells(); // the native edges moved and the logical rectangle did not
 		redraw();
 	};
+	for (int i = 0; i < kPadsPerPage; ++i) {
+		RackPadDropCell& cell = dropCells_[static_cast<size_t>(i)];
+		cell.over = [this, i](bool in) { armDrop(in, in ? i : -1); };
+		const auto drop = [this, i](const std::vector<std::string>& paths, SampleDropAs as) {
+			if (onDrop_) {
+				onDrop_(padKey(model_.page(), i), paths, as);
+			}
+		};
+		cell.zones.setRoads({ .load = [drop](const std::string& path) { drop({ path }, SampleDropAs::Replace); },
+		                      .add = [drop](const std::vector<std::string>& paths) { drop(paths, SampleDropAs::NewLayer); },
+		                      .layered = [this, i] { return layered_ && layered_(padKey(model_.page(), i)); },
+		                      .replaces = nullptr,
+		                      .over = cell.over });
+		cell.setIgnoresMouseEvents(true, false);
+		addChild(&cell);
+	}
 	installTooltipHover(*this, *this);
+}
+
+std::string RackPadDropCell::dragDropFileExtensionRegex() {
+	return fx::sampler::kAudioDropRegex;
+}
+
+void RackPadDropCell::resized() {
+	// ON THE PAD AS DRAWN, not over the gap between pads.
+	constexpr float kIn = RackPadGrid::kInset;
+	zones.setBounds(kIn, kIn, std::max(0.0f, width() - 2.0f * kIn), std::max(0.0f, height() - 2.0f * kIn));
+}
+
+std::string RackPadGrid::dragDropFileExtensionRegex() {
+	return fx::sampler::kAudioDropRegex;
+}
+
+// THE PADS' FRAMES GO LIVE AND THE PAD UNDER THE FILE IS MARKED. Going from one to the next the toolkit says "exit" to the old and then "enter" to the
+// new, so the last word is the new one's.
+void RackPadGrid::armDrop(bool live, int pad) {
+	for (int i = 0; i < kPadsPerPage; ++i) {
+		RackPadDropCell& cell = dropCells_[static_cast<size_t>(i)];
+		cell.setIgnoresMouseEvents(!live, live);
+		if (live) {
+			cell.zones.arm(heldFiles_, i == pad);
+		}
+		else {
+			cell.zones.exit();
+		}
+	}
+	dropPad_ = pad;
+	redraw();
+}
+
+void RackPadGrid::layoutDropCells() {
+	const float s = scale();
+	for (int i = 0; i < kPadsPerPage; ++i) {
+		const auto [xa, xb] = columnNativeExtent(padColumn(i));
+		const auto [ya, yb] = rowNativeExtent(3 - padRowFromBottom(i));
+		dropCells_[static_cast<size_t>(i)].setBounds(static_cast<float>(xa) / s, static_cast<float>(ya) / s, static_cast<float>(xb - xa) / s,
+		                                             static_cast<float>(yb - ya) / s);
+	}
 }
 
 float RackPadGrid::scale() const {
@@ -717,6 +776,13 @@ void RackPadGrid::draw(visage::Canvas& canvas) {
 		}
 		canvas.setColor(border);
 		canvas.roundedRectangleBorder(x, y, w, h, 7.0f, 1.0f);
+		if (index == dropPad_) {
+			// A FILE IS HELD OVER THIS PAD: it lands here.
+			canvas.setColor(withAlpha(kAccent, 0.18f));
+			canvas.roundedRectangle(x, y, w, h, 7.0f);
+			canvas.setColor(kAccent);
+			canvas.roundedRectangleBorder(x, y, w, h, 7.0f, 2.0f);
+		}
 		// THE NAME OF A USED PAD, the note of an empty one (dimmed).
 		const std::string label = used ? labelOfChain(model_.chain(slot), slot) : fx::eq::noteName(key);
 		const FittedName fit = fitName(label, std::max(0.0f, w - 6.0f), used ? 9.0f : 8.0f, kNameFitFloorSize, 0.0f);

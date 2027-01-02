@@ -23,6 +23,7 @@
 #include "plugin/ui/menu_anchor.h"
 #include "plugin/ui/notify_tray.h"
 #include "plugin/ui/text_field.h"
+#include "visage_windowing/windowing.h"
 
 namespace feathers::ui {
 
@@ -89,6 +90,22 @@ void RackPadAdd::open(int key, visage::Frame& frame, const visage::Bounds& ancho
 	showMenuAt(build(key, std::move(offered)), frame, anchor);
 }
 
+size_t RackPadAdd::dropSample(int key, const std::vector<std::string>& paths, SampleDropAs as) {
+	const RackViewAdapter::SampleDrop drop = model_.dropSampleOnKey(key, paths, as, history_);
+	// THE OUTCOME IN THE DRAG TRACE, as the sample plot's own drop says it.
+	visage::traceDragDrop(("xdnd dropped " + std::to_string(paths.size()) + " file(s), the first " + (paths.empty() ? std::string("none") : paths.front()) + ", on pad " + std::to_string(key) + ": " + drop.says).c_str());
+	if (drop.slot != kNoChain) {
+		model_.viewChain(drop.slot);
+		if (added_) {
+			added_(drop.slot);
+		}
+	}
+	if (notifier_ != nullptr && !drop.says.empty()) {
+		notifier_->say(drop.says);
+	}
+	return drop.slot;
+}
+
 visage::PopupMenu RackPadAdd::menuForTest(int key) {
 	return build(key, model_.addableDevices());
 }
@@ -147,10 +164,18 @@ bool RackChainRename::commit(const std::string& text) {
 	return changed;
 }
 
-visage::PopupMenu RackChainRename::build(size_t slot, visage::Frame* source, visage::Bounds anchor) {
+visage::PopupMenu RackChainRename::build(size_t slot, visage::Frame* source, visage::Bounds anchor, bool choke) {
 	visage::PopupMenu menu;
 	menu.addOption(1, "Rename...");
 	menu.addOption(2, "Clear name").enable(!model_.chainUserName(slot).empty());
+	if (choke) {
+		const int now = model_.chain(slot).chokeGroup;
+		visage::PopupMenu groups("Choke group");
+		for (int g = 0; g <= rack::parallel::kMaxChokeGroup; ++g) {
+			groups.addOption(kChokeRow + g, g == 0 ? std::string("None") : std::to_string(g)).select(g == now);
+		}
+		menu.addSubMenu(std::move(groups));
+	}
 	const uint16_t id = model_.chainIdAt(slot);
 	const std::weak_ptr<void> alive = alive_;
 	menu.onSelection() = [this, alive, id, source, anchor](int row) {
@@ -168,19 +193,22 @@ visage::PopupMenu RackChainRename::build(size_t slot, visage::Frame* source, vis
 			chain_ = id;
 			(void)commit(std::string {});
 		}
+		else if (row >= kChokeRow && row <= kChokeRow + rack::parallel::kMaxChokeGroup) {
+			model_.setChainChoke(at, row - kChokeRow, history_);
+		}
 	};
 	return menu;
 }
 
-void RackChainRename::showMenu(size_t slot, visage::Frame& source, const visage::Bounds& anchor) {
+void RackChainRename::showMenu(size_t slot, visage::Frame& source, const visage::Bounds& anchor, bool choke) {
 	if (slot >= model_.chainSlots()) {
 		return;
 	}
-	showMenuAt(build(slot, &source, anchor), source, anchor);
+	showMenuAt(build(slot, &source, anchor, choke), source, anchor);
 }
 
-visage::PopupMenu RackChainRename::menuForTest(size_t slot) {
-	return build(slot, nullptr, {});
+visage::PopupMenu RackChainRename::menuForTest(size_t slot, bool choke) {
+	return build(slot, nullptr, {}, choke);
 }
 
 void RackChainRename::begin(size_t slot, visage::Frame& source, const visage::Bounds& anchor) {

@@ -66,6 +66,8 @@ inline constexpr int kSlots = 4;
 inline constexpr int kRoutes = 6;
 /// THE MOST PARTS A SLOT PLAYS, and the golden-ratio step of their start phases.
 inline constexpr int kMaxParts = 8;
+/// THE READERS OF THE SAMPLE SLOTS: slot `i`'s own is `i`, and the one beside it while two layers are crossfaded is `i + kSlots`.
+inline constexpr int kReaders = 2 * kSlots;
 inline constexpr double kPartPhaseStep = 0.6180339887498949;
 
 /// Table is a wavetable read: the slot holds a `TableSet` it does not own (the owner outlives every render that can see it) and a Position, 0..1, along its frames.
@@ -82,22 +84,8 @@ struct PhaseWarpSpec {
 	friend bool operator==(const PhaseWarpSpec&, const PhaseWarpSpec&) = default;
 };
 
-/// ONE SLOT'S CONTROLS: the superset every kind draws from (a kind uses its own and ignores the rest).
-struct SlotControls {
-	Kind kind = Kind::Off;
-	ShapesMix shapes {};
-	float coarseSemitones = 0.0f; ///< Basic Shapes: whole semitones either side of the note, as a real number
-	float fineCents = 0.0f;
-	float level = 0.0f;
-	/// THE RIGHT EAR'S LEVEL, or negative (the default) for the same as `level`: a slot whose ears are given different levels is mixed into the left ear at `level` and into the right at this, on top of its parts' pans and
-	/// the master. The signal a receiver reads is taken before either, so a receiver hears the same whatever the ears' levels. A call that is mono keeps the left level.
-	float levelRight = -1.0f;
-	float phaseTurns = 0.0f; ///< where the cycle starts at a note-on
-	float color = 0.9f;      ///< Noise: 0..1, which sets the one-pole's corner from 100 Hz to 20 kHz
-	int octave = -1;         ///< Sub: octaves from the note, 0, -1 or -2
-	const TableSet* table = nullptr; ///< Table: the frames to read (null: the slot is silent, its phase still moves)
-	float position = 0.0f;           ///< Table: 0..1 along the frames; with one frame it does nothing
-	uint64_t tableSerial = 0;         ///< Table: the set's build serial, so a different set at a reused address is a different control
+/// WHAT ONE READER OF A SAMPLE SLOT PLAYS, and how.
+struct SampleControls {
 	/// SAMPLE: the audio, its build serial (a different sample at a reused address is a different control), the frames it plays (`sampleStart` .. `sampleEnd`, in file frames; an end at or before the
 	/// start is the file's end), the loop below (with none it plays once and is silent past the end, its phase still moving), and the root key it plays at its own speed on (MIDI note number).
 	SampleView sample {};
@@ -121,6 +109,41 @@ struct SlotControls {
 	double sampleSpeed = 1.0;
 	bool sampleReverse = false;
 	float sampleKeyFollow = 1.0f;
+	/// A LAYER'S OWN GAIN, on top of the slot's level in both ears; and THE END OF THE PART OF THE FILE IT IS, in file frames (0: the file's end): what an End at or before the Start plays to.
+	float sampleGain = 1.0f;
+	double sampleLimit = 0.0;
+	/// WITH LAYERS CROSSFADED: which layer this is (0: none), its own speed (already in `sampleSpeed`), and its tune as a frequency ratio (not in the slot's pitch).
+	uint64_t layerId = 0;
+	double layerSpeed = 1.0;
+	double layerTune = 1.0;
+
+	friend bool operator==(const SampleControls&, const SampleControls&) = default;
+};
+
+/// ONE SLOT'S CONTROLS: the superset every kind draws from (a kind uses its own and ignores the rest).
+struct SlotControls : SampleControls {
+	Kind kind = Kind::Off;
+	ShapesMix shapes {};
+	float coarseSemitones = 0.0f; ///< Basic Shapes: whole semitones either side of the note, as a real number
+	float fineCents = 0.0f;
+	float level = 0.0f;
+	/// THE RIGHT EAR'S LEVEL, or negative (the default) for the same as `level`: a slot whose ears are given different levels is mixed into the left ear at `level` and into the right at this, on top of its parts' pans and
+	/// the master. The signal a receiver reads is taken before either, so a receiver hears the same whatever the ears' levels. A call that is mono keeps the left level.
+	float levelRight = -1.0f;
+	float phaseTurns = 0.0f; ///< where the cycle starts at a note-on
+	float color = 0.9f;      ///< Noise: 0..1, which sets the one-pole's corner from 100 Hz to 20 kHz
+	int octave = -1;         ///< Sub: octaves from the note, 0, -1 or -2
+	const TableSet* table = nullptr; ///< Table: the frames to read (null: the slot is silent, its phase still moves)
+	float position = 0.0f;           ///< Table: 0..1 along the frames; with one frame it does nothing
+	uint64_t tableSerial = 0;         ///< Table: the set's build serial, so a different set at a reused address is a different control
+	/// SAMPLE, WITH LAYERS CROSSFADED (`layered`): a second layer read beside the slot's own, and how much of each is heard (0..1, each layer's gain on top). Both keep time from the note's start, so a layer faded in late joins
+	/// where it would be had it played all along. The pitch of each layer against the slot's is its `layerTune`; `clockSpeed` is the speed without either layer's own. `layerSet` names the set both come from: a layer of
+	/// another set may be gone, and is dropped at once. Whether a slot is layered is taken at a note's start.
+	bool layered = false;
+	SampleControls other {};
+	std::array<float, 2> blend { 1.0f, 0.0f };
+	double clockSpeed = 1.0;
+	uint64_t layerSet = 0;
 	int parts = 1;                    ///< THE PART COUNT: how many detuned copies of the slot play (read at a note's start). The kernel renders one whatever this says, until the parts are built; a count of 1 is the slot as it was
 	float detuneCents = 0.0f;         ///< Parts: the whole fan's width in cents (the lowest part is half of it below the note, the highest half above)
 	float spread = 0.0f;              ///< Parts: 0..1, how far the parts are panned apart (the synth's own stack law)
@@ -297,7 +320,12 @@ public:
 	/// one window (32 host samples, 0.67 ms at 48 kHz) and is zero for the first window of a note; in return every call inside a window, however short, uses the same bound.
 	void setExternal(int slot, const float* m4x);
 	static constexpr int kExtWindow = 32;
-	[[nodiscard]] int hostRoomInWindow() const noexcept { return kExtWindow - windowPos_; }
+	/// A call is cut at the end of a ramp a layer's handover waits for too, so that also is a function of the samples rendered.
+	[[nodiscard]] int hostRoomInWindow() const noexcept { return std::min(kExtWindow - windowPos_, handoverRoom()); }
+	[[nodiscard]] int handoverRoom() const noexcept { return layerHandover_ && rampDone_ < rampLength_ ? rampLength_ - rampDone_ : kMaxHost; }
+	/// TEST ONLY: the layer a reader of `slot` holds (0 none), and its travel in frames.
+	[[nodiscard]] uint64_t readerLayerForTest(int slot, int side) const { return readerLayer_[static_cast<size_t>(slot + side * kSlots)]; }
+	[[nodiscard]] double readerTravelForTest(int slot, int side) const { return static_cast<double>(sampleTravelOf(static_cast<size_t>(slot + side * kSlots))) * kSampleTravelUnit; }
 	/// TEST ONLY: the most the external signal of `slot` moved in one inner step this call, and the deviation (Hz) the last call took for the receiver `slot`'s mip and scale.
 	[[nodiscard]] float externalSlopeForTest(int slot) const { return call_.extSlope[static_cast<size_t>(slot)]; }
 	[[nodiscard]] double deviationForTest(int slot) const { return lastDeviation_[static_cast<size_t>(slot)]; }
@@ -355,6 +383,8 @@ private:
 		/// THE RIGHT EAR'S LEVEL of each slot, as ramped (`levelR[i] == s[i].level` for a slot whose ears agree), and which slots' ears have different levels (bit i), so a call reads a byte and not the controls.
 		std::array<float, kSlots> levelR {};
 		uint8_t earMask = 0;
+		/// HOW MUCH OF EACH READER of a layered Sample slot is heard, its layer's gain included.
+		std::array<std::array<float, 2>, kSlots> blend {};
 	};
 	[[nodiscard]] Live liveOf(const Controls& c) const;
 	void render(float* left, float* right, int n, bool stereo, bool split = false);
@@ -459,19 +489,19 @@ private:
 	/// A SAMPLE SLOT'S TRAVEL, in file frames since its start (the slot's phase in periods at the root, unwrapped), FIXED POINT (`kSampleTravelUnit` a unit): set to 0 at a note's start, moved by the same
 	/// steps as the phase, the idle ones included. Adding is exact and associative, so an idle skip of any length lands where a rendered run lands, however the calls were cut.
 	/// ONE TRAVEL PER PART (a stacked slot's parts read the file at their own detuned speeds, each from the play point at a note-on).
-	std::array<std::array<uint64_t, kMaxParts>, kSlots> sampleTravel_ {};
+	std::array<std::array<uint64_t, kMaxParts>, kReaders> sampleTravel_ {};
 	/// THE NOTE'S LATCHED START (file frames): the slot's Start as it stood at the note's first rendered sample (`sampleLatchPending_`); a Start moved mid-note moves the next note.
-	std::array<double, kSlots> sampleStartAt_ {};
+	std::array<double, kReaders> sampleStartAt_ {};
 	bool sampleLatchPending_ = true;
 	/// THE BIAS THE REBASES HAVE ADDED to each Sample slot's travel (units of `kSampleTravelUnit`, signed): the read is at `sampleTravel_ + sampleBias_`.
-	std::array<std::array<int64_t, kMaxParts>, kSlots> sampleBias_ {};
+	std::array<std::array<int64_t, kMaxParts>, kReaders> sampleBias_ {};
 	/// THE KEY AS EACH SAMPLE SLOT LATCHED IT (`release`), its `releasedAt` in the travel's fixed point (rebased with the bias).
-	std::array<bool, kSlots> sampleReleased_ {};
-	std::array<std::array<uint64_t, kMaxParts>, kSlots> sampleReleasedAt_ {};
+	std::array<bool, kReaders> sampleReleased_ {};
+	std::array<std::array<uint64_t, kMaxParts>, kReaders> sampleReleasedAt_ {};
 	/// THE REGION EACH SAMPLE SLOT LAST READ UNDER: a change of its geometry is rebased against it.
-	std::array<SampleRegion, kSlots> sampleRegion_ {};
-	std::array<bool, kSlots> sampleRegionValid_ {};
-	std::array<uint64_t, kSlots> sampleRegionSerial_ {}; ///< the sample's serial the region was last read under: a swap is no geometry change
+	std::array<SampleRegion, kReaders> sampleRegion_ {};
+	std::array<bool, kReaders> sampleRegionValid_ {};
+	std::array<uint64_t, kReaders> sampleRegionSerial_ {}; ///< the sample's serial the region was last read under: a swap is no geometry change
 	/// A SAMPLE SLOT'S READ POSITION, the steps plus the bias (units of `kSampleTravelUnit`), and its key as `sampleRegionRead` takes it.
 	[[nodiscard]] uint64_t sampleTravelOf(size_t slot, size_t part = 0) const noexcept { return sampleTravel_[slot][part] + static_cast<uint64_t>(sampleBias_[slot][part]); }
 	[[nodiscard]] SampleGate sampleGateOf(size_t slot, size_t part = 0) const noexcept;
@@ -480,15 +510,32 @@ private:
 	/// HOST SAMPLES SINCE A SAMPLE SLOT RAN OFF ITS REGION (-1: it has not; Gated or One-shot). IT STAYS RUN OFF UNTIL THE NEXT `noteOn`: a swap, the loop turned on, End moved past the head
 	/// do not bring it back (a rebase that leaves a free read past the edge sets it too): from then it is out of the mix, and `sampleHolding` lets a One-shot's
 	/// voice go once its tail has rung out.
-	std::array<int, kSlots> sampleDoneHost_ { -1, -1, -1, -1 };
+	std::array<int, kReaders> sampleDoneHost_ { -1, -1, -1, -1, -1, -1, -1, -1 };
 	/// A READ HELD STILL (Speed 0) AT THE RELEASE fades out in host time: host samples into the fade (-1: none) and its length; latched at the release.
-	std::array<int, kSlots> sampleHaltHost_ { -1, -1, -1, -1 };
-	std::array<int, kSlots> sampleHaltLength_ {};
+	std::array<int, kReaders> sampleHaltHost_ { -1, -1, -1, -1, -1, -1, -1, -1 };
+	std::array<int, kReaders> sampleHaltLength_ {};
 	void advanceSampleHalt(size_t slot, int n);
 	/// THE FRAMES SLOT `slot`'S READ ADVANCES A HOST SAMPLE NOW (signed by the speed), the test of a held-still read at the release.
 	[[nodiscard]] double sampleAdvancePerHost(size_t slot) const;
 	/// A SAMPLE SLOT WHOSE TRAVEL HAS RUN OFF ITS REGION is marked so (`sampleDoneHost_` from -1 to 0), rendered or idle.
 	void noteSampleRunOff(size_t slot);
+	/// THE FUNCTIONS ABOVE TAKE A READER (`kReaders`). Its controls: the slot's own, or the layer's beside it; none (no sample) for a slot of another kind, and for the second of a slot that is not layered.
+	[[nodiscard]] const SampleControls& readerControls(size_t reader) const noexcept;
+	/// **TWO LAYERS CROSSFADED.** Each reader holds one layer. As Layer moves on, the reader whose layer is no longer wanted takes the next one: at once where it is at no level, else after a ramp that brings it there
+	/// (`layerHandover_`: the controls as given are taken again when the ramp is over). THE LAYER CLOCK is the travel a 48 kHz file with no tune or speed of its own would have made, per part: what a layer's travel is made from
+	/// when a reader takes it. AUDIO THREAD, no allocation.
+	void takeControls(const Controls& c);
+	void placeLayers(Controls& c, const Live& now);
+	void restartLayers();
+	[[nodiscard]] bool anyLayered(const Controls& c) const noexcept;
+	[[nodiscard]] double clockPerCycle(size_t slot) const noexcept;
+	void adoptLayer(size_t reader, const SampleControls& layer);
+	Controls given_ {};            ///< the controls as the caller gave them, kept while any slot is layered (`target_` has each layer on its reader)
+	bool layerHandover_ = false;
+	std::array<uint64_t, kReaders> readerLayer_ {};
+	std::array<bool, kReaders> readerFresh_ {}; ///< took its layer with the controls being taken
+	std::array<std::array<uint64_t, kMaxParts>, kSlots> layerClock_ {};
+	std::array<std::array<uint64_t, kMaxParts>, kSlots> layerClockReleased_ {};
 	std::array<float, kSlots> noiseState_ {};
 	Halfband4x decL_ {};
 	Halfband4x decR_ {};

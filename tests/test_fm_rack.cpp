@@ -1263,6 +1263,82 @@ TEST_CASE("fm rack: a key struck again on a voice whose key was up, with no note
 	CHECK(v1->samplePosForTest(0) == doctest::Approx(held + 64.0).epsilon(0.02));
 }
 
+TEST_CASE("fm rack: each voice's note takes the layer a route moves Layer to as it starts, and keeps it while the route moves on and another voice takes another") {
+	/// WHAT A STORY OF NOTES SOUNDS LIKE: voice 0's note begun with Layer on the first; then (`moves`) the route moved to the second under it and voice 1's note begun; then voice 0's key struck again.
+	struct Heard {
+		std::vector<float> held, other, again;
+	};
+	const auto story = [](bool moves) {
+		Holder h(2);
+		fs::Settings s;
+		s.kind = static_cast<int>(fs::Kind::Sample);
+		s.level = 0.7f;
+		s.sampleLoopMode = 1;
+		const DeviceInstanceId id = h.seat(0, s);
+		feathers::rack::RackBridge* b = fr::laneOf(h.storage, 0)->bridge();
+		void* osc = b->containerSurfaceOf(id);
+		// TWO LAYERS OF ONE FILE, told apart by gain: the second is 20 dB down.
+		REQUIRE(fs::loadSample(osc, feathers::test::fixtureSamplePath(), 0).ok);
+		REQUIRE(fs::loadSample(osc, feathers::test::fixtureSamplePath(), 1).ok);
+		feathers::fx::sampler::LayerSettings quiet;
+		quiet.gainDb = -20.0f;
+		REQUIRE(fs::setSampleLayerSettings(osc, 1, quiet));
+		b->setRouteAmount(feathers::device::Source::core(0), feathers::device::Destination::control(id, static_cast<size_t>(fs::Param::SampleLayer)), 1.0f);
+		b->drain();
+		feathers::rack::InnerChain* lane = fr::laneOf(h.storage, 0);
+		feathers::device::NoteContext note;
+		note.pitchSemitones = 60.0f;
+		note.gate = true;
+		const auto blocks = [&](bool second) {
+			std::array<std::vector<float>, 2> out { std::vector<float>(64 * 16, 0.0f), std::vector<float>(64 * 16, 0.0f) };
+			std::vector<float> r(64);
+			for (size_t i = 0; i < 16; ++i) {
+				fr::kAudioOps.beginPerVoiceBlock(h.storage);
+				for (size_t v = 0; v < (second ? 2u : 1u); ++v) {
+					std::fill(r.begin(), r.end(), 0.0f);
+					fr::kAudioOps.processVoice(h.storage, v, out[v].data() + 64 * i, r.data(), 64, note);
+				}
+			}
+			return out;
+		};
+		Heard out;
+		lane->engine().setMacro(0, 0.0f);
+		fr::kAudioOps.resetVoice(h.storage, 0);
+		(void)blocks(false);
+		lane->engine().setMacro(0, moves ? 1.0f : 0.0f); // voice 0 sounds on
+		out.held = blocks(false)[0];
+		fr::kAudioOps.resetVoice(h.storage, 1);
+		auto both = blocks(true);
+		out.held.insert(out.held.end(), both[0].begin(), both[0].end());
+		out.other = both[1];
+		note.gate = false;
+		(void)blocks(false);
+		note.gate = true;
+		out.again = blocks(false)[0];
+		return out;
+	};
+	const Heard still = story(false);
+	const Heard moved = story(true);
+	const auto peak = [](const std::vector<float>& x) {
+		float p = 0.0f;
+		for (const float v : x) {
+			p = std::max(p, std::fabs(v));
+		}
+		return p;
+	};
+	REQUIRE(peak(still.held) > 0.05f);
+	CHECK(moved.held == still.held); // the held note never hears the route move
+	// THE NEXT NOTES TAKE THE QUIET LAYER: the same samples at a tenth, on another voice and on the same one.
+	for (const auto& [quietly, loudly] : { std::pair { &moved.other, &still.other }, std::pair { &moved.again, &still.again } }) {
+		REQUIRE(peak(*loudly) > 0.05f);
+		float worst = 0.0f;
+		for (size_t n = 0; n < loudly->size(); ++n) {
+			worst = std::max(worst, std::fabs((*quietly)[n] - 0.1f * (*loudly)[n]));
+		}
+		CHECK(worst < 1.0e-5f);
+	}
+}
+
 // ---------------------------------------------------------------------------------------------
 // SCENES, ENGINE STAGE: a scene stores an offset from the base in span units, and the lane's engine adds `sum_k weight_k * offset_k * span`
 // as one more offset term. The weights are read through the host outside (here a test array standing in for the root's core cells).
@@ -1901,4 +1977,59 @@ TEST_CASE("scenes stepped: a host that publishes weights but serves no winner le
 	CHECK(rig.landed(0, id, oct) == 0.0f); // no winner served: the base, not a pick of the engine's own
 	CHECK(rig.landed(0, id, controlOfKey("fmsrc_level")) == 0.75f); // the blend still lands
 	CHECK(rig.engine(0).sceneWinnerForTest() == 255);
+}
+
+TEST_CASE("fm rack: with Crossfade a route moves Layer through the layers under a held note, each voice by its own value, and such a lane costs its parts twice") {
+	Holder h(2);
+	fs::Settings s;
+	s.kind = static_cast<int>(fs::Kind::Sample);
+	s.level = 0.7f;
+	s.sampleLoopMode = 1;
+	s.sampleLayerMode = 1;
+	const DeviceInstanceId id = h.seat(0, s);
+	feathers::rack::RackBridge* b = fr::laneOf(h.storage, 0)->bridge();
+	void* osc = b->containerSurfaceOf(id);
+	REQUIRE(fs::loadSample(osc, feathers::test::fixtureSamplePath(), 0).ok);
+	b->drain();
+	feathers::device::NoteContext note;
+	note.pitchSemitones = 60.0f;
+	note.gate = true;
+	feathers::rack::InnerChain* lane = fr::laneOf(h.storage, 0);
+	b->setRouteAmount(feathers::device::Source::core(0), feathers::device::Destination::control(id, static_cast<size_t>(fs::Param::SampleLayer)), 1.0f);
+	const auto render = [&](float before, float after) {
+		std::vector<float> out(64 * 48, 0.0f);
+		std::vector<float> r(64);
+		b->drain();
+		lane->engine().setMacro(0, before);
+		fr::kAudioOps.resetVoice(h.storage, 0);
+		for (size_t i = 0; i < 48; ++i) {
+			if (i == 16) {
+				lane->engine().setMacro(0, after);
+			}
+			fr::kAudioOps.beginPerVoiceBlock(h.storage);
+			std::fill(r.begin(), r.end(), 0.0f);
+			fr::kAudioOps.processVoice(h.storage, 0, out.data() + 64 * i, r.data(), 64, note);
+		}
+		return out;
+	};
+	const std::vector<float> one = render(0.0f, 0.0f); // one layer: a plain sample
+	const int plain = fr::partsPerNote(h.storage);
+	REQUIRE(fs::loadSample(osc, feathers::test::fixtureSamplePath(), 1).ok);
+	feathers::fx::sampler::LayerSettings quiet;
+	quiet.gainDb = -20.0f;
+	REQUIRE(fs::setSampleLayerSettings(osc, 1, quiet));
+	// THE SAME FILE IN BOTH LAYERS, the second at a tenth, so the two add sample by sample: the gain is cos + sin / 10 of a quarter turn by Layer.
+	for (const auto& [to, gain] : { std::pair { 0.0f, 1.0 }, std::pair { 0.5f, std::sqrt(0.5) * 1.1 }, std::pair { 1.0f, 0.1 } }) {
+		CAPTURE(to);
+		const std::vector<float> out = render(0.0f, to);
+		double worst = 0.0;
+		float peak = 0.0f;
+		for (size_t n = 64 * 36; n < out.size(); ++n) {
+			worst = std::max(worst, std::fabs(static_cast<double>(out[n]) - gain * static_cast<double>(one[n])));
+			peak = std::max(peak, std::fabs(one[n]));
+		}
+		REQUIRE(peak > 0.05f);
+		CHECK(worst < 1.0e-5);
+	}
+	CHECK(fr::partsPerNote(h.storage) == 2 * plain);
 }

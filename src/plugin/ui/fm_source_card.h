@@ -19,6 +19,7 @@
 
 #include "backplane/device_host.h"
 #include "fx/fmsource/fm_source_types.h"
+#include "plugin/ui/sample_layers.h"
 #include "plugin/ui/item_stepper.h"
 #include "plugin/ui/controls.h"
 #include "plugin/ui/device_control.h"
@@ -29,6 +30,7 @@
 #include "plugin/ui/fm_wave_picture.h"
 #include "plugin/ui/fx_card.h"
 #include "plugin/ui/knob.h"
+#include "plugin/ui/sample_drop.h"
 #include "plugin/ui/switch_chip.h"
 #include "plugin/ui/value_box.h"
 #include "plugin/ui/widget_registry.h"
@@ -103,16 +105,23 @@ class SwitchChip;
 
 /// **A FRAME A SAMPLE FILE IS DROPPED ON**: the first dropped file whose name is audio (`fx::sampler::kAudioDropRegex`, the rule the open plot takes
 /// one by) goes to `load` (the card's `loadSampleFile`, the picker's own road). The Sample kind's name line and its folded mini wave are both one, so
-/// every state of the card has a drop target.
+/// every state of the card has a drop target. With `setLayers` it offers a layer as well (`SampleDropZones`).
 class FmSampleDropFrame : public visage::Frame {
 public:
-	explicit FmSampleDropFrame(std::function<void(const std::string&)> load) : load_(std::move(load)) {}
+	explicit FmSampleDropFrame(std::function<void(const std::string&)> load);
+	void setLayers(SampleDropZones::Roads roads);
 	bool receivesDragDropFiles() override { return true; }
+	bool receivesMultipleDragDropFiles() override { return zones_.takesSeveral(); }
 	std::string dragDropFileExtensionRegex() override;
-	void dropFiles(const std::vector<std::string>& paths) override;
+	void dragFilesEnter(const std::vector<std::string>& paths) override { zones_.enter(paths.size()); }
+	void dragFilesExit() override { zones_.exit(); }
+	void dropFiles(const std::vector<std::string>& paths) override { zones_.drop(paths); }
+	void resized() override { zones_.setBounds(0.0f, 0.0f, width(), height()); }
+	[[nodiscard]] SampleDropZones& dropZonesForTest() noexcept { return zones_; }
 
 private:
 	std::function<void(const std::string&)> load_;
+	SampleDropZones zones_;
 };
 
 /// **THE SAMPLE KIND'S LINE**: the file's name, or (until the next good load) "Not loaded: <reason> (<path>)", or why the oscillator is silent;
@@ -172,7 +181,9 @@ private:
 class FmSourceCard final : public FxCard {
 public:
 	~FmSourceCard() override; // out of line: the list and arrows are complete in the .cpp
-	FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier = nullptr);
+	/// `Window`: the same controls as the body of the device's own window (`FmSourceExpanded`, which lays them out): no head, no fold.
+	enum class Form { Card, Window };
+	FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry, DeviceInstanceId id, Notifier* notifier = nullptr, Form form = Form::Card);
 	/// **A LANE OR A SLOT IS NOT AN ID** — see `GenericCard`.
 	FmSourceCard(backplane::DeviceHost&, WidgetRegistry&, size_t, Notifier* = nullptr) = delete;
 
@@ -254,6 +265,8 @@ public:
 	bool loadSampleFile(const std::string& path);
 	/// A FILE DROPPED ON THE CARD (its name line, its mini wave, its plot): loaded by `loadSampleFile`, the outcome said in the drag trace.
 	void loadDroppedSample(const std::string& path);
+	/// FILES DROPPED ON "New layer": each a layer after the ones there (`addSampleLayers`), one undo step together.
+	void addDroppedLayers(const std::vector<std::string>& paths);
 	[[nodiscard]] FmSampleChip* loadChipForTest() const { return load_.get(); }
 	/// THE SAMPLE KIND'S PLOT (the file with Start, End and the loop's two handles on it) and its boxes, by the control each drives.
 	[[nodiscard]] SampleStrip* sampleStripForTest() const { return sampleStrip_.get(); }
@@ -263,6 +276,7 @@ public:
 	[[nodiscard]] ValueBox* sampleLoopForTest() const { return sampleLoop_.get(); }
 	/// WHAT THE SAMPLE LINE READS: the file's name, or why there is no sound.
 	[[nodiscard]] const std::string& sampleLineForTest() const noexcept { return sampleLine_; }
+	[[nodiscard]] SampleLayerStepper* layerStepperForTest() const { return layerStepper_.get(); }
 	[[nodiscard]] FmSampleLine* sampleLineFrameForTest() const { return sampleLineFrame_.get(); }
 	/// HOW MANY TIMES THE PLOT WAS REPAINTED FOR ITS NAME AND LOAD (a repaint cannot be seen headlessly: the line that delivers it counts).
 	[[nodiscard]] size_t sampleOverlayToldForTest() const noexcept { return sampleOverlayTold_; }
@@ -279,6 +293,8 @@ public:
 	[[nodiscard]] SegmentedControl* sampleStyleForTest() const { return sampleStyle_.get(); }
 
 private:
+	friend class FmSourceExpanded; ///< lays this card's controls out as the window's
+	std::function<void()> windowLayout_; ///< the window's layout, in place of the card's
 	device::Modulatable* enableModulatable() override;
 	[[nodiscard]] DeviceControl& control(fx::fmsource::Param p) const { return controlAt(static_cast<size_t>(p)); }
 	[[nodiscard]] DeviceControl& controlAt(size_t index) const;
@@ -286,7 +302,8 @@ private:
 	void layOut();
 	/// THE FILE'S NAME AND LOAD, over the plot's top corners.
 	void placeSampleOverlay();
-	void layOutWarps(bool open, float rackY);
+	/// THE TWO WARP CELLS, one under the other in the column at (x, y) of width `w`, and which of their Amounts are live.
+	void layOutWarps(bool open, float x, float y, float w);
 	[[nodiscard]] uint32_t warpSignature() const;
 	/// The phase warps the picture draws its cycle through, slot 1 then slot 2.
 	[[nodiscard]] std::array<fmwarp::Prepared, 2> pictureWarps() const;
@@ -295,6 +312,7 @@ private:
 	DeviceInstanceId device_ = kNoInstance;
 	Notifier* notifier_ = nullptr;
 	int laidOutKind_ = -1;
+	bool laidOutLayered_ = false; ///< laid out for two layers or more
 
 	mutable std::vector<std::unique_ptr<DeviceControl>> controls_;
 	std::unique_ptr<ValueBox> kind_;
@@ -310,6 +328,7 @@ private:
 	std::unique_ptr<TableSource> tables_;
 	std::unique_ptr<ItemStepper> tableSteps_; ///< never shown: the list, the walk and the failures; the box and the two arrows are its face
 	std::unique_ptr<StepArrow> prevTable_, nextTable_;
+	[[nodiscard]] visage::Frame* tableArrow(bool next) const; ///< the two, where their type is not known
 	std::string tablePath_; ///< the file last imported from here, to tell two of one name apart
 
 	FileDialog dialog_; ///< the card's own: gone with it, so an answer never reaches a card that has gone
@@ -345,6 +364,24 @@ private:
 	/// **WHAT THE TWO SAMPLE PICTURES (the mini wave and the strip) LAST DREW**: compared, never assumed. A swap to another file of the same name leaves the line
 	/// as it was, so the line alone cannot say the picture is stale; the sample in use's serial moves with every swap, and the controls the pictures draw
 	/// (Loop, Start, End, the loop's points and the crossfade) are part of it too.
+	/// HOW MANY LAYERS THE SAMPLE HAS, and the one the plot and the name show and a load replaces: the one Layer stands on, or the one picked from the list.
+	[[nodiscard]] int layerCount() const;
+	[[nodiscard]] int shownLayer() const;
+	[[nodiscard]] int playedLayer() const; ///< the one Layer's set value stands on
+	/// WHAT THE LAYER LIST PICKED TO SHOW, and what it was picked under (this card's own, not patch state): it holds until one of them moves.
+	struct LayerView {
+		int at = -1;
+		int count = 0;
+		double layer = 0.0;
+		bool crossfade = false;
+		friend bool operator==(const LayerView&, const LayerView&) = default;
+	};
+	[[nodiscard]] LayerView viewOf(int at) const;
+	void showLayer(int at);
+	LayerView view_;
+	std::unique_ptr<SampleLayerList> layerList_;
+	std::unique_ptr<SampleLayerStepper> layerStepper_; ///< over the plot, in the name's place
+	[[nodiscard]] bool crossfades() const; ///< Layer Mode is Crossfade
 	struct DrawnSample {
 		uint64_t serial = 0;
 		std::string line;
@@ -387,6 +424,8 @@ private:
 	std::unique_ptr<SegmentedControl> octave_;
 	/// THE SAMPLE'S PLAY STYLE (Keyed, Fixed, Raw): every choice on the face, under the pitch rows of the Sample kind.
 	std::unique_ptr<SegmentedControl> sampleStyle_;
+	std::unique_ptr<Knob> sampleLayer_; ///< which layer a note plays: shown from two layers up
+	std::unique_ptr<SwitchChip> sampleLayerMode_; ///< and whether it fades through them: shown with it
 	std::array<std::unique_ptr<FmWarpBox>, fx::fmsource::kWarpSlots> warpBox_;
 	std::array<std::unique_ptr<Knob>, fx::fmsource::kWarpSlots> warpAmount_;
 	std::array<bool, fx::fmsource::kWarpSlots> amountLive_ {};

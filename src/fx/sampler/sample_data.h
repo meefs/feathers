@@ -76,18 +76,59 @@ struct SampleBuffers {
 };
 inline constexpr size_t kPeakBuckets = 1024;
 
+/// A LAYER'S OWN SETTINGS, which the device's controls apply on top of (`fmsource::slotControlsOfOscillator`). At these defaults a layer is neutral: its file sounds as it does alone.
+struct LayerSettings {
+	float start = 0.0f; ///< the part of the file the layer is: shares of the file. The device's Start, End, Offset and loop points are shares of this part.
+	float end = 1.0f;
+	float semitones = 0.0f; ///< added to the device's pitch (nothing in Raw, which has none)
+	float cents = 0.0f;
+	float gainDb = 0.0f;
+	float speed = 1.0f; ///< multiplies the device's Speed
+	float fadeIn = 0.0f; ///< seconds of the file, added to the device's fade (0: none of its own)
+	float fadeOut = 0.0f;
+	static constexpr float kMaxFade = 2.0f; ///< the device's own longest
+	int loop = -1; ///< -1: the device's loop and its points. 0..2 (off, forward, ping-pong): this layer's own, with the points below
+	float loopStart = 0.0f; ///< shares of what plays, as the device's are
+	float loopEnd = 1.0f;
+	bool reverse = false; ///< turns the device's direction round
+	friend bool operator==(const LayerSettings&, const LayerSettings&) = default;
+};
+
+/// ONE LAYER OF A SET: a file's buffers (null: the file could not be read, and the layer keeps its place), the serial of that file's load (a voice keys on it, so an edit of the settings is no
+/// new file), and its settings.
+struct SampleLayer {
+	uint64_t serial = 0;
+	/// THE LAYER ITSELF, whatever its place, its file or its settings become: what a sounding note holds on to.
+	uint64_t id = 0;
+	std::shared_ptr<const SampleBuffers> buffers;
+	LayerSettings settings;
+	[[nodiscard]] bool empty() const noexcept { return buffers == nullptr || buffers->frames == 0; }
+};
+
 /// ONE PUBLISH OF A SAMPLE: the buffers and the serial a voice keys on. An empty one (no buffers) is "no sample".
+/// A DEVICE WITH LAYERS publishes them all in `layers`, as one immutable set, and leaves `buffers` null; `serial` is then the set's, new at every edit.
 struct SampleData {
 	uint64_t serial = 0;
 	std::shared_ptr<const SampleBuffers> buffers;
 	std::string name;
-	[[nodiscard]] bool empty() const noexcept { return buffers == nullptr || buffers->frames == 0; }
+	std::vector<SampleLayer> layers;
+	[[nodiscard]] bool empty() const noexcept {
+		for (const SampleLayer& l : layers) {
+			if (!l.empty()) {
+				return false;
+			}
+		}
+		return buffers == nullptr || buffers->frames == 0;
+	}
 };
 
 /// BUILD THE BUFFERS FROM A DECODED FILE (message thread): the levels and the peaks. Null when `d` holds nothing.
 [[nodiscard]] std::shared_ptr<const SampleBuffers> buildSampleBuffers(const Decoded& d);
 /// A PUBLISH of `buffers` (null: "no sample"), with a fresh serial from a process-wide counter (message thread).
 [[nodiscard]] SampleData* makeSampleData(std::shared_ptr<const SampleBuffers> buffers, const std::string& name);
+/// A PUBLISH of a set of layers, likewise; and a fresh serial for a file just loaded into one.
+[[nodiscard]] SampleData* makeLayerSet(std::vector<SampleLayer> layers);
+[[nodiscard]] uint64_t nextSampleSerial() noexcept;
 /// FREE ONE (message thread).
 void freeSampleData(SampleData* data) noexcept;
 

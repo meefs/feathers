@@ -242,10 +242,10 @@ public:
 	}
 	/// **WHAT A HOST SAYS TO EACH CARD THIS COLUMN BUILDS** (a card that reads where it stands): run on every card it holds now and on each one built later.
 	void setCardHook(std::function<void(FxCard&)> hook) {
-		cardHook_ = std::move(hook);
+		*cardHook_ = std::move(hook);
 		for (CardEntry& entry : cards_) {
-			if (cardHook_ && entry.card != nullptr) {
-				cardHook_(*entry.card);
+			if (*cardHook_ && entry.card != nullptr) {
+				(*cardHook_)(*entry.card);
 			}
 		}
 		resized();
@@ -553,7 +553,8 @@ private:
 	std::function<bool(const device::Descriptor&)> admit_;
 	bool fmLane_ = false;
 	bool noteRoad_ = false;
-	std::function<void(FxCard&)> cardHook_;
+	/// Shared with the windows opened from here (`ExpandedView::followPlace`).
+	std::shared_ptr<std::function<void(FxCard&)>> cardHook_ = std::make_shared<std::function<void(FxCard&)>>();
 	/// See `setCoreSourceNamer`.
 	std::function<std::string(size_t)> coreNamer_;
 	std::vector<CardEntry> cards_;

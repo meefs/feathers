@@ -20,6 +20,7 @@
 #include "backplane/device_host.h"
 #include "plugin/ui/device_control.h"
 #include "plugin/ui/rack_view_model.h"
+#include "plugin/ui/sample_drop.h"
 #include "rack/parallel_rack.h"
 
 #include <string>
@@ -123,6 +124,20 @@ public:
 	/// **THE ONE LABEL OF CHAIN `slot`** (`Rack::chainLabel`), and the rename: one undo step through `history` (may be null); false when nothing changed.
 	[[nodiscard]] std::string chainLabel(size_t slot) const;
 	bool renameChain(size_t slot, std::string_view name, EditHistory* history);
+	/// CHAIN `slot`'S CHOKE GROUP (0 none, 1..8), by the window's choke box's own road: one undo step through `history` (may be null).
+	void setChainChoke(size_t slot, int group, EditHistory* history);
+	/// WHAT A SAMPLE DROPPED ON A PAD DID: the chain it is on (`kNoChain`: refused, nothing changed) and the line to say.
+	struct SampleDrop {
+		size_t slot = kNoChain;
+		std::string says;
+	};
+	/// **SAMPLE FILES DROPPED ON THE PAD OF `key`**, one undo step. An empty pad gets a chain holding an Oscillator set to Sample, Raw and One-shot,
+	/// named after the first file, each file a layer. A pad led by a Sample oscillator keeps its settings and takes the files as new layers, or the first in
+	/// place of the layer its Layer stands on. Any other pad's chain is replaced by the first case's, and the pad keeps its choke group. A file that cannot
+	/// be read is named in the line; where none can be, nothing changes.
+	SampleDrop dropSampleOnKey(int key, const std::vector<std::string>& paths, SampleDropAs as, EditHistory* history);
+	/// WHETHER THE PAD OF `key` IS LED BY A SAMPLE OSCILLATOR THAT HAS A FILE: a drop there can replace it or add to it.
+	[[nodiscard]] bool samplerOnKey(int key) const;
 	/// A chain's stable id and where that id stands now (`kNoChain` if it has gone): an open rename keeps the id, never the place.
 	[[nodiscard]] uint16_t chainIdAt(size_t slot) const;
 	[[nodiscard]] size_t slotOfChainId(uint16_t id) const;

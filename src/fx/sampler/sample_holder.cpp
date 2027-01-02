@@ -192,73 +192,76 @@ Taken readRecalled(const std::string& where, const SamplePointer& p, std::string
 	return t;
 }
 
-LoadResult holderLoadFile(SampleHolder& h, const std::string& path) {
+LoadResult holderLoadFile(SampleHolder& h, size_t at, const std::string& path) {
+	if (at >= kMaxLayers) {
+		return LoadResult { false, "there are as many layers as a patch can hold" };
+	}
 	Taken t = readSample(path, nullptr);
 	if (t.error != LoadError::Ok) {
 		h.failure = notLoadedLine(reasonText(t.error), path);
 		return LoadResult { false, reasonText(t.error) };
 	}
-	const std::string root = sampleRoot();
 	const PointerPlace place = pointerPlaceFor(path, t.facts.resolved); // a portal document by the host's own path, when the portal says it
-	h.hasPointer = true;
-	h.pointer = pointerFor(place.path, t.facts.bytes, t.hash, root);
-	h.status = LoadError::Ok;
-	h.outside = !isUnderRoot(place.path, root);
-	h.sessionOnly = !place.survives;
+	if (at >= h.layers.size()) {
+		h.layers.emplace_back();
+		at = h.layers.size() - 1;
+		h.layers[at].id = nextSampleSerial();
+	}
+	HeldLayer& l = h.layers[at];
+	l.pointer = pointerFor(place.path, t.facts.bytes, t.hash, sampleRoot());
+	l.status = LoadError::Ok;
+	l.sessionOnly = !place.survives;
+	l.buffers = std::move(t.buffers);
+	l.serial = nextSampleSerial();
 	h.failure.clear();
 	forgetUnreachableRecalls();
-	h.slot.post(makeSampleData(std::move(t.buffers), displayName(t.facts.resolved)));
+	holderPublish(h);
 	return LoadResult { true, {} };
 }
 
 void holderClear(SampleHolder& h) {
-	h.hasPointer = false;
-	h.pointer = {};
-	h.status = LoadError::Ok;
-	h.outside = false;
-	h.sessionOnly = false;
+	h.layers.clear();
 	h.failure.clear();
-	h.slot.post(makeSampleData(nullptr, {}));
+	holderPublish(h);
 }
 
-void holderFollow(SampleHolder& h, const SamplePointer& p) {
-	h.hasPointer = true;
-	h.pointer = p;
+void holderPublish(SampleHolder& h) {
+	std::vector<SampleLayer> set;
+	set.reserve(h.layers.size());
+	for (const HeldLayer& l : h.layers) {
+		set.push_back(SampleLayer { .serial = l.serial, .id = l.id, .buffers = l.buffers, .settings = l.settings });
+	}
+	h.slot.post(makeLayerSet(std::move(set)));
+}
+
+void holderFollow(SampleHolder& h, std::vector<HeldLayer> layers) {
+	// A LAYER FOLLOWED INTO THE PLACE OF ONE WITH THE SAME FILE IS THAT LAYER (an undo of an edit): a note sounding it keeps it.
+	for (size_t i = 0; i < layers.size(); ++i) {
+		layers[i].id = i < h.layers.size() && h.layers[i].pointer == layers[i].pointer ? h.layers[i].id : nextSampleSerial();
+	}
+	h.layers = std::move(layers);
+	h.failure.clear();
 	const std::string root = sampleRoot();
-	const std::string where = resolvePointer(p, root);
-	h.sessionOnly = documentPortalId(where).has_value();
-	if (where.empty()) {
-		h.status = LoadError::BadPath;
-		h.outside = false;
-		h.slot.post(makeSampleData(nullptr, {}));
-		return;
+	for (HeldLayer& l : h.layers) {
+		const std::string where = resolvePointer(l.pointer, root);
+		l.sessionOnly = documentPortalId(where).has_value();
+		l.buffers = nullptr;
+		l.serial = nextSampleSerial();
+		if (where.empty()) {
+			l.status = LoadError::BadPath;
+			continue;
+		}
+		std::string failure;
+		Taken t = readRecalled(where, l.pointer, &failure);
+		l.status = t.error;
+		if (t.error == LoadError::Ok) {
+			l.buffers = std::move(t.buffers);
+		}
+		else if (h.failure.empty()) {
+			h.failure = failure; // the first that could not be read names itself
+		}
 	}
-	Taken t = readRecalled(where, p, &h.failure);
-	h.status = t.error;
-	h.outside = t.error == LoadError::Ok && !isUnderRoot(where, root);
-	h.slot.post(makeSampleData(t.error == LoadError::Ok ? std::move(t.buffers) : nullptr, displayName(where)));
-}
-
-std::vector<uint8_t> holderBody(const SampleHolder& h) {
-	return h.hasPointer ? encodePointer(true, h.pointer) : std::vector<uint8_t> {};
-}
-
-bool holderLoadBody(SampleHolder& h, const uint8_t* data, size_t bytes) {
-	if (bytes == 0) {
-		holderClear(h);
-		return true;
-	}
-	bool has = false;
-	SamplePointer p;
-	if (!decodePointer(data, bytes, has, p)) {
-		return false;
-	}
-	if (!has) {
-		holderClear(h);
-		return true;
-	}
-	holderFollow(h, p);
-	return true;
+	holderPublish(h);
 }
 
 } // namespace feathers::fx::sampler

@@ -35,11 +35,19 @@ namespace smp = fx::sampler;
 // THE PICTURE                                                                                       //
 //--------------------------------------------------------------------------------------------------//
 
-SampleStrip::SampleStrip(Roads roads, DeviceControl& start, DeviceControl& end, DeviceControl& loopStart, DeviceControl& loopEnd,
-                         DeviceControl& loop)
+SampleStrip::SampleStrip(Roads roads, device::Modulatable& start, device::Modulatable& end, device::Modulatable& loopStart, device::Modulatable& loopEnd,
+                         device::Modulatable& loop)
     : roads_(std::move(roads)), start_(&start), end_(&end), loopStart_(&loopStart), loopEnd_(&loopEnd), loop_(&loop) {
+	SampleDropZones::Roads drop = roads_.layers;
+	drop.load = [this](const std::string& path) {
+		if (roads_.load) {
+			roads_.load(path);
+		}
+	};
+	zones_.setRoads(std::move(drop));
+	addChild(&zones_);
 	for (int m = 0; m < kMarkerCount; ++m) {
-		DeviceControl* control = m < 4 ? &marker(m) : m == 4 ? roads_.fadeIn : m == 5 ? roads_.fadeOut : m == 6 ? roads_.crossfade : roads_.offset;
+		device::Modulatable* control = m < 4 ? &marker(m) : m == 4 ? roads_.fadeIn : m == 5 ? roads_.fadeOut : m == 6 ? roads_.crossfade : roads_.offset;
 		if (control != nullptr) {
 			mods_[static_cast<size_t>(m)] = ModHandle({ ModHandleAxis { control, true, [this, m](double v) { return xOf(fractionOfValue(m, v)); } } });
 		}
@@ -101,7 +109,7 @@ SampleStrip::SampleStrip(Roads roads, DeviceControl& start, DeviceControl& end, 
 
 bool SampleStrip::markerShown(int m) const {
 	if (m >= 4) {
-		DeviceControl* c = m == 4 ? roads_.fadeIn : m == 5 ? roads_.fadeOut : m == 6 ? roads_.crossfade : roads_.offset;
+		device::Modulatable* c = m == 4 ? roads_.fadeIn : m == 5 ? roads_.fadeOut : m == 6 ? roads_.crossfade : roads_.offset;
 		if (c == nullptr || !roads_.seconds || roads_.seconds() <= 0.0) { // a file is there when it has a length
 			return false;
 		}
@@ -209,7 +217,7 @@ std::string SampleStrip::readout() const {
 
 bool SampleStrip::loopShown() const { return loop_->value() >= 0.5; }
 
-DeviceControl& SampleStrip::marker(int m) const {
+device::Modulatable& SampleStrip::marker(int m) const {
 	switch (m) {
 	case 0: return *start_;
 	case 1: return *end_;
@@ -475,12 +483,6 @@ void SampleStrip::dragForTest(int m, visage::Point from, visage::Point to) {
 	release();
 }
 
-void SampleStrip::dropFiles(const std::vector<std::string>& paths) {
-	if (!paths.empty() && roads_.load) {
-		roads_.load(paths.front());
-	}
-}
-
 const char* SampleStrip::tooltipAt(visage::Point local) const {
 	const int m = grabAt(local);
 	if (m >= 0) {
@@ -494,7 +496,7 @@ const char* SampleStrip::tooltipAt(visage::Point local) const {
 }
 
 void SampleStrip::offeredControls(std::vector<Offered>& out) const {
-	for (DeviceControl* c : { start_, end_, loopStart_, loopEnd_, roads_.fadeIn, roads_.fadeOut, roads_.crossfade, roads_.offset }) {
+	for (device::Modulatable* c : { start_, end_, loopStart_, loopEnd_, roads_.fadeIn, roads_.fadeOut, roads_.crossfade, roads_.offset }) {
 		if (c != nullptr) {
 			out.push_back({ c, Road::Gesture });
 		}

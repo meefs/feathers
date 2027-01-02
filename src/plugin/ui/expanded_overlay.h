@@ -109,6 +109,8 @@
 
 namespace feathers::ui {
 
+class FxCard;
+
 class FrameWatchers;
 class ModState;
 class EditHistory;
@@ -343,6 +345,11 @@ public:
 	/// inside a panel — the clipping-container problem `surface_host.h` was written about. Every
 	/// other view ignores it, which is the default.
 	virtual void setPresentedOn(SurfaceLayers* host) { (void)host; }
+
+	/// **WHAT THE CHAIN THAT OPENED THIS VIEW TELLS ITS CARDS ABOUT WHERE THEY STAND** (`ChainColumn::setCardHook`: an FM lane's letter and what the others send
+	/// it). A view whose body is the device's card runs it on that card each tick; shared, so what the chain says later reaches a window already open.
+	using PlaceHook = std::shared_ptr<const std::function<void(FxCard&)>>;
+	virtual void followPlace(PlaceHook hook) { (void)hook; }
 
 	//--------------------------------------//
 	// A content that is not an ordinary one //

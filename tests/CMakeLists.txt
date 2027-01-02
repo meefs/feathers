@@ -603,6 +603,13 @@ target_include_directories(test_fm_source PRIVATE ${CMAKE_SOURCE_DIR}/libs/docte
 target_compile_options(test_fm_source PRIVATE ${FEATHERS_FP_EXACT})
 add_test(NAME fm-source COMMAND test_fm_source)
 
+# SAMPLER LAYERS: the Oscillator's Sample kind with several files, and one file pinned as it was before them.
+add_executable(test_sampler_layers test_sampler_layers.cpp)
+target_link_libraries(test_sampler_layers PRIVATE feathers-fx feathers-warnings)
+target_include_directories(test_sampler_layers PRIVATE ${CMAKE_SOURCE_DIR}/libs/doctest)
+target_compile_options(test_sampler_layers PRIVATE ${FEATHERS_FP_EXACT})
+add_test(NAME sampler-layers COMMAND test_sampler_layers)
+
 # FM RACK: the holder of four slot chains, per voice, bit for bit the voice's slots.
 add_executable(test_fm_rack test_fm_rack.cpp)
 target_link_libraries(test_fm_rack PRIVATE feathers-fx-sklitter feathers-fx feathers-rack feathers-warnings)

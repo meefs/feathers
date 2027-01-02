@@ -580,6 +580,10 @@ public:
 	/// at the point it happens, rather than the current arrangement where every card silently opts in
 	/// by writing its own.
 	void draw(visage::Canvas& canvas) override {
+		if (headless_) {
+			drawContent(canvas);
+			return;
+		}
 		const HeadLayout head = headLayout();
 		drawCardFrame(canvas, { 0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height()) },
 		              head.name.c_str(), head.nameBox, outputsOnFace(),
@@ -635,6 +639,10 @@ public:
 	/// undo, a patch load or automation of the enable field all reach it without any card knowing.
 	/// Public so a case can drive it the way the frame does and read the value the paint reads.
 	void syncDisabledVeil() {
+		if (headless_) {
+			veil_.setVisible(false);
+			return;
+		}
 		const visage::Bounds body = ownFrame().body;
 		// **UNCONDITIONALLY, AND THE GUARD THAT STOOD HERE WAS THE DEFECT.** It re-set the bounds only
 		// when the LOGICAL body moved, and a scale change moves nothing logical: `Frame::setDpiScale`
@@ -669,7 +677,7 @@ public:
 		const visage::Bounds track = placeOutputMeter();
 		float peak = 0.0f;
 		const backplane::DeviceHost* host = deviceHost();
-		const bool metered = host != nullptr && host->outputPeakAt(device(), peak);
+		const bool metered = !headless_ && host != nullptr && host->outputPeakAt(device(), peak);
 		if (meter_.isVisible() != metered) {
 			meter_.setVisible(metered);
 		}
@@ -959,6 +967,9 @@ public:
 	}
 
 	LaneAxis laneAxis() const noexcept { return axis_; }
+	/// **A CARD AS THE BODY OF ITS OWN DEVICE'S WINDOW**: its controls with no head, no frame, no veil and no meter (the window has a header of its own, with
+	/// the enable in it). A card built so handles no press on its bare ground.
+	[[nodiscard]] bool headless() const noexcept { return headless_; }
 
 	/// OPEN THIS DEVICE'S EXPANDED VIEW. Bound by the LANE, which knows the slot; the card only knows a
 	/// hand pressed it. A card whose callback is empty simply has no such verb.
@@ -1134,6 +1145,7 @@ protected:
 	/// is the same answer for a subclass that already has it in scope.
 	bool folded_ = false;
 	bool expandPresenter_ = true;
+	bool headless_ = false;
 
 public:
 
@@ -1275,7 +1287,7 @@ public:
 	/// seating a widget for. The base answers for the head's enable square; a card that hand-draws a
 	/// control in its body overrides `contentTooltipAt` and chains nothing.
 	const char* tooltipAt(visage::Point local) const override {
-		if (enableBounds().contains(local)) {
+		if (!headless_ && enableBounds().contains(local)) {
 			return controlTooltip(enableControl());
 		}
 		return contentTooltipAt(local);
@@ -1285,7 +1297,7 @@ public:
 	/// elided against the head's marks can still be read by hovering it.
 	std::optional<LabelFace> labelFaceAt(visage::Point local) const override {
 		const HeadLayout layout = headLayout();
-		if (!layout.nameBox.contains(local)) {
+		if (headless_ || !layout.nameBox.contains(local)) {
 			return std::nullopt;
 		}
 		const std::string whole = headName();
@@ -1299,7 +1311,7 @@ public:
 	/// window-superset guard cannot see the control.
 	void offeredControls(std::vector<Offered>& out) const override {
 		// `enableModulatable` is non-const for its WRITE road (the comment above it); asking for the pointer writes nothing.
-		if (const device::Modulatable* sw = const_cast<FxCard*>(this)->enableModulatable()) {
+		if (const device::Modulatable* sw = headless_ ? nullptr : const_cast<FxCard*>(this)->enableModulatable()) {
 			out.push_back({ sw, Road::Face });
 		}
 	}
@@ -1688,6 +1700,7 @@ public:
 	std::function<void()> onFoldChanged;
 
 protected:
+	void setHeadless() noexcept { headless_ = true; }
 	/// **THIS CARD'S HEIGHT CHANGED FOR A REASON ITS HOST CANNOT SEE** — a chain arriving through the running body, say.
 	/// The host asks a card its extent only when the host lays out, and a fold already had a road to make it do that;
 	/// this is the same road (`onFoldChanged` re-lays every host that binds it), named for what it now carries. A card
@@ -1971,6 +1984,9 @@ public:
 	/// **THE PRESS, WITH WHAT THE HAND HELD** — every card's `onMouseDown` funnels here (it was `noteCardPress(e.position,
 	/// e.repeat_click_count)` at 31 sites, which dropped the modifiers on the floor).
 	void noteCardPress(const visage::MouseEvent& e) {
+		if (headless_) {
+			return;
+		}
 		// **A RIGHT-PRESS ON THE BARE HEAD OPENS THE SLOT MENU, the one the dots open** — in every host, because this is the one funnel. It
 		// takes a head control's own gesture only where there is none (a press on a mark falls through to what that mark does), only where the host
 		// bound a menu (the site centre has none), and it never arms a drag or a fold: it is the "..." press, from the title.
