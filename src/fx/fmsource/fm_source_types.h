@@ -118,6 +118,8 @@ enum class Param : int {
 	SampleOffset,
 	/// LAYER (appended): which of the file's layers a note plays, as a share of them all (see `layerAtShare`), taken when the note starts.
 	SampleLayer,
+	/// LAYER MODE (appended): Switch (a note plays one layer, taken as it starts) or Crossfade (Layer fades through them while a note sounds, two at a time). A note keeps the mode it started in.
+	SampleLayerMode,
 	kCount,
 };
 
@@ -138,6 +140,7 @@ inline constexpr const char* kSampleLoopNames[] = { "Off", "Forward", "Ping-pong
 inline constexpr device::ChoiceAlias kSampleLoopAliases[] = { { "On", "Forward" } };
 inline constexpr const char* kSamplePlayNames[] = { "Gated", "One-shot" };
 /// THE SAMPLE'S PLAY STYLE, stored by label: Keyed is how the sample has always played (the note's pitch, scaled by Key Follow), Fixed ignores the note and keeps the pitch cells, Raw plays the file as it is.
+inline constexpr const char* kSampleLayerModeNames[] = { "Switch", "Crossfade" };
 inline constexpr const char* kSamplePlayStyleNames[] = { "Keyed", "Fixed", "Raw" };
 
 /// THE RANGES, NAMED ONCE (the same numbers as the FM engine's slot controls).
@@ -214,6 +217,7 @@ struct Settings {
 	int samplePlayStyle = 0; ///< 0 Keyed, 1 Fixed, 2 Raw
 	float sampleOffset = 0.0f; ///< -1 .. 1, a share of the file the region slides by
 	float sampleLayer = 0.0f; ///< 0 .. 1, a share of the layers
+	int sampleLayerMode = 0; ///< 0 Switch, 1 Crossfade
 	std::array<Warp, kWarpSlots> warp {};
 
 	friend bool operator==(const Settings&, const Settings&) = default;
@@ -426,7 +430,11 @@ inline constexpr device::ParamDesc kParamDescs[] = {
      .gateControl = kKindControl, .gateMask = kSampleOnly, .centred = true},
     {.key = "fmsrc_smp_layer", .name = "Oscillator Sample Layer", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = false,
      .unit = device::Unit::Percent, .names = {}, .modulatable = true,
-     .tooltip = "Which layer a note plays. The travel is shared out evenly among the layers, first to last. A note takes its layer when it starts and keeps it, so a sweep or a random modulation gives each new note its own.",
+     .tooltip = "Which layer a note plays, first to last. A note takes its layer when it starts and keeps it, so a sweep or a random modulation gives each new note its own. With Crossfade on it fades from each layer to the next instead, while notes sound.",
+     .gateControl = kKindControl, .gateMask = kSampleOnly},
+    {.key = "fmsrc_smp_layer_mode", .name = "Oscillator Sample Layer Mode", .min = 0.0, .max = 1.0, .def = 0.0, .stepped = true,
+     .unit = device::Unit::Choice, .names = kSampleLayerModeNames, .modulatable = false,
+     .tooltip = "Crossfade: Layer fades from each layer to the next while notes sound, two at a time, and every layer keeps time from the start of the note. Switch: each note plays one layer. A note keeps the mode it started in.",
      .gateControl = kKindControl, .gateMask = kSampleOnly},
 };
 static_assert(std::size(kParamDescs) == static_cast<size_t>(Param::kCount));
@@ -442,6 +450,20 @@ static_assert(std::size(kParamDescs) == static_cast<size_t>(Param::kCount));
 /// **THE LAYER A SHARE OF THE TRAVEL PICKS** among `count` (0 with none): equal parts, so an even modulation is even among the layers; the top is the last one's.
 [[nodiscard]] inline int layerAtShare(float share, int count) noexcept {
 	return count > 1 ? std::clamp(static_cast<int>(share * static_cast<float>(count)), 0, count - 1) : 0;
+}
+/// **WHERE A SHARE OF THE TRAVEL STANDS WHEN LAYERS ARE CROSSFADED**, in layers from the first: a whole number is that layer alone, and the top is the last one's.
+/// Within a ten-thousandth of a layer it is on it (a float's share of the travel cannot name most of them exactly): the other would be 76 dB down.
+[[nodiscard]] inline double layerPosition(float share, int count) noexcept {
+	if (count < 2) {
+		return 0.0;
+	}
+	const double at = std::clamp(static_cast<double>(share), 0.0, 1.0) * static_cast<double>(count - 1);
+	const double whole = std::round(at);
+	return std::fabs(at - whole) < 1.0e-4 ? whole : at;
+}
+/// THE ONE LAYER TO SHOW, AND TO LOAD INTO, for a share in either mode: the one a note plays, or the louder of two.
+[[nodiscard]] inline int layerShown(float share, int count, bool crossfade) noexcept {
+	return crossfade ? static_cast<int>(std::lround(layerPosition(share, count))) : layerAtShare(share, count);
 }
 
 extern const device::AudioOps kAudioOps;
@@ -497,8 +519,13 @@ void adoptSample(void* storage) noexcept;
 struct LayerLatch {
 	uint64_t id = 0;
 	int at = 0;
+	bool crossfade = false; ///< the note started with layers to crossfade, and fades through them to its end
+	float share = 0.0f;     ///< where Layer stood at the last fresh taking
 };
-int latchLayer(const void* storage, LayerLatch& latch, float share, bool fresh) noexcept;
+/// How many layers the set in use has, and the id of one of them (0 out of range).
+[[nodiscard]] int adoptedLayerCount(const void* storage) noexcept;
+[[nodiscard]] uint64_t adoptedLayerId(const void* storage, int layer) noexcept;
+int latchLayer(const void* storage, LayerLatch& latch, float share, bool crossfade, bool fresh) noexcept;
 
 /// THE OSCILLATOR'S BODY: the imported table's bytes exactly as before when it holds no sample (so a patch without one is unchanged), and with a sample both, behind a small header:
 /// a 4-byte magic, then each half led by its u32 length. ONE NEUTRAL LAYER IS THAT SAME BODY. More layers, or settings on one, take a second magic: the table's half, the count, then each layer's settings

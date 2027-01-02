@@ -388,8 +388,9 @@ public:
 		}
 		const rack::Slot& heldOsc = lane(laneIndex)->engine().slotAtLane(at);
 		// An Oscillator of kind Wavetable reads its table exactly as the Wavetable device does: the built-in, or what its holder adopted at the drain.
-		const int layer = fmsource::latchLayer(heldOsc.storage.get(), layerLatch_[voice][laneIndex], s.sampleLayer, fresh);
-		c.slot[laneIndex] = fmsource::slotControlsOfOscillator(s, heldOsc.storage.get(), layer);
+		fmsource::LayerLatch& latch = layerLatch_[voice][laneIndex];
+		(void)fmsource::latchLayer(heldOsc.storage.get(), latch, s.sampleLayer, s.sampleLayerMode == 1, fresh);
+		c.slot[laneIndex] = fmsource::slotControlsOfNote(s, heldOsc.storage.get(), latch);
 		rightEars(laneIndex, at, voice, c.slot[laneIndex]);
 		fmsource::addWarpRoutes(c, laneIndex, s);
 		return true;
@@ -399,6 +400,7 @@ public:
 	/// for some voice (the knob is up, or any modulation route reaches it: the route's value is per voice, so the base cannot say). Valid after the lane's drain.
 	struct LaneStack {
 		int parts = 0;
+		int reads = 1; ///< a Sample's reads for each part: 2 where its layers are crossfaded
 		bool spread = false;
 		bool level = false; ///< a stereo route reaches its Level (one render, two gains)
 		bool rr = false;    ///< a stereo route reaches a control that makes it render once for each ear
@@ -426,7 +428,8 @@ public:
 		if (!s.enabled) {
 			return {};
 		}
-		LaneStack k { s.stackCount, s.stackSpread > 0.0f || reaches(static_cast<size_t>(fmsource::Param::StackSpread)) };
+		const bool fades = s.kind == static_cast<int>(fmsource::Kind::Sample) && s.sampleLayerMode == 1 && held.storage != nullptr && fmsource::adoptedLayerCount(held.storage.get()) > 1;
+		LaneStack k { s.stackCount, fades ? 2 : 1, s.stackSpread > 0.0f || reaches(static_cast<size_t>(fmsource::Param::StackSpread)) };
 		k.warp = s.warp;
 		k.level = held.stereoLive.test(static_cast<size_t>(fmsource::Param::Level));
 		if (s.kind == static_cast<int>(fmsource::Kind::Wavetable)) {
@@ -469,14 +472,15 @@ public:
 				}
 			}
 			dep[li] = dep[li] && k[li].parts > 0;
-			laneParts_[li] = k[li].parts;
+			laneParts_[li] = k[li].parts * k[li].reads;
 			laneEarsApart_[li] = dep[li];
-			sum += laneCost(k[li].parts, dep[li]);
+			sum += laneCost(laneParts_[li], dep[li]);
 		}
 		partsPerNote_.store(std::max(sum, 1), std::memory_order_relaxed);
 		stackWide_ = wide;
 		levelStereoLive_ = level;
 		rrStereoLive_ = anyRr;
+		// A SAMPLE WHOSE LAYERS ARE CROSSFADED reads two files a part, so its parts count twice as well.
 		// EACH LIVE VOICE COSTS WHAT IT RUNS NOW: its own parts (as its note started) by the lanes that render twice at this drain, so a stereo route appearing under held notes doubles them, and one going away gives it back.
 		for (size_t v = 0; v < kCostVoices; ++v) {
 			if (voiceCost_[v].load(std::memory_order_relaxed) > 0) {

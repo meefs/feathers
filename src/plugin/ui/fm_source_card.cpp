@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string_view>
 
 namespace feathers::ui {
@@ -442,7 +443,15 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		addChild(sampleLoop_.get());
 		// WHICH LAYER A NOTE PLAYS, from two layers up: the readout is its number of how many, and the plot shows its file.
 		sampleLayer_ = makeKnob(static_cast<size_t>(fsrc::Param::SampleLayer), "Layer");
-		sampleLayer_->setReadoutOverride([this] { return std::to_string(shownLayer() + 1) + " of " + std::to_string(layerCount()); });
+		sampleLayer_->setReadoutOverride([this] {
+			const double at = crossfades() ? fsrc::layerPosition(static_cast<float>(control(fsrc::Param::SampleLayer).value()), layerCount()) : static_cast<double>(shownLayer());
+			char says[48];
+			const bool whole = std::fabs(at - std::round(at)) < 0.05;
+			std::snprintf(says, sizeof says, whole ? "%.0f of %d" : "%.1f of %d", at + 1.0, layerCount());
+			return std::string(says);
+		});
+		sampleLayerMode_ = std::make_unique<SwitchChip>(control(fsrc::Param::SampleLayerMode), "Crossfade"); // two states: lit, Layer fades through the layers; dark, a note plays one
+		addChild(sampleLayerMode_.get());
 		sampleStyle_ = std::make_unique<SegmentedControl>(control(fsrc::Param::SamplePlayStyle), registry, std::span<const char* const>(fsrc::kSamplePlayStyleNames), notifier_);
 		addChild(sampleStyle_.get());
 	}
@@ -641,8 +650,10 @@ int FmSourceCard::layerCount() const {
 }
 
 int FmSourceCard::shownLayer() const {
-	return fsrc::layerAtShare(static_cast<float>(control(fsrc::Param::SampleLayer).value()), layerCount());
+	return fsrc::layerShown(static_cast<float>(control(fsrc::Param::SampleLayer).value()), layerCount(), crossfades());
 }
+
+bool FmSourceCard::crossfades() const { return control(fsrc::Param::SampleLayerMode).value() >= 0.5; }
 
 void FmSourceCard::resized() { layOut(); }
 
@@ -762,7 +773,7 @@ void FmSourceCard::layOut() {
 			top.setVisible(open && sample);
 			bottom.setVisible(open && sample);
 		};
-		// WITH LAYERS, THE LAYER KNOB STANDS BESIDE LEVEL, and Play and Reverse go down to the Loop's row.
+		// WITH LAYERS, THE LAYER KNOB STANDS BESIDE LEVEL, its mode under it in the Loop's row with Reverse, and Play goes down to the Root's.
 		stack(*sampleSpeed_, *sampleKeyFollow_, layered ? 2 : 1);
 		stack(*samplePlay_, *sampleReverse_, 2);
 		place(*sampleLayer_, 1, layered);
@@ -793,23 +804,30 @@ void FmSourceCard::layOut() {
 	if (sampleRoot_ != nullptr) {
 		sampleRoot_->setVisible(open && sample);
 		sampleLoop_->setVisible(open && sample);
+		sampleLayerMode_->setVisible(open && layered);
 		if (sample) {
 			if (layered) {
 				const float loop = std::floor((width - 2.0f * kBoxGap) * 0.4f);
-				const float play = std::floor((width - 2.0f * kBoxGap) * 0.32f);
+				const float fade = std::floor((width - 2.0f * kBoxGap) * 0.34f);
 				sampleLoop_->setBounds(left, y, loop, kBoxHeight);
-				samplePlay_->setBounds(left + loop + kBoxGap, y, play, kBoxHeight);
-				sampleReverse_->setBounds(left + loop + play + 2.0f * kBoxGap, y, width - loop - play - 2.0f * kBoxGap, kBoxHeight);
+				sampleLayerMode_->setBounds(left + loop + kBoxGap, y, fade, kBoxHeight); // right under the Layer knob, whose mode it is
+				sampleReverse_->setBounds(left + loop + fade + 2.0f * kBoxGap, y, width - loop - fade - 2.0f * kBoxGap, kBoxHeight);
 			}
 			else {
 				sampleLoop_->setBounds(left, y, width, kBoxHeight);
 			}
 			y += kBoxHeight + kRowGap;
-			const float root = std::floor((width - kBoxGap) * 0.5f);
+			// [Root | Poly], and with layers Play, at the row's end.
+			const float play = layered ? std::floor((width - 2.0f * kBoxGap) * 0.4f) : 0.0f;
+			const float rest = layered ? width - play - kBoxGap : width;
+			const float root = poly_ != nullptr || !layered ? std::floor((rest - kBoxGap) * 0.5f) : rest;
 			sampleRoot_->setBounds(left, y, root, kBoxHeight);
 			if (poly_ != nullptr) {
-				poly_->setBounds(left + root + kBoxGap, y, width - root - kBoxGap, kBoxHeight);
+				poly_->setBounds(left + root + kBoxGap, y, rest - root - kBoxGap, kBoxHeight);
 				poly_->setVisible(open);
+			}
+			if (layered) {
+				samplePlay_->setBounds(left + rest + kBoxGap, y, play, kBoxHeight);
 			}
 			y += kBoxHeight + kRowGap;
 		}
@@ -1390,7 +1408,7 @@ std::vector<fsrc::Param> FmSourceCard::addressedParamsForTest() const {
 	return { fsrc::Param::Enabled, fsrc::Param::Kind, fsrc::Param::Sine, fsrc::Param::Triangle, fsrc::Param::Saw, fsrc::Param::Square, fsrc::Param::PitchOct, fsrc::Param::PitchSemi,
 		     fsrc::Param::Coarse, fsrc::Param::Fine, fsrc::Param::Level, fsrc::Param::Phase, fsrc::Param::Color, fsrc::Param::Octave, fsrc::Param::Warp1Type, fsrc::Param::Warp1Amount, fsrc::Param::Warp1Var, fsrc::Param::Warp1In, fsrc::Param::Warp2Type, fsrc::Param::Warp2Var, fsrc::Param::Warp2Amount, fsrc::Param::Warp2In, fsrc::Param::RatioNum, fsrc::Param::RatioDen, fsrc::Param::StackCount, fsrc::Param::StackDetune, fsrc::Param::StackSpread, fsrc::Param::Table, fsrc::Param::Position, fsrc::Param::RemoveFund, fsrc::Param::FrameNorm, fsrc::Param::Poly,
 		     fsrc::Param::SampleRoot, fsrc::Param::SampleStart, fsrc::Param::SampleEnd, fsrc::Param::SampleLoop, fsrc::Param::SamplePlay, fsrc::Param::SampleLoopStart, fsrc::Param::SampleLoopEnd,
-		     fsrc::Param::SampleCrossfade, fsrc::Param::SampleFadeIn, fsrc::Param::SampleFadeOut, fsrc::Param::SampleSpeed, fsrc::Param::SampleReverse, fsrc::Param::SampleKeyFollow, fsrc::Param::SamplePlayStyle, fsrc::Param::SampleOffset, fsrc::Param::SampleLayer };
+		     fsrc::Param::SampleCrossfade, fsrc::Param::SampleFadeIn, fsrc::Param::SampleFadeOut, fsrc::Param::SampleSpeed, fsrc::Param::SampleReverse, fsrc::Param::SampleKeyFollow, fsrc::Param::SamplePlayStyle, fsrc::Param::SampleOffset, fsrc::Param::SampleLayer, fsrc::Param::SampleLayerMode };
 }
 
 visage::Frame* FmSourceCard::frameOfForTest(size_t index) const {
@@ -1449,6 +1467,9 @@ visage::Frame* FmSourceCard::frameOfForTest(size_t index) const {
 	}
 	if (index == static_cast<size_t>(fsrc::Param::SampleLayer) && sampleLayer_ != nullptr) {
 		return sampleLayer_.get();
+	}
+	if (index == static_cast<size_t>(fsrc::Param::SampleLayerMode) && sampleLayerMode_ != nullptr) {
+		return sampleLayerMode_.get();
 	}
 	if (index == static_cast<size_t>(fsrc::Param::SamplePlayStyle) && sampleStyle_ != nullptr) {
 		return sampleStyle_.get();
@@ -1513,6 +1534,7 @@ visage::Frame* FmSourceCard::widgetForTest(fsrc::Param p) const {
 	case fsrc::Param::SamplePlayStyle: return sampleStyle_.get();
 	case fsrc::Param::SampleOffset: return sampleStrip_.get();
 	case fsrc::Param::SampleLayer: return sampleLayer_.get();
+	case fsrc::Param::SampleLayerMode: return sampleLayerMode_.get();
 	case fsrc::Param::Warp1Type:
 	case fsrc::Param::Warp1Var:
 	case fsrc::Param::Warp1In:

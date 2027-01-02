@@ -778,3 +778,296 @@ TEST_CASE("sampler Layer: a held note's layer removed gives way to the one Layer
 	CHECK(layerHeard(render([](Osc& o) { REQUIRE(loadBody(o.storage, bodyOf(o.storage))); })) == 1);
 	CHECK(layerHeard(render([](Osc& o) { REQUIRE(fs::removeSampleLayer(o.storage, 1)); })) == 0);
 }
+
+namespace {
+
+/// FOUR LAYERS IN CROSSFADE, a tone each (the three above and 2080 Hz), on a raw oscillator. `tuned` gives the third a speed, a tune and a gain of its own.
+struct Four {
+	Three three;
+	ToneFile d { { 2080.0 } };
+	void into(Osc& o, float mode = 1.0f) const {
+		three.into(o);
+		REQUIRE(fs::loadSample(o.storage, d.path, 3).ok);
+		o.set(P::SampleLayerMode, mode);
+	}
+};
+constexpr double kFourHz[4] = { 320.0, 800.0, 1280.0, 2080.0 };
+/// A NOTE of `blocks` of 64 with `at(block)` called before each: the left ear.
+std::vector<float> noteWith(const std::function<void(Osc&)>& before, int blocks, const std::function<void(Osc&, int)>& at) {
+	Osc o;
+	before(o);
+	std::vector<float> out;
+	o.run(1, out);
+	o.note(64.0f, false);
+	o.note(64.0f, true);
+	out.clear();
+	for (int b = 0; b < blocks; ++b) {
+		at(o, b);
+		o.run(1, out);
+	}
+	return ear(out, 0);
+}
+/// THE LARGEST DIFFERENCE from `from` on.
+double worstFrom(const std::vector<float>& a, const std::vector<float>& b, size_t from) {
+	REQUIRE(a.size() == b.size());
+	double w = 0.0;
+	for (size_t i = from; i < a.size(); ++i) {
+		w = std::max(w, std::fabs(static_cast<double>(a[i]) - static_cast<double>(b[i])));
+	}
+	return w;
+}
+double loudestFrom(const std::vector<float>& a, size_t from) { return worstFrom(a, std::vector<float>(a.size(), 0.0f), from); }
+
+} // namespace
+
+TEST_CASE("sampler Crossfade: Layer stands between two layers at equal power, and on a layer plays it alone, the bits a switched note makes") {
+	const Four files;
+	const auto still = [](Osc&, int) {};
+	const auto at = [&](float mode, float share) {
+		return noteWith([&](Osc& o) { files.into(o, mode); o.set(P::SampleLayer, share); }, 70, still);
+	};
+	std::array<double, 4> full {};
+	for (int k = 0; k < 4; ++k) {
+		CAPTURE(k);
+		const std::vector<float> alone = at(0.0f, (static_cast<float>(k) + 0.5f) / 4.0f);
+		full[static_cast<size_t>(k)] = toneIn(alone, kFourHz[k]);
+		REQUIRE(full[static_cast<size_t>(k)] > 0.45);
+		CHECK(at(1.0f, static_cast<float>(k) / 3.0f) == alone);
+	}
+	// (position in layers, the levels of the four)
+	const double half = std::sqrt(0.5);
+	const std::vector<std::pair<double, std::array<double, 4>>> want { { 0.5, { half, half, 0.0, 0.0 } }, { 1.0 / 3.0, { std::sqrt(0.75), 0.5, 0.0, 0.0 } }, { 1.5, { 0.0, half, half, 0.0 } },
+		                                                               { 2.0 + 2.0 / 3.0, { 0.0, 0.0, 0.5, std::sqrt(0.75) } } };
+	for (const auto& [position, levels] : want) {
+		CAPTURE(position);
+		const std::vector<float> out = at(1.0f, static_cast<float>(position / 3.0));
+		for (size_t k = 0; k < 4; ++k) {
+			CAPTURE(k);
+			CHECK(std::fabs(toneIn(out, kFourHz[k]) / full[k] - levels[k]) < 0.002);
+		}
+	}
+}
+
+TEST_CASE("sampler Crossfade: wherever Layer comes from under a held note, what is heard is what a note that stood there from the start plays: every layer keeps the note's time, with its own speed, tune and gain") {
+	const Four files;
+	for (const float style : { 2.0f, 0.0f }) {
+		CAPTURE(style);
+		const auto set = [&](Osc& o) {
+			files.into(o);
+			o.set(P::SamplePlayStyle, style);
+			o.set(P::SampleLoop, 1.0f);
+			feathers::fx::sampler::LayerSettings l;
+			l.speed = 0.75f;
+			l.semitones = 7.0f;
+			l.gainDb = -6.0f;
+			l.start = 0.1f;
+			REQUIRE(fs::setSampleLayerSettings(o.storage, 2, l));
+		};
+		// From between the first two; beside it, onto one of them, and to a pair neither reader holds.
+		for (const float to : { 1.0f / 3.0f, 0.5f, 2.5f / 3.0f, 2.0f / 3.0f, 1.0f }) {
+			CAPTURE(to);
+			const std::vector<float> there = noteWith([&](Osc& o) { set(o); o.set(P::SampleLayer, to); }, 110, [](Osc&, int) {});
+			const std::vector<float> moved = noteWith([&](Osc& o) { set(o); o.set(P::SampleLayer, 0.5f / 3.0f); }, 110, [&](Osc& o, int b) {
+				if (b == 30) {
+					o.set(P::SampleLayer, to);
+				}
+			});
+			REQUIRE(loudestFrom(there, 64 * 70) > 0.1);
+			REQUIRE(worstFrom(there, moved, 0) > 0.1); // it did stand elsewhere
+			CHECK(worstFrom(there, moved, 64 * 70) < 2.0e-3);
+		}
+	}
+}
+
+TEST_CASE("sampler Crossfade: Layer swept, and thrown, through the layers never steps the sound") {
+	const Four files;
+	const auto steepest = [](const std::vector<float>& x) {
+		double w = 0.0;
+		for (size_t i = 1; i < x.size(); ++i) {
+			w = std::max(w, std::fabs(static_cast<double>(x[i]) - static_cast<double>(x[i - 1])));
+		}
+		return w;
+	};
+	const auto set = [&](Osc& o) { files.into(o); o.set(P::SampleLoop, 1.0f); };
+	// The steepest a pair can be by itself: the two highest tones at half of full amplitude, equal power; and a little for the ramp.
+	const double tones = 0.5 * 2.0 * 3.14159265358979323846 / 48000.0 * std::hypot(1280.0, 2080.0);
+	CHECK(steepest(noteWith(set, 300, [](Osc& o, int b) { o.set(P::SampleLayer, static_cast<float>(b) / 299.0f); })) < tones + 0.03);
+	// Thrown every four blocks, and every block: between the ends of the travel, both readers busy.
+	for (const int every : { 1, 4 }) {
+		CAPTURE(every);
+		const std::vector<float> thrown = noteWith(set, 300, [&](Osc& o, int b) {
+			constexpr float kStops[5] = { 0.5f / 3.0f, 2.5f / 3.0f, 1.4f / 3.0f, 1.0f, 0.0f };
+			o.set(P::SampleLayer, kStops[static_cast<size_t>(b / every) % 5]);
+		});
+		CHECK(steepest(thrown) < tones + 0.05);
+	}
+}
+
+TEST_CASE("sampler Crossfade: a handover between pairs is the same however the blocks are cut") {
+	const Four files;
+	const auto render = [&](int block) {
+		Osc o;
+		files.into(o);
+		o.set(P::SampleLayer, 0.5f / 3.0f);
+		std::vector<float> warm;
+		o.run(1, warm);
+		o.note(64.0f, false);
+		o.note(64.0f, true);
+		std::vector<float> out;
+		for (const float to : { 0.5f / 3.0f, 2.5f / 3.0f, 0.4f / 3.0f }) {
+			o.set(P::SampleLayer, to);
+			for (int done = 0; done < 1536;) {
+				const int n = std::min(block, 1536 - done);
+				std::vector<float> l(static_cast<size_t>(n), 0.0f);
+				std::vector<float> r(static_cast<size_t>(n), 0.0f);
+				fs::kAudioOps.processStereo(o.storage, l.data(), r.data(), n);
+				out.insert(out.end(), l.begin(), l.end());
+				done += n;
+			}
+		}
+		return out;
+	};
+	const std::vector<float> whole = render(256);
+	CHECK(render(64) == whole);
+	CHECK(render(17) == whole);
+	CHECK(render(1) == whole);
+}
+
+TEST_CASE("sampler Crossfade: a layer that has ended leaves the other sounding, in its time; a One-shot holds the voice until both have") {
+	const Four files;
+	const auto set = [&](Osc& o) {
+		files.into(o);
+		feathers::fx::sampler::LayerSettings brief;
+		brief.end = 0.1f; // 600 frames of 6000
+		REQUIRE(fs::setSampleLayerSettings(o.storage, 2, brief));
+		o.set(P::SamplePlay, 1.0f);
+	};
+	// The third ends at 600; Layer goes to the last at 1920, which has been running all along, and ends at 6000.
+	const std::vector<float> there = noteWith([&](Osc& o) { set(o); o.set(P::SampleLayer, 1.0f); }, 110, [](Osc&, int) {});
+	const std::vector<float> moved = noteWith([&](Osc& o) { set(o); o.set(P::SampleLayer, 2.0f / 3.0f); }, 110, [](Osc& o, int b) {
+		if (b == 20) {
+			CHECK(fs::kAudioOps.voicePlaying(o.storage, 0));
+		}
+		if (b == 30) {
+			o.set(P::SampleLayer, 1.0f);
+		}
+		if (b == 108) {
+			CHECK_FALSE(fs::kAudioOps.voicePlaying(o.storage, 0));
+		}
+	});
+	CHECK(loudestFrom(std::vector<float>(moved.begin() + 64 * 16, moved.begin() + 64 * 30), 0) == 0.0);
+	REQUIRE(loudestFrom(there, 64 * 60) > 0.4);
+	CHECK(worstFrom(there, moved, 64 * 50) < 1.0e-4);
+	CHECK(loudestFrom(moved, 64 * 104) == 0.0);
+}
+
+TEST_CASE("sampler Crossfade: a layer taken out of a held note's pair, and the set it was in freed, leaves the note on the layers there are") {
+	const Four files;
+	const auto set = [&](Osc& o) { files.into(o); o.set(P::SampleLoop, 1.0f); };
+	// Between the second and the third; the second goes, so half way along three is the third, alone.
+	const std::vector<float> out = noteWith([&](Osc& o) { set(o); o.set(P::SampleLayer, 0.5f); }, 110, [](Osc& o, int b) {
+		if (b == 30) {
+			REQUIRE(fs::removeSampleLayer(o.storage, 1));
+		}
+		if (b == 31) {
+			fs::kAudioOps.service(o.storage);
+		}
+	});
+	const std::vector<float> there = noteWith([&](Osc& o) { set(o); o.set(P::SampleLayer, 2.0f / 3.0f); }, 110, [](Osc&, int) {});
+	CHECK(worstFrom(there, out, 64 * 70) < 1.0e-4);
+	REQUIRE(loudestFrom(there, 64 * 70) > 0.4);
+}
+
+TEST_CASE("sampler Crossfade: a note keeps the mode it started in; the next takes the new one") {
+	const Four files;
+	const auto note = [&](float first, float then) {
+		return noteWith([&](Osc& o) { files.into(o, first); o.set(P::SampleLayer, 0.5f / 3.0f); }, 70, [&](Osc& o, int b) {
+			if (b == 8) {
+				o.set(P::SampleLayerMode, then);
+			}
+			if (b == 12) {
+				o.set(P::SampleLayer, 1.0f / 3.0f);
+			}
+		});
+	};
+	CHECK(note(0.0f, 1.0f) == note(0.0f, 0.0f));
+	CHECK(note(1.0f, 0.0f) == note(1.0f, 1.0f));
+	CHECK(note(0.0f, 0.0f) != note(1.0f, 1.0f));
+}
+
+TEST_CASE("sampler Crossfade: a voice rendered in stages, as a lane with devices between its oscillators is, makes the same handover to the bit") {
+	const Four files;
+	Osc o;
+	files.into(o);
+	const auto controls = [&](float share) {
+		o.set(P::SampleLayer, share);
+		feathers::fmx::Controls c = LaneVoice::controls(o);
+		fs::LayerLatch latch;
+		const fs::Settings s = fs::stateOf(o.row, o.row.size());
+		(void)fs::latchLayer(o.storage, latch, s.sampleLayer, true, true);
+		c.slot[0] = fs::slotControlsOfNote(s, o.storage, latch);
+		return c;
+	};
+	const auto render = [&](bool staged) {
+		auto v = std::make_unique<feathers::fmx::Voice>();
+		v->setSampleRate(48000.0);
+		v->reset();
+		v->setControls(controls(0.5f / 3.0f));
+		v->noteOn(440.0, 1);
+		std::vector<float> out;
+		for (const auto& [to, length] : { std::pair { 0.4f / 3.0f, 500 }, std::pair { 2.5f / 3.0f, 1500 }, std::pair { 0.6f / 3.0f, 1500 } }) {
+			v->setControls(controls(to)); // the second: a ramp as long as the 500 samples since the last change: its end is no edge of a window or a block
+			for (int done = 0; done < length;) {
+				const int n = std::min(staged ? std::min(feathers::fmx::kMaxHost, v->hostRoomInWindow()) : feathers::fmx::kMaxHost, length - done);
+				std::vector<float> l(static_cast<size_t>(n), 0.0f);
+				if (staged) {
+					REQUIRE(v->beginCall(l.data(), nullptr, n, false, false));
+					v->renderSlots(feathers::fmx::kSlots - 1, 0);
+					v->endCall();
+				}
+				else {
+					v->renderMono(l.data(), n);
+				}
+				out.insert(out.end(), l.begin(), l.end());
+				done += n;
+			}
+		}
+		return out;
+	};
+	const std::vector<float> whole = render(false);
+	CHECK(loudestFrom(whole, 200) > 0.2);
+	const std::vector<float> staged = render(true);
+	REQUIRE(staged.size() == whole.size());
+	const auto differs = std::mismatch(whole.begin(), whole.end(), staged.begin()).first - whole.begin();
+	CHECK(differs == static_cast<std::ptrdiff_t>(whole.size())); // the first sample that is not the same bits: none
+	CHECK(worstFrom(whole, staged, 0) == 0.0);
+}
+
+TEST_CASE("sampler Crossfade: on a layer with a tune, speed, gain and trim of its own, a note sounds as a switched one on that layer does, in every play style") {
+	const Four files;
+	for (const float style : { 0.0f, 1.0f, 2.0f }) {
+		CAPTURE(style);
+		const auto at = [&](float mode, float share, bool own) {
+			return noteWith([&](Osc& o) {
+				files.into(o, mode);
+				o.set(P::SamplePlayStyle, style);
+				o.set(P::SampleLoop, 1.0f);
+				o.set(P::SampleSpeed, 1.25f);
+				if (own) {
+					feathers::fx::sampler::LayerSettings l;
+					l.semitones = 7.0f;
+					l.cents = -20.0f;
+					l.speed = -0.75f;
+					l.gainDb = -6.0f;
+					l.start = 0.1f;
+					REQUIRE(fs::setSampleLayerSettings(o.storage, 2, l));
+				}
+				o.set(P::SampleLayer, share);
+			}, 90, [](Osc&, int) {});
+		};
+		const std::vector<float> switched = at(0.0f, 0.6f, true);
+		REQUIRE(loudestFrom(switched, 0) > 0.2);
+		REQUIRE(worstFrom(switched, at(0.0f, 0.6f, false), 0) > 0.2);
+		CHECK(worstFrom(switched, at(1.0f, 2.0f / 3.0f, true), 0) < 1.0e-3);
+	}
+}

@@ -359,6 +359,7 @@ private:
 	/// HOW MANY LAYERS THE SAMPLE HAS, and the one Layer's set value stands on: the one the plot and the name show, and a load replaces.
 	[[nodiscard]] int layerCount() const;
 	[[nodiscard]] int shownLayer() const;
+	[[nodiscard]] bool crossfades() const; ///< Layer Mode is Crossfade
 	struct DrawnSample {
 		uint64_t serial = 0;
 		std::string line;
@@ -402,6 +403,7 @@ private:
 	/// THE SAMPLE'S PLAY STYLE (Keyed, Fixed, Raw): every choice on the face, under the pitch rows of the Sample kind.
 	std::unique_ptr<SegmentedControl> sampleStyle_;
 	std::unique_ptr<Knob> sampleLayer_; ///< which layer a note plays: shown from two layers up
+	std::unique_ptr<SwitchChip> sampleLayerMode_; ///< and whether it fades through them: shown with it
 	std::array<std::unique_ptr<FmWarpBox>, fx::fmsource::kWarpSlots> warpBox_;
 	std::array<std::unique_ptr<Knob>, fx::fmsource::kWarpSlots> warpAmount_;
 	std::array<bool, fx::fmsource::kWarpSlots> amountLive_ {};

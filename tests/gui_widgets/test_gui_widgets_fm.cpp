@@ -172,11 +172,11 @@ std::set<fs::Param> cardShows(int kind) {
 	return out;
 }
 
-constexpr std::array<fs::Param, 40> kCardParams { fs::Param::Warp1Type, fs::Param::Warp1Amount, fs::Param::Warp1In, fs::Param::Warp2Type, fs::Param::Warp2Amount, fs::Param::Warp2In, fs::Param::Kind, fs::Param::Sine, fs::Param::Triangle, fs::Param::Saw, fs::Param::Square, fs::Param::PitchOct, fs::Param::PitchSemi, fs::Param::Coarse, fs::Param::Fine,
+constexpr std::array<fs::Param, 41> kCardParams { fs::Param::Warp1Type, fs::Param::Warp1Amount, fs::Param::Warp1In, fs::Param::Warp2Type, fs::Param::Warp2Amount, fs::Param::Warp2In, fs::Param::Kind, fs::Param::Sine, fs::Param::Triangle, fs::Param::Saw, fs::Param::Square, fs::Param::PitchOct, fs::Param::PitchSemi, fs::Param::Coarse, fs::Param::Fine,
 	                                               fs::Param::Level, fs::Param::Phase, fs::Param::Color, fs::Param::Octave, fs::Param::RatioNum, fs::Param::RatioDen, fs::Param::StackCount, fs::Param::StackDetune, fs::Param::StackSpread,
 	                                               fs::Param::SampleRoot, fs::Param::SampleStart, fs::Param::SampleEnd, fs::Param::SampleLoop, fs::Param::SamplePlay, fs::Param::SampleLoopStart,
 	                                               fs::Param::SampleLoopEnd, fs::Param::SampleCrossfade, fs::Param::SampleFadeIn, fs::Param::SampleFadeOut, fs::Param::SampleSpeed, fs::Param::SampleReverse,
-	                                               fs::Param::SampleKeyFollow, fs::Param::SamplePlayStyle, fs::Param::SampleOffset, fs::Param::SampleLayer };
+	                                               fs::Param::SampleKeyFollow, fs::Param::SamplePlayStyle, fs::Param::SampleOffset, fs::Param::SampleLayer, fs::Param::SampleLayerMode };
 /// THE KINDS THE CARD CASES WALK (the Wavetable has its own cases): Basic Shapes, Noise, Sub and Sample.
 constexpr std::array<int, 4> kCardKinds { 0, 1, 2, static_cast<int>(fs::Kind::Sample) };
 
@@ -274,8 +274,9 @@ TEST_CASE("fm stage: the oscillator in front is an ordinary card that shows its 
 		}
 	}
 	// ALL BUT THE LAYER, which one layer has no use for: "fm card: Layer" shows it from two up.
-	CHECK(everShown.size() == kCardParams.size() - 1);
+	CHECK(everShown.size() == kCardParams.size() - 2); // Layer and its mode wait for a second layer
 	CHECK(everShown.count(fs::Param::SampleLayer) == 0);
+	CHECK(everShown.count(fs::Param::SampleLayerMode) == 0);
 }
 
 TEST_CASE("fm stage: the card's controls sit inside it and clear of one another, at the explore stage's size, the perform stage's and the editor's own narrow slot (375 px, stacked), in every kind") {
@@ -4734,8 +4735,11 @@ TEST_CASE("fm card: Layer — no knob for one layer; from two up it stands besid
 		void* storage = f.head.lane(0)->containerSurfaceOf(f.head.source(0));
 		auto* knob = dynamic_cast<feathers::ui::Knob*>(card->widgetForTest(P::SampleLayer));
 		REQUIRE(knob != nullptr);
+		visage::Frame* mode = card->widgetForTest(P::SampleLayerMode);
+		REQUIRE(mode != nullptr);
 		(void)card->updateContent();
 		CHECK_FALSE(knob->isVisible());
+		CHECK_FALSE(mode->isVisible());
 		const float before = card->laneHeightAt(card->width());
 		// A SECOND FILE, half as long as the fixture's, as a layer of its own.
 		const std::string second = (std::filesystem::temp_directory_path() / ("feathers-card-layer-" + std::to_string(::getpid()) + ".wav")).string();
@@ -4746,9 +4750,11 @@ TEST_CASE("fm card: Layer — no knob for one layer; from two up it stands besid
 		REQUIRE(shorter < longer);
 		(void)card->updateContent();
 		CHECK(knob->isVisible());
+		CHECK(mode->isVisible());
 		CHECK(card->laneHeightAt(card->width()) == before);
 		std::vector<visage::Frame*> frames = sampleFrames(*card);
 		frames.push_back(knob);
+		frames.push_back(mode);
 		frames.push_back(card->widgetForTest(P::Level));
 		for (size_t i = 0; i < frames.size(); ++i) {
 			const visage::Bounds b = frames[i]->bounds();
@@ -4776,6 +4782,19 @@ TEST_CASE("fm card: Layer — no knob for one layer; from two up it stands besid
 		};
 		stands(0.0, 0, "1 of 2");
 		stands(0.75, 1, "2 of 2");
+		// IN CROSSFADE it stands between them, and what is shown is the louder.
+		f.head.setSource(0, P::SampleLayerMode, 1.0);
+		stands(0.0, 0, "1 of 2");
+		stands(0.4, 0, "1.4 of 2");
+		stands(0.6, 1, "1.6 of 2");
+		stands(1.0, 1, "2 of 2");
+		// WITH THREE the two modes part: at 0.3 a switched note plays the first, and a crossfade stands nearer the second.
+		REQUIRE(fs::loadSample(storage, feathers::test::fixtureSamplePath(), 2).ok);
+		stands(0.3, 1, "1.6 of 3");
+		f.head.setSource(0, P::SampleLayerMode, 0.0);
+		stands(0.3, 0, "1 of 3");
+		REQUIRE(fs::removeSampleLayer(storage, 2));
+		stands(0.75, 1, "2 of 2");
 		// A LOAD REPLACES THE LAYER SHOWN and no other.
 		const std::string first = fs::sampleName(storage, 0);
 		REQUIRE(card->loadSampleFile(feathers::test::fixtureSamplePath()));
@@ -4786,6 +4805,7 @@ TEST_CASE("fm card: Layer — no knob for one layer; from two up it stands besid
 		REQUIRE(fs::removeSampleLayer(storage, 0));
 		(void)card->updateContent();
 		CHECK_FALSE(knob->isVisible());
+		CHECK_FALSE(mode->isVisible());
 		CHECK(card->sampleStripForTest()->peaksForTest() == fs::samplePeaks(storage, 0));
 		std::filesystem::remove(second);
 	}
@@ -4926,12 +4946,14 @@ TEST_CASE("fm card: captures of a Sample oscillator's card: open with a file in 
 		double fadeIn = -11.0;
 		double fadeOut = -8.97;
 		int layers = 1;
+		bool crossfade = false;
 		size_t held = 0; ///< files held over the plot
 	};
 	Shot layered { "fm_sample_layers", true, 2, false, false };
 	layered.layers = 5;
 	Shot layeredRack { "fm_sample_layers_rack", true, 2, false, true };
 	layeredRack.layers = 5;
+	layeredRack.crossfade = true;
 	Shot heldOne = layered;
 	heldOne.name = "fm_sample_held_one";
 	heldOne.held = 1;
@@ -4967,7 +4989,8 @@ TEST_CASE("fm card: captures of a Sample oscillator's card: open with a file in 
 		}
 		for (int layer = 1; layer < s.layers; ++layer) {
 			REQUIRE(fs::loadSample(f.head.lane(0)->containerSurfaceOf(f.head.source(0)), feathers::test::fixtureSamplePath(), layer).ok);
-			f.head.setSource(0, fs::Param::SampleLayer, 0.5);
+			f.head.setSource(0, fs::Param::SampleLayer, s.crossfade ? 0.4 : 0.5);
+			f.head.setSource(0, fs::Param::SampleLayerMode, s.crossfade ? 1.0 : 0.0);
 		}
 		f.head.setSource(0, fs::Param::SampleStart, s.start);
 		f.head.setSource(0, fs::Param::SampleEnd, s.end);

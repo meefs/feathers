@@ -383,7 +383,7 @@ RackViewAdapter::SampleDrop RackViewAdapter::dropSampleOnKey(int key, const std:
 			says = added.says;
 		}
 		else {
-			const int layer = fsrc::layerAtShare(lead.bridge->fieldAt(lead.id, static_cast<size_t>(fsrc::Param::SampleLayer)), count);
+			const int layer = fsrc::layerShown(lead.bridge->fieldAt(lead.id, static_cast<size_t>(fsrc::Param::SampleLayer)), count, lead.bridge->fieldAt(lead.id, static_cast<size_t>(fsrc::Param::SampleLayerMode)) >= 0.5f);
 			if (const fsrc::SampleLoad read = fsrc::loadSample(lead.storage, paths.front(), layer); !read.ok) {
 				return { kNoChain, "Not loaded: " + read.reason };
 			}

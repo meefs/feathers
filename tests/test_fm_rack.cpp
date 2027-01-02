@@ -1978,3 +1978,58 @@ TEST_CASE("scenes stepped: a host that publishes weights but serves no winner le
 	CHECK(rig.landed(0, id, controlOfKey("fmsrc_level")) == 0.75f); // the blend still lands
 	CHECK(rig.engine(0).sceneWinnerForTest() == 255);
 }
+
+TEST_CASE("fm rack: with Crossfade a route moves Layer through the layers under a held note, each voice by its own value, and such a lane costs its parts twice") {
+	Holder h(2);
+	fs::Settings s;
+	s.kind = static_cast<int>(fs::Kind::Sample);
+	s.level = 0.7f;
+	s.sampleLoopMode = 1;
+	s.sampleLayerMode = 1;
+	const DeviceInstanceId id = h.seat(0, s);
+	feathers::rack::RackBridge* b = fr::laneOf(h.storage, 0)->bridge();
+	void* osc = b->containerSurfaceOf(id);
+	REQUIRE(fs::loadSample(osc, feathers::test::fixtureSamplePath(), 0).ok);
+	b->drain();
+	feathers::device::NoteContext note;
+	note.pitchSemitones = 60.0f;
+	note.gate = true;
+	feathers::rack::InnerChain* lane = fr::laneOf(h.storage, 0);
+	b->setRouteAmount(feathers::device::Source::core(0), feathers::device::Destination::control(id, static_cast<size_t>(fs::Param::SampleLayer)), 1.0f);
+	const auto render = [&](float before, float after) {
+		std::vector<float> out(64 * 48, 0.0f);
+		std::vector<float> r(64);
+		b->drain();
+		lane->engine().setMacro(0, before);
+		fr::kAudioOps.resetVoice(h.storage, 0);
+		for (size_t i = 0; i < 48; ++i) {
+			if (i == 16) {
+				lane->engine().setMacro(0, after);
+			}
+			fr::kAudioOps.beginPerVoiceBlock(h.storage);
+			std::fill(r.begin(), r.end(), 0.0f);
+			fr::kAudioOps.processVoice(h.storage, 0, out.data() + 64 * i, r.data(), 64, note);
+		}
+		return out;
+	};
+	const std::vector<float> one = render(0.0f, 0.0f); // one layer: a plain sample
+	const int plain = fr::partsPerNote(h.storage);
+	REQUIRE(fs::loadSample(osc, feathers::test::fixtureSamplePath(), 1).ok);
+	feathers::fx::sampler::LayerSettings quiet;
+	quiet.gainDb = -20.0f;
+	REQUIRE(fs::setSampleLayerSettings(osc, 1, quiet));
+	// THE SAME FILE IN BOTH LAYERS, the second at a tenth, so the two add sample by sample: the gain is cos + sin / 10 of a quarter turn by Layer.
+	for (const auto& [to, gain] : { std::pair { 0.0f, 1.0 }, std::pair { 0.5f, std::sqrt(0.5) * 1.1 }, std::pair { 1.0f, 0.1 } }) {
+		CAPTURE(to);
+		const std::vector<float> out = render(0.0f, to);
+		double worst = 0.0;
+		float peak = 0.0f;
+		for (size_t n = 64 * 36; n < out.size(); ++n) {
+			worst = std::max(worst, std::fabs(static_cast<double>(out[n]) - gain * static_cast<double>(one[n])));
+			peak = std::max(peak, std::fabs(one[n]));
+		}
+		REQUIRE(peak > 0.05f);
+		CHECK(worst < 1.0e-5);
+	}
+	CHECK(fr::partsPerNote(h.storage) == 2 * plain);
+}

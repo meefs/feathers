@@ -91,7 +91,7 @@ struct OpsFmSource : wavetable::UserHolder {
 		}
 		// ALONE (outside an FM lane) THE OSCILLATOR PLAYS ITS OWN SAMPLE, adopted at its block's start (`process`); an imported table is still silent here, as the Wavetable device's is (no
 		// table is adopted outside a holder, so the adopted table is none).
-		c.slot[0] = slotControlsOfOscillator(state, this, layer.at);
+		c.slot[0] = slotControlsOfNote(state, this, layer);
 		c.master = 1.0f;
 		c.width = 0.0f;
 		c.snap = false;
@@ -118,8 +118,8 @@ struct OpsFmSource : wavetable::UserHolder {
 		}
 		if (layerPending) {
 			LayerLatch now;
-			(void)latchLayer(this, now, state.sampleLayer, true);
-			if (now.id != layer.id) {
+			(void)latchLayer(this, now, state.sampleLayer, state.sampleLayerMode == 1, true);
+			if (now.crossfade != layer.crossfade || (now.crossfade ? now.share != layer.share : now.id != layer.id)) {
 				const bool up = released;
 				begin();
 				if (up) {
@@ -132,10 +132,11 @@ struct OpsFmSource : wavetable::UserHolder {
 	}
 	/// THE CONTROLS FOR THE VOICE (`controlsOf`), noting whether they need the two ears.
 	[[nodiscard]] fmx::Controls controlsForVoice() {
-		(void)latchLayer(this, layer, state.sampleLayer, layerPending);
+		(void)latchLayer(this, layer, state.sampleLayer, state.sampleLayerMode == 1, layerPending);
 		const fmx::Controls c = controlsOf();
 		const fmx::SlotControls& own = c.slot[0];
-		stereo = stereo || (own.kind == fmx::Kind::Sample && own.sample.usable() && own.sample.channels == 2) || (own.parts > 1 && own.spread > 0.0f);
+		const auto twoEars = [](const fmx::SampleView& v) { return v.usable() && v.channels == 2; };
+		stereo = stereo || (own.kind == fmx::Kind::Sample && (twoEars(own.sample) || (own.layered && twoEars(own.other.sample)))) || (own.parts > 1 && own.spread > 0.0f);
 		return c;
 	}
 
@@ -365,7 +366,13 @@ const sampler::SampleData* setInUse(const void* storage) noexcept {
 }
 } // namespace
 
-int latchLayer(const void* storage, LayerLatch& latch, float share, bool fresh) noexcept {
+int adoptedLayerCount(const void* storage) noexcept {
+	const sampler::SampleData* d = setInUse(storage);
+	return d != nullptr ? static_cast<int>(d->layers.size()) : 0;
+}
+uint64_t adoptedLayerId(const void* storage, int layer) noexcept { return layer >= 0 && layer < adoptedLayerCount(storage) ? setInUse(storage)->layers[static_cast<size_t>(layer)].id : 0; }
+
+int latchLayer(const void* storage, LayerLatch& latch, float share, bool crossfade, bool fresh) noexcept {
 	const sampler::SampleData* d = setInUse(storage);
 	const int count = d != nullptr ? static_cast<int>(d->layers.size()) : 0;
 	if (count == 0) {
@@ -383,6 +390,10 @@ int latchLayer(const void* storage, LayerLatch& latch, float share, bool fresh) 
 				return i;
 			}
 		}
+	}
+	if (fresh) {
+		latch.crossfade = crossfade && count > 1;
+		latch.share = share;
 	}
 	latch.at = layerAtShare(share, count);
 	latch.id = idAt(latch.at);

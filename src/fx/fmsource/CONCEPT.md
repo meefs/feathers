@@ -25,6 +25,10 @@ something that bends its neighbours.
 - **Layer picks which one a note plays:** its travel is shared out evenly among the layers, and a note
   takes its layer as it starts and keeps it, so a modulated Layer gives each new note its own. It appears
   from two layers up; the plot and the file's name show the layer it is set to, and a load replaces that one.
+- **Or Layer crossfades through them** (the switch under the knob: Switch or Crossfade): it stands on a layer or
+  between two, at equal power, and moves while notes sound. Every layer keeps time from the start of the
+  note, so one faded in late is where it would have been. Two are read at a time, whatever the number, and
+  the plot shows the louder. A note keeps the mode it started in.
 - **A file held over a sample offers two places, Replace and New layer**, on the plot, the folded card's
   picture and a Rack pad that has a sampler. Replace takes the layer Layer is set to; New layer adds one at
   the end, with settings of its own. Several files at once are always layers. Adding is one undo step.
