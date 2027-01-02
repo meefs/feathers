@@ -5259,3 +5259,115 @@ TEST_CASE("fm card: a portal document the host's path cannot be had for loads, a
 	smp::setHostPathMapper(nullptr);
 	smp::setDocumentPortalRootsForTest({});
 }
+
+TEST_CASE("fm card: the list of layers over the plot picks which one is shown and loaded into, never what plays; Layer brings it back; its foot moves and removes the shown one, each an undo step") {
+	using Names = std::vector<std::string>;
+	using feathers::ui::ItemStepper;
+	using feathers::ui::SampleLayerList;
+	SamplePictureRig r;
+	const auto file = [](const char* name, double turns) { return SamplePictureRig::fileIn("fm_layer_list", name, turns); };
+	feathers::ui::SampleLayerStepper* list = r.card->layerStepperForTest();
+	REQUIRE(list != nullptr);
+	REQUIRE(r.load(file("a.wav", 3.0)));
+	CHECK_FALSE(list->isVisible()); // one layer: the file's name, as it was
+	CHECK(r.card->sampleLineFrameForTest()->isVisible());
+	r.card->addDroppedLayers({ file("b.wav", 5.0), file("a-name-far-too-long-for-the-plot-of-a-card-to-hold-whole.wav", 7.0) });
+	feathers::fx::sampler::LayerSettings own;
+	own.semitones = 5.0f;
+	REQUIRE(fs::setSampleLayerSettings(r.storage, 1, own));
+	CHECK(list->isVisible());
+	CHECK_FALSE(r.card->sampleLineFrameForTest()->isVisible());
+	const auto names = [&] {
+		Names out;
+		for (int i = 0; i < fs::sampleLayerCount(r.storage); ++i) {
+			out.push_back(fs::sampleName(r.storage, i).substr(0, 6));
+		}
+		return out;
+	};
+	const auto shows = [&](int layer) {
+		CAPTURE(layer);
+		CHECK(r.card->sampleStripForTest()->peaksForTest() == fs::samplePeaks(r.storage, layer));
+		CHECK(list->shownForTest().substr(0, 3) == std::to_string(layer + 1) + "  ");
+		CHECK((list->shownForTest().find("  ...") != std::string::npos) == (fs::sampleName(r.storage, layer).size() > 20)); // a long one is cut from its start, its number kept
+		// INSIDE THE PLOT, clear of Load.
+		const visage::Bounds plot = r.card->sampleStripForTest()->bounds();
+		CHECK(list->x() >= plot.x());
+		CHECK(list->x() + list->width() <= r.card->loadChipForTest()->x());
+		CHECK(list->y() >= plot.y());
+		CHECK(feathers::ui::textWidth(list->shownForTest(), feathers::ui::font(feathers::ui::kKnobReadoutSize)) <= list->nameBounds().width());
+	};
+	auto* knob = dynamic_cast<feathers::ui::Knob*>(r.card->widgetForTest(fs::Param::SampleLayer));
+	REQUIRE(knob != nullptr);
+	shows(0);
+	// PRESSED AS A HAND DOES: the frame under the arrow is the list's, and the plot is the press's anywhere else.
+	const visage::Point next { list->x() + list->width() - 4.0f, list->y() + 0.5f * list->height() };
+	CHECK(r.card->frameAtPoint(next) == list);
+	// A FILE HELD OVER THE LIST is over the plot: the list steps aside, the two choices are offered, and the one under the file takes it; the list is back when it is gone.
+	visage::Frame* held = dropTargetAt(*r.card, next, { "x.wav" });
+	REQUIRE(held == list);
+	held->dragFilesEnter({ "x.wav" });
+	visage::Frame* under = dropTargetAt(*r.card, next, { "x.wav" });
+	auto& zones = r.card->sampleStripForTest()->dropZonesForTest();
+	CHECK((under == &zones.choiceForTest(feathers::ui::SampleDropAs::Replace) || under == &zones.choiceForTest(feathers::ui::SampleDropAs::NewLayer)));
+	REQUIRE(under != nullptr);
+	held->dragFilesExit();
+	under->dragFilesEnter({ "x.wav" });
+	(void)r.card->updateContent();
+	CHECK(zones.offeredForTest() == Names { "Replace layer 1", "New layer" });
+	CHECK_FALSE(list->isVisible());
+	under->dragFilesExit();
+	(void)r.card->updateContent();
+	CHECK(list->isVisible());
+	const double layer = r.f.head.source(0) != 0 ? knob->control()->value() : -1.0;
+	for (const int at : { 1, 2, 0, 1 }) { // round the end
+		list->step(1);
+		shows(at);
+		CHECK(knob->control()->value() == layer);
+		CHECK(knob->printedText() == "1 of 3"); // what plays has not moved
+	}
+	// A LOAD GOES INTO THE ONE SHOWN.
+	REQUIRE(r.load(file("c.wav", 9.0)));
+	CHECK(names() == Names { "a.wav", "c.wav", "a-name" });
+	// LAYER MOVED: the plot goes where it stands.
+	r.f.head.setSource(0, fs::Param::SampleLayer, 1.0);
+	(void)r.card->updateContent();
+	shows(2);
+	// THE FOOT, by the rows a menu would hand back.
+	const auto act = [&](SampleLayerList::Action a) { list->choose(ItemStepper::kActionBase + a); };
+	const auto enabled = [&] {
+		std::vector<bool> out;
+		for (const ItemStepper::Row& row : list->listRows()) {
+			if (row.id >= ItemStepper::kActionBase) {
+				out.push_back(row.enabled);
+			}
+		}
+		return out;
+	};
+	CHECK(enabled() == std::vector<bool> { true, false, true }); // the last cannot go down
+	list->step(-1);
+	size_t steps = r.f.history.length();
+	act(SampleLayerList::kMoveUp);
+	CHECK(names() == Names { "c.wav", "a.wav", "a-name" });
+	shows(0); // it is followed
+	CHECK(enabled() == std::vector<bool> { false, true, true });
+	CHECK(fs::sampleLayerSettings(r.storage, 0) == own);
+	CHECK(r.f.history.length() == ++steps);
+	act(SampleLayerList::kRemove);
+	CHECK(names() == Names { "a.wav", "a-name" });
+	shows(0);
+	CHECK(r.f.history.length() == ++steps);
+	r.f.history.undo();
+	CHECK(names() == Names { "c.wav", "a.wav", "a-name" });
+	CHECK(fs::sampleLayerSettings(r.storage, 0) == own);
+	r.f.history.undo();
+	CHECK(names() == Names { "a.wav", "c.wav", "a-name" });
+	CHECK(fs::sampleLayerSettings(r.storage, 1) == own);
+	r.f.history.redo();
+	r.f.history.redo();
+	CHECK(names() == Names { "a.wav", "a-name" });
+	// DOWN TO ONE: the name again.
+	act(SampleLayerList::kRemove);
+	CHECK(fs::sampleLayerCount(r.storage) == 1);
+	CHECK_FALSE(list->isVisible());
+	CHECK(r.card->sampleLineFrameForTest()->isVisible());
+}

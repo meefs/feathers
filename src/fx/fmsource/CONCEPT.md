@@ -25,6 +25,9 @@ something that bends its neighbours.
 - **Layer picks which one a note plays:** its travel is shared out evenly among the layers, and a note
   takes its layer as it starts and keeps it, so a modulated Layer gives each new note its own. It appears
   from two layers up; the plot and the file's name show the layer it is set to, and a load replaces that one.
+- **The file's name over the plot becomes the list of layers** from two up: an arrow either side, and the list
+  itself. It picks which layer is *shown* (and loaded into), never what plays; moving Layer brings the plot
+  back to where Layer stands. The list's foot moves the shown layer up or down, or removes it.
 - **Or Layer crossfades through them** (the switch under the knob: Switch or Crossfade): it stands on a layer or
   between two, at equal power, and moves while notes sound. Every layer keeps time from the start of the
   note, so one faded in late is where it would have been. Two are read at a time, whatever the number, and

@@ -144,6 +144,8 @@ public:
 
 	[[nodiscard]] float totalWidth() const noexcept { return style_.arrowWidth * 2.0f + style_.nameWidth; }
 	[[nodiscard]] const Style& style() const noexcept { return style_; }
+	/// The name box takes what its place has room for (a stepper in a card that changes width).
+	void setNameWidth(float width) { style_.nameWidth = width > 0.0f ? width : 0.0f; }
 
 	bool hitsPrev(visage::Point position) const;
 	bool hitsNext(visage::Point position) const;

@@ -390,13 +390,15 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		roads.offset = &control(fsrc::Param::SampleOffset);
 		roads.shiftOf = [](double start, double end, double offset) { return fsrc::sampleOffsetShift(start, end, offset); };
 		roads.paintOverlay = [this](visage::Canvas& canvas) {
-			if (sampleLineFrame_ == nullptr || load_ == nullptr || sampleStrip_ == nullptr || !sampleLineFrame_->isVisible()) {
+			if (sampleLineFrame_ == nullptr || load_ == nullptr || sampleStrip_ == nullptr || !load_->isVisible()) {
 				return;
 			}
 			// AT WHOLE NATIVE PIXELS: the offset from the plot's origin is a fraction of a pixel at a scale like 1.75, and text drawn there is soft; the frames each had a pixel-aligned origin of their own.
 			const float scale = std::max(1.0f, static_cast<float>(sampleStrip_->dpiScale()));
 			const auto snap = [scale](float v) { return std::round(v * scale) / scale; };
-			sampleLineFrame_->paintAt(canvas, snap(sampleLineFrame_->x() - sampleStrip_->x()), snap(sampleLineFrame_->y() - sampleStrip_->y()));
+			if (sampleLineFrame_->isVisible()) { // with layers their list stands there
+				sampleLineFrame_->paintAt(canvas, snap(sampleLineFrame_->x() - sampleStrip_->x()), snap(sampleLineFrame_->y() - sampleStrip_->y()));
+			}
 			load_->paintAt(canvas, snap(load_->x() - sampleStrip_->x()), snap(load_->y() - sampleStrip_->y()));
 		};
 		roads.hint = [this] { return load_ != nullptr ? std::string(load_->tooltipAt(visage::Point {})) : std::string(); };
@@ -422,6 +424,18 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		sampleLineFrame_->setIgnoresMouseEvents(true, false);
 		sampleLineFrame_->setPaintedByPlot(true);
 		addChild(sampleLineFrame_.get());
+		// FROM TWO LAYERS UP THE NAME IS THEIR LIST: which one the plot shows (a marker under it is still taken below it, anywhere down its line).
+		layerList_ = std::make_unique<SampleLayerList>(SampleLayerList::Roads {
+		    [this] { return tableStorage(); }, [this] { return shownLayer(); }, [this](int at) { showLayer(at); },
+		    [this] {
+			    host_.bodyEdited(device_);
+			    (void)updateContent();
+			    redraw();
+		    },
+		    [this] { return history_; } });
+		layerStepper_ = std::make_unique<SampleLayerStepper>(*layerList_);
+		layerStepper_->setDropSurface(sampleStrip_.get());
+		addChild(layerStepper_.get());
 		const auto box = [this](fsrc::Param p, const char* label) {
 			auto b = std::make_unique<ValueBox>(control(p), label);
 			b->setCompact(true);
@@ -444,7 +458,7 @@ FmSourceCard::FmSourceCard(backplane::DeviceHost& host, WidgetRegistry& registry
 		// WHICH LAYER A NOTE PLAYS, from two layers up: the readout is its number of how many, and the plot shows its file.
 		sampleLayer_ = makeKnob(static_cast<size_t>(fsrc::Param::SampleLayer), "Layer");
 		sampleLayer_->setReadoutOverride([this] {
-			const double at = crossfades() ? fsrc::layerPosition(static_cast<float>(control(fsrc::Param::SampleLayer).value()), layerCount()) : static_cast<double>(shownLayer());
+			const double at = crossfades() ? fsrc::layerPosition(static_cast<float>(control(fsrc::Param::SampleLayer).value()), layerCount()) : static_cast<double>(playedLayer());
 			char says[48];
 			const bool whole = std::fabs(at - std::round(at)) < 0.05;
 			std::snprintf(says, sizeof says, whole ? "%.0f of %d" : "%.1f of %d", at + 1.0, layerCount());
@@ -650,6 +664,20 @@ int FmSourceCard::layerCount() const {
 }
 
 int FmSourceCard::shownLayer() const {
+	// WHAT THE LIST PICKED, until Layer, its mode or the number of layers moves; else the one Layer stands on.
+	const bool picked = view_.at >= 0 && view_.at < layerCount() && view_ == viewOf(view_.at);
+	return picked ? view_.at : playedLayer();
+}
+
+FmSourceCard::LayerView FmSourceCard::viewOf(int at) const { return { at, layerCount(), control(fsrc::Param::SampleLayer).value(), crossfades() }; }
+
+void FmSourceCard::showLayer(int at) {
+	view_ = viewOf(at);
+	(void)updateContent();
+	redraw();
+}
+
+int FmSourceCard::playedLayer() const {
 	return fsrc::layerShown(static_cast<float>(control(fsrc::Param::SampleLayer).value()), layerCount(), crossfades());
 }
 
@@ -1181,24 +1209,7 @@ FmSampleLine::FmSampleLine(std::function<void(const std::string&)> load) : FmSam
 
 float FmSampleLine::wantedWidth() const { return textWidth(line_, font(kKnobReadoutSize)) + 8.0f; }
 
-std::string FmSampleLine::shownForTest() const {
-	const visage::Font& face = font(kKnobReadoutSize);
-	const float room = std::max(0.0f, width() - 8.0f);
-	if (textWidth(line_, face) <= room) {
-		return line_;
-	}
-	// THE LONGEST SUFFIX THAT FITS BEHIND ITS DOTS, on a character boundary (a continuation byte is 10xxxxxx).
-	for (size_t from = 1; from < line_.size(); ++from) {
-		if ((static_cast<unsigned char>(line_[from]) & 0xC0) == 0x80) {
-			continue;
-		}
-		const std::string cut = "..." + line_.substr(from);
-		if (textWidth(cut, face) <= room) {
-			return cut;
-		}
-	}
-	return textWidth("...", face) <= room ? "..." : std::string {};
-}
+std::string FmSampleLine::shownForTest() const { return cutFromStart(line_, font(kKnobReadoutSize), std::max(0.0f, width() - 8.0f)); }
 
 void FmSampleLine::draw(visage::Canvas& canvas) {
 	if (!paintedByPlot_) {
@@ -1261,7 +1272,10 @@ void FmSourceCard::placeSampleOverlay() {
 	load_->setVisible(show);
 	const float room = std::max(0.0f, w - FmSampleChip::kWidth - 8.0f);
 	sampleLineFrame_->setBounds(x + 2.0f, y, std::min(sampleLineFrame_->wantedWidth(), room), FmSampleLine::kHeight);
-	sampleLineFrame_->setVisible(show);
+	const bool layered = layerCount() > 1;
+	sampleLineFrame_->setVisible(show && !layered);
+	layerStepper_->setBounds(x + 2.0f, y, std::min(layerStepper_->wantedWidth(), room), SampleLayerStepper::kHeight);
+	layerStepper_->setVisible(show && layered && !sampleStrip_->dropZonesForTest().isVisible()); // a file held over the plot has the plot
 }
 
 void FmSourceCard::tellSample() {
@@ -1297,6 +1311,7 @@ void FmSourceCard::tellSample() {
 	load_->setAvailable(available);
 	if (changed && sampleStrip_ != nullptr) {
 		sampleStrip_->redraw();
+		layerStepper_->redraw();
 		++sampleOverlayTold_;
 	}
 }

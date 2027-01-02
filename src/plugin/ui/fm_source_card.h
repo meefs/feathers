@@ -19,6 +19,7 @@
 
 #include "backplane/device_host.h"
 #include "fx/fmsource/fm_source_types.h"
+#include "plugin/ui/sample_layers.h"
 #include "plugin/ui/item_stepper.h"
 #include "plugin/ui/controls.h"
 #include "plugin/ui/device_control.h"
@@ -273,6 +274,7 @@ public:
 	[[nodiscard]] ValueBox* sampleLoopForTest() const { return sampleLoop_.get(); }
 	/// WHAT THE SAMPLE LINE READS: the file's name, or why there is no sound.
 	[[nodiscard]] const std::string& sampleLineForTest() const noexcept { return sampleLine_; }
+	[[nodiscard]] SampleLayerStepper* layerStepperForTest() const { return layerStepper_.get(); }
 	[[nodiscard]] FmSampleLine* sampleLineFrameForTest() const { return sampleLineFrame_.get(); }
 	/// HOW MANY TIMES THE PLOT WAS REPAINTED FOR ITS NAME AND LOAD (a repaint cannot be seen headlessly: the line that delivers it counts).
 	[[nodiscard]] size_t sampleOverlayToldForTest() const noexcept { return sampleOverlayTold_; }
@@ -356,9 +358,23 @@ private:
 	/// **WHAT THE TWO SAMPLE PICTURES (the mini wave and the strip) LAST DREW**: compared, never assumed. A swap to another file of the same name leaves the line
 	/// as it was, so the line alone cannot say the picture is stale; the sample in use's serial moves with every swap, and the controls the pictures draw
 	/// (Loop, Start, End, the loop's points and the crossfade) are part of it too.
-	/// HOW MANY LAYERS THE SAMPLE HAS, and the one Layer's set value stands on: the one the plot and the name show, and a load replaces.
+	/// HOW MANY LAYERS THE SAMPLE HAS, and the one the plot and the name show and a load replaces: the one Layer stands on, or the one picked from the list.
 	[[nodiscard]] int layerCount() const;
 	[[nodiscard]] int shownLayer() const;
+	[[nodiscard]] int playedLayer() const; ///< the one Layer's set value stands on
+	/// WHAT THE LAYER LIST PICKED TO SHOW, and what it was picked under (this card's own, not patch state): it holds until one of them moves.
+	struct LayerView {
+		int at = -1;
+		int count = 0;
+		double layer = 0.0;
+		bool crossfade = false;
+		friend bool operator==(const LayerView&, const LayerView&) = default;
+	};
+	[[nodiscard]] LayerView viewOf(int at) const;
+	void showLayer(int at);
+	LayerView view_;
+	std::unique_ptr<SampleLayerList> layerList_;
+	std::unique_ptr<SampleLayerStepper> layerStepper_; ///< over the plot, in the name's place
 	[[nodiscard]] bool crossfades() const; ///< Layer Mode is Crossfade
 	struct DrawnSample {
 		uint64_t serial = 0;

@@ -676,6 +676,7 @@ add_library(feathers-ui STATIC
 	src/plugin/ui/featherverb_card.cpp
 	src/plugin/ui/sampler_card.cpp
 	src/plugin/ui/sample_drop.cpp
+	src/plugin/ui/sample_layers.cpp
 	src/plugin/ui/sampler_stage.cpp
 	src/plugin/ui/pitch_card.cpp
 	src/plugin/ui/delay_card.cpp
