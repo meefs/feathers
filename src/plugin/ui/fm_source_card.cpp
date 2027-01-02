@@ -561,7 +561,7 @@ int FmSourceCard::kindNow() const {
 void FmSourceCard::setModulation(ModState* mod, EditHistory* history) {
 	mod_ = mod;
 	history_ = history;
-	for (std::unique_ptr<Knob>* knob : { &level_, &phase_, &color_, &position_, &warpAmount_[0], &warpAmount_[1] }) {
+	for (std::unique_ptr<Knob>* knob : { &level_, &phase_, &color_, &position_, &sampleLayer_, &warpAmount_[0], &warpAmount_[1] }) {
 		if (*knob != nullptr) {
 			(*knob)->setModulation(mod, history);
 		}

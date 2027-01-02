@@ -30,8 +30,9 @@
 #include "fx/fmsource/fm_source_types.h"
 #include "rack/inner_chain.h"
 #include "rack/rack_bridge.h"
+#include <algorithm>
+#include <cctype>
 #include <fstream>
-#include <regex>
 #include "header_preset_check.h"
 #include "mod/lfo/lfo_types.h"
 #include "menu_placement_check.h"
@@ -6473,6 +6474,19 @@ namespace {
 
 namespace fsrc = feathers::fx::fmsource;
 
+/// WHETHER EVERY FILE'S NAME IS ONE A SAMPLE DROP TAKES, restated as a plain compare of the extension, in any case. Not by evaluating the frame's regex:
+/// std::regex under -fsanitize=address with g++-14 trips -Werror=maybe-uninitialized inside libstdc++, and the sanitize gate builds this file.
+bool allNameAudio(const std::vector<std::string>& paths) {
+	return std::ranges::all_of(paths, [](const std::string& path) {
+		const size_t dot = path.find_last_of('.');
+		std::string ext = dot == std::string::npos ? std::string {} : path.substr(dot + 1);
+		for (char& c : ext) {
+			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		}
+		return ext == "wav" || ext == "aif" || ext == "aiff" || ext == "flac";
+	});
+}
+
 /// A FILE DRAG AS THE WINDOW DELIVERS ONE (visage's `handleFileDrag` and `handleFileDrop`, restated): the frame under the point or the nearest ancestor
 /// that takes files is the target; going from one to another says "exit" to the old, then "enter" to the new; a drop finds its frame afresh.
 struct FileDrag {
@@ -6481,9 +6495,12 @@ struct FileDrag {
 	visage::Frame* target = nullptr;
 
 	visage::Frame* find(visage::Point at) const {
-		const std::string& path = files.front();
 		for (visage::Frame* f = top.frameAtPoint(at); f != nullptr; f = f == &top ? nullptr : f->parent()) {
-			if (f->receivesDragDropFiles() && (files.size() < 2 || f->receivesMultipleDragDropFiles()) && std::regex_search(path.substr(path.find_last_of('.')), std::regex(f->dragDropFileExtensionRegex()))) {
+			if (!f->receivesDragDropFiles() || (files.size() > 1 && !f->receivesMultipleDragDropFiles())) {
+				continue;
+			}
+			REQUIRE(f->dragDropFileExtensionRegex() == std::string(feathers::fx::sampler::kAudioDropRegex)); // the only rule these frames carry
+			if (allNameAudio(files)) {
 				return f;
 			}
 		}
